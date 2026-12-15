@@ -140,12 +140,12 @@ fn folded_branch_hides_descendants_and_frees_their_space() {
 
 #[test]
 fn unknown_structure_falls_back_and_says_so() {
-    let (doc, _) = build(Some("org.xmind.ui.fishbone.leftHeaded"), BRANCHES);
+    let (doc, _) = build(Some("org.xmind.ui.spreadsheet"), BRANCHES);
     let layout = layout_sheet(&doc, 0, &EstimateMeasurer, &Metrics::default()).unwrap();
     assert_eq!(layout.structure, Structure::MindMap);
     assert_eq!(
         layout.unsupported_structure.as_deref(),
-        Some("org.xmind.ui.fishbone.leftHeaded")
+        Some("org.xmind.ui.spreadsheet")
     );
 }
 
@@ -239,6 +239,46 @@ fn every_implemented_structure_is_reachable_from_a_file_name() {
         (
             "org.xmind.ui.timeline.vertical.btt",
             Structure::TimelineVerticalUp,
+        ),
+        (
+            "org.xmind.ui.timeline.horizontal",
+            Structure::TimelineHorizontal,
+        ),
+        (
+            "org.xmind.ui.timeline.horizontal.rtl",
+            Structure::TimelineHorizontalRtl,
+        ),
+        (
+            "org.xmind.ui.timeline.through.vertical",
+            Structure::TimelineThrough,
+        ),
+        (
+            "org.xmind.ui.timeline.through.vertical.btt",
+            Structure::TimelineThroughUp,
+        ),
+        (
+            "org.xmind.ui.timeline.through.symmetric.vertical",
+            Structure::TimelineSymmetric,
+        ),
+        (
+            "org.xmind.ui.timeline.through.symmetric.vertical.btt",
+            Structure::TimelineSymmetricUp,
+        ),
+        (
+            "org.xmind.ui.timeline.sided.horizontal",
+            Structure::TimelineSided,
+        ),
+        (
+            "org.xmind.ui.timeline.sided.horizontal.rtl",
+            Structure::TimelineSidedRtl,
+        ),
+        (
+            "org.xmind.ui.fishbone.leftHeaded",
+            Structure::FishboneLeftHeaded,
+        ),
+        (
+            "org.xmind.ui.fishbone.rightHeaded",
+            Structure::FishboneRightHeaded,
         ),
     ];
     let mut seen = Vec::new();
@@ -380,4 +420,60 @@ fn every_visible_child_is_connected() {
     assert_eq!(layout.links.len(), layout.nodes.len() - 1);
     let (_, layout) = layout_of("org.xmind.ui.map");
     assert_eq!(layout.links.len(), layout.nodes.len() - 1);
+}
+
+#[test]
+fn horizontal_timeline_keeps_topics_on_the_axis_and_hangs_children_above_and_below() {
+    let (doc, layout) = layout_of("org.xmind.ui.timeline.horizontal");
+    let root = &layout.nodes[0];
+    let mains: Vec<_> = layout.nodes.iter().filter(|n| n.depth == 1).collect();
+    for pair in mains.windows(2) {
+        assert!(
+            pair[0].rect.right() < pair[1].rect.x,
+            "轴上的主题从左到右排"
+        );
+    }
+    for (i, main) in mains.iter().enumerate() {
+        assert_eq!(main.rect.center_y(), root.rect.center_y(), "中心压在轴线上");
+        for &child in doc.topic(main.topic).unwrap().children() {
+            let node = layout.nodes.iter().find(|n| n.topic == child).unwrap();
+            if i % 2 == 0 {
+                assert!(node.rect.bottom() <= main.rect.y, "第一个的子主题在上方");
+            } else {
+                assert!(node.rect.y >= main.rect.bottom());
+            }
+        }
+    }
+}
+
+#[test]
+fn fishbone_alternates_bones_above_and_below_the_spine() {
+    let (doc, layout) = layout_of("org.xmind.ui.fishbone.leftHeaded");
+    let spine = layout.nodes[0].rect.center_y();
+    let mains: Vec<_> = layout.nodes.iter().filter(|n| n.depth == 1).collect();
+    for (i, main) in mains.iter().enumerate() {
+        let above = i % 2 == 0;
+        assert_eq!(
+            main.rect.bottom() <= spine,
+            above,
+            "大骨上下交替，第一根在上"
+        );
+        assert!(main.rect.x >= layout.nodes[0].rect.right(), "鱼头在左");
+        // 小骨上的主题在大骨主题和脊线之间。
+        for &child in doc.topic(main.topic).unwrap().children() {
+            let node = layout.nodes.iter().find(|n| n.topic == child).unwrap();
+            if above {
+                assert!(node.rect.y >= main.rect.bottom() && node.rect.bottom() <= spine);
+            } else {
+                assert!(node.rect.bottom() <= main.rect.y && node.rect.y >= spine);
+            }
+        }
+    }
+    let (_, mirrored) = layout_of("org.xmind.ui.fishbone.rightHeaded");
+    for (a, b) in layout.nodes.iter().zip(&mirrored.nodes) {
+        assert!(
+            (a.rect.x + b.rect.right()).abs() < 0.01,
+            "鱼头在右是整体镜像"
+        );
+    }
 }

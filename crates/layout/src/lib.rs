@@ -142,11 +142,25 @@ pub enum Structure {
     /// 竖直时间轴，子主题在主干两侧交替。
     TimelineVertical,
     TimelineVerticalUp,
+    /// 水平时间轴，子主题挂在轴上主题的上下。
+    TimelineHorizontal,
+    TimelineHorizontalRtl,
+    /// 竖直时间轴，轴线穿过各个主题。
+    TimelineThrough,
+    TimelineThroughUp,
+    /// 同上，轴上主题的子主题左右对称展开。
+    TimelineSymmetric,
+    TimelineSymmetricUp,
+    /// 水平时间轴，主题在轴线上下交替。
+    TimelineSided,
+    TimelineSidedRtl,
+    FishboneLeftHeaded,
+    FishboneRightHeaded,
 }
 
 impl Structure {
     /// 已经实现的全部结构。
-    pub const ALL: [Structure; 18] = [
+    pub const ALL: [Structure; 28] = [
         Structure::MindMap,
         Structure::MindMapUnbalanced,
         Structure::LogicRight,
@@ -165,6 +179,16 @@ impl Structure {
         Structure::TreeAlignedRightUp,
         Structure::TimelineVertical,
         Structure::TimelineVerticalUp,
+        Structure::TimelineHorizontal,
+        Structure::TimelineHorizontalRtl,
+        Structure::TimelineThrough,
+        Structure::TimelineThroughUp,
+        Structure::TimelineSymmetric,
+        Structure::TimelineSymmetricUp,
+        Structure::TimelineSided,
+        Structure::TimelineSidedRtl,
+        Structure::FishboneLeftHeaded,
+        Structure::FishboneRightHeaded,
     ];
 
     /// 功能清单里的名称，对应清单项 `structure.<名称>`。
@@ -188,6 +212,16 @@ impl Structure {
             Structure::TreeAlignedRightUp => "tree.alignedRight.up",
             Structure::TimelineVertical => "timeline.vertical",
             Structure::TimelineVerticalUp => "timeline.vertical.up",
+            Structure::TimelineHorizontal => "timeline.horizontal",
+            Structure::TimelineHorizontalRtl => "timeline.horizontal.rtl",
+            Structure::TimelineThrough => "timeline.through",
+            Structure::TimelineThroughUp => "timeline.through.up",
+            Structure::TimelineSymmetric => "timeline.symmetric",
+            Structure::TimelineSymmetricUp => "timeline.symmetric.up",
+            Structure::TimelineSided => "timeline.sided",
+            Structure::TimelineSidedRtl => "timeline.sided.rtl",
+            Structure::FishboneLeftHeaded => "fishbone.leftHeaded",
+            Structure::FishboneRightHeaded => "fishbone.rightHeaded",
         }
     }
 }

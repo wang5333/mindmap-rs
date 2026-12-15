@@ -28,22 +28,41 @@ enum Family {
     Org { up: bool },
     /// 子主题在下方（或上方）依次往远处排，向右缩进。
     /// `aligned` 表示主干贴着父主题的边缘，否则在父主题正中。
-    Tree { up: bool, aligned: bool },
+    /// `reverse` 表示离父主题最近的是最后一个子主题。
+    Tree {
+        up: bool,
+        aligned: bool,
+        reverse: bool,
+    },
     /// 和树形图一样往下排，但子主题在主干两侧交替。
     Sided { up: bool },
+    /// 时间轴：子主题的中心都压在一条轴线上。
+    Axis { vertical: bool, symmetric: bool },
+    /// 侧挂的水平时间轴：子主题在轴线上下交替。
+    SidedAxis,
+    /// 鱼骨图的鱼头：子主题是斜着的大骨，上下交替。
+    FishHead,
+    /// 鱼骨图的大骨：子主题沿着斜骨排在它和脊线之间。
+    Bone,
 }
 
 impl Family {
     /// 子主题没有自己指定结构时用什么。
     fn inherited(self) -> Family {
         match self {
-            Family::Map { .. } | Family::Logic => Family::Logic,
+            Family::Map { .. }
+            | Family::Logic
+            | Family::Axis { .. }
+            | Family::SidedAxis
+            | Family::FishHead
+            | Family::Bone => Family::Logic,
             // 说明里没有写括号图的子主题默认用什么。这里沿用括号图，未经原版确认。
             Family::Brace => Family::Brace,
             Family::Org { up } => Family::Org { up },
             Family::Tree { .. } | Family::Sided { .. } => Family::Tree {
                 up: false,
                 aligned: false,
+                reverse: false,
             },
         }
     }
@@ -52,16 +71,115 @@ impl Family {
     fn decides_side(self) -> bool {
         !matches!(self, Family::Org { .. })
     }
+
+    /// 有些结构不让子主题自己选结构。返回第 `ordinal` 个子主题必须用的结构，
+    /// 以及它要不要左右、上下翻转。
+    fn forces(self, ordinal: usize) -> Option<(Family, bool, bool)> {
+        let odd = ordinal % 2 == 1;
+        match self {
+            // 水平时间轴：轴上的主题把子主题挂在上方或下方，第一个在上。
+            Family::Axis {
+                vertical: false, ..
+            } => Some((
+                Family::Tree {
+                    up: !odd,
+                    aligned: false,
+                    reverse: !odd,
+                },
+                false,
+                false,
+            )),
+            Family::Axis {
+                vertical: true,
+                symmetric: true,
+            } => Some((
+                Family::Map {
+                    unbalanced: true,
+                    symmetric: true,
+                },
+                false,
+                false,
+            )),
+            // 竖直时间轴：子主题排在右侧或左侧，第一个在右。
+            Family::Axis {
+                vertical: true,
+                symmetric: false,
+            } => Some((Family::Logic, odd, false)),
+            // 鱼骨：第一根大骨在上。
+            Family::FishHead => Some((Family::Bone, false, odd)),
+            _ => None,
+        }
+    }
 }
 
 /// 解析文件里的结构名称。第二项表示这个结构是朝左的。
-fn parse(class: &str) -> Option<(Structure, Family, bool)> {
+fn parse(class: &str) -> Option<(Structure, Family, bool, bool)> {
+    let axis = |vertical, symmetric| Family::Axis {
+        vertical,
+        symmetric,
+    };
+    let extra = match class.strip_prefix("org.xmind.ui.")? {
+        "timeline.horizontal" => Some((
+            Structure::TimelineHorizontal,
+            axis(false, false),
+            false,
+            false,
+        )),
+        "timeline.horizontal.rtl" => Some((
+            Structure::TimelineHorizontalRtl,
+            axis(false, false),
+            true,
+            false,
+        )),
+        "timeline.through.vertical" => {
+            Some((Structure::TimelineThrough, axis(true, false), false, false))
+        }
+        "timeline.through.vertical.btt" => {
+            Some((Structure::TimelineThroughUp, axis(true, false), false, true))
+        }
+        "timeline.through.symmetric.vertical" => {
+            Some((Structure::TimelineSymmetric, axis(true, true), false, false))
+        }
+        "timeline.through.symmetric.vertical.btt" => Some((
+            Structure::TimelineSymmetricUp,
+            axis(true, true),
+            false,
+            true,
+        )),
+        "timeline.sided.horizontal" => {
+            Some((Structure::TimelineSided, Family::SidedAxis, false, false))
+        }
+        "timeline.sided.horizontal.rtl" => {
+            Some((Structure::TimelineSidedRtl, Family::SidedAxis, true, false))
+        }
+        "fishbone.leftHeaded" => Some((
+            Structure::FishboneLeftHeaded,
+            Family::FishHead,
+            false,
+            false,
+        )),
+        "fishbone.rightHeaded" => Some((
+            Structure::FishboneRightHeaded,
+            Family::FishHead,
+            true,
+            false,
+        )),
+        _ => None,
+    };
+    extra.or_else(|| parse_basic(class).map(|(s, f, left)| (s, f, left, false)))
+}
+
+fn parse_basic(class: &str) -> Option<(Structure, Family, bool)> {
     let name = class.strip_prefix("org.xmind.ui.")?;
     let balanced = Family::Map {
         unbalanced: false,
         symmetric: false,
     };
-    let tree = |up, aligned| Family::Tree { up, aligned };
+    let tree = |up, aligned| Family::Tree {
+        up,
+        aligned,
+        reverse: false,
+    };
     Some(match name {
         // 逆时针在原版的布局里没有单独的排法；floating 系列没有注册，按普通导图排。
         "map"
@@ -133,6 +251,19 @@ impl Bounds {
         }
     }
 
+    fn flopped(self) -> Bounds {
+        Bounds {
+            t: -self.b,
+            b: -self.t,
+            ..self
+        }
+    }
+
+    fn turned(self, flip: bool, flop: bool) -> Bounds {
+        let bounds = if flip { self.flipped() } else { self };
+        if flop { bounds.flopped() } else { bounds }
+    }
+
     fn include(&mut self, other: Bounds, dx: f32, dy: f32) {
         self.l = self.l.min(other.l + dx);
         self.r = self.r.max(other.r + dx);
@@ -160,10 +291,12 @@ fn unit(dir: Side) -> (f32, f32) {
     }
 }
 
-fn mirrored(dir: Side) -> Side {
+fn turned(dir: Side, flip: bool, flop: bool) -> Side {
     match dir {
-        Side::Left => Side::Right,
-        Side::Right => Side::Left,
+        Side::Left if flip => Side::Right,
+        Side::Right if flip => Side::Left,
+        Side::Up if flop => Side::Down,
+        Side::Down if flop => Side::Up,
         other => other,
     }
 }
@@ -191,6 +324,10 @@ fn pushes_outward(class: LineClass) -> bool {
 const FOLD_DISTANCE: f32 = 12.0;
 /// 括号图在括号和子主题之间留的空。
 const BRACE_GAP: f32 = 16.0;
+/// 时间轴上相邻主题的间距（中心主题的父子间距翻倍）。
+const AXIS_GAP: f32 = 100.0;
+/// 鱼骨图斜骨与脊线成 60 度：离开脊线 1，朝鱼头横移这么多。
+const BONE_SLOPE: f32 = 0.577_35;
 
 /// 把子主题排成一列（或一行）要用的参数。
 struct Column {
@@ -347,6 +484,15 @@ enum Route {
     Vertical,
     /// 先沿主干竖着走，再横着拐进子主题。
     Trunk,
+    /// 时间轴的一段：从前一个主题到这一个。
+    AxisH,
+    AxisV,
+    /// 侧挂时间轴：从轴线垂直连到主题。
+    Hang,
+    /// 鱼骨图的大骨：从主题斜着连到脊线。
+    Bone,
+    /// 鱼骨图的小骨：从大骨水平连到主题。
+    Rib,
 }
 
 pub(crate) struct Arranged {
@@ -367,9 +513,21 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         };
     }
 
-    // 第一遍：每个主题属于哪个结构，是否整支翻转（相对父主题的坐标系）。
+    // 每个主题是父主题的第几个可见子主题，以及前一个兄弟是谁。
+    let mut ordinal = vec![0usize; n];
+    let mut previous: Vec<Option<usize>> = vec![None; n];
+    for kids in &tree.children {
+        for (i, &kid) in kids.iter().enumerate() {
+            ordinal[kid] = i;
+            previous[kid] = i.checked_sub(1).map(|p| kids[p]);
+        }
+    }
+
+    // 第一遍：每个主题属于哪个结构，是否整支左右翻转（flip）、上下翻转（flop），
+    // 都是相对父主题的坐标系说的。
     let mut family = vec![Family::Logic; n];
     let mut flip = vec![false; n];
+    let mut flop = vec![false; n];
     for index in 0..n {
         let class = doc
             .topic(tree.nodes[index].topic)
@@ -380,24 +538,40 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         }
         match tree.nodes[index].parent {
             None => {
-                let (s, f, left) = parsed.unwrap_or((
+                let (s, f, left, up) = parsed.unwrap_or((
                     Structure::MindMap,
                     Family::Map {
                         unbalanced: false,
                         symmetric: false,
                     },
                     false,
+                    false,
                 ));
                 structure = s;
                 family[index] = f;
                 flip[index] = left;
+                flop[index] = up;
             }
             Some(parent) => {
-                // 分列左右的导图只能用在中心主题上，子主题上写了也不生效。
-                let own = parsed.filter(|(_, f, _)| !matches!(f, Family::Map { .. }));
-                family[index] = own.map_or(family[parent].inherited(), |(_, f, _)| f);
+                if let Some((f, left, up)) = family[parent].forces(ordinal[index]) {
+                    family[index] = f;
+                    flip[index] = left;
+                    flop[index] = up;
+                    continue;
+                }
+                // 只能用在中心主题上的结构，子主题上写了也不生效。
+                let own = parsed.filter(|(_, f, _, _)| {
+                    !matches!(
+                        f,
+                        Family::Map { .. }
+                            | Family::Axis { .. }
+                            | Family::SidedAxis
+                            | Family::FishHead
+                    )
+                });
+                family[index] = own.map_or(family[parent].inherited(), |(_, f, _, _)| f);
                 flip[index] =
-                    !family[parent].decides_side() && own.is_some_and(|(_, _, left)| left);
+                    !family[parent].decides_side() && own.is_some_and(|(_, _, left, _)| left);
             }
         }
     }
@@ -418,13 +592,9 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         } else {
             table_major
         };
-        let kid = |k: usize, flipped: bool| Kid {
+        let kid = |k: usize, flip: bool, flop: bool| Kid {
             half: (tree.nodes[k].rect.w / 2.0, tree.nodes[k].rect.h / 2.0),
-            bounds: if flipped {
-                bounds[k].flipped()
-            } else {
-                bounds[k]
-            },
+            bounds: bounds[k].turned(flip, flop),
         };
 
         let mut placed: Vec<(usize, (f32, f32), Side)> = Vec::with_capacity(kids.len());
@@ -447,7 +617,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     (&kids[k..], Side::Left, Side::Up),
                 ] {
                     let left = side == Side::Left;
-                    let items: Vec<Kid> = part.iter().map(|&c| kid(c, left)).collect();
+                    let items: Vec<Kid> = part.iter().map(|&c| kid(c, left, flop[c])).collect();
                     let spots = column(
                         half,
                         &items,
@@ -480,7 +650,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     _ => (Side::Right, Side::Down),
                 };
                 let brace = family[index] == Family::Brace;
-                let items: Vec<Kid> = kids.iter().map(|&c| kid(c, flip[c])).collect();
+                let items: Vec<Kid> = kids.iter().map(|&c| kid(c, flip[c], flop[c])).collect();
                 let spots = column(
                     half,
                     &items,
@@ -503,10 +673,18 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     placed.push((c, spot, primary));
                 }
             }
-            Family::Tree { up, aligned } => {
+            Family::Tree {
+                up,
+                aligned,
+                reverse,
+            } => {
                 let dir = if up { Side::Up } else { Side::Down };
                 let trunk = if aligned { -half.0 } else { 0.0 };
-                let items: Vec<Kid> = kids.iter().map(|&c| kid(c, flip[c])).collect();
+                let mut order = kids.clone();
+                if reverse {
+                    order.reverse();
+                }
+                let items: Vec<Kid> = order.iter().map(|&c| kid(c, flip[c], flop[c])).collect();
                 let indent = trunk
                     + table_major
                     + items
@@ -514,7 +692,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                         .map(|k| -k.half.0 - k.bounds.l)
                         .fold(0.0f32, f32::max);
                 let mut cursor = half.1 + table_major;
-                for (&c, item) in kids.iter().zip(&items) {
+                for (&c, item) in order.iter().zip(&items) {
                     let (near, far) = item.bounds.along(dir);
                     let s = cursor - near;
                     cursor += far - near + minor;
@@ -531,7 +709,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     let side = i % 2;
                     let left = side == 1;
                     flip[c] = left;
-                    let item = kid(c, left);
+                    let item = kid(c, left, flop[c]);
                     let (near, far) = item.bounds.along(dir);
                     let s = (branch_floor[side] - near).max(node_floor[side] + item.half.1);
                     branch_floor[side] = s + far + minor;
@@ -549,6 +727,96 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     ));
                 }
             }
+            Family::Axis {
+                vertical: false, ..
+            } => {
+                // 上下各一条跑道：两侧的子树可以沿轴穿插，轴上的主题本身依次排开。
+                let start = half.0 + AXIS_GAP;
+                let mut lane = [start; 2];
+                let mut node_floor = start;
+                for (i, &c) in kids.iter().enumerate() {
+                    let side = i % 2;
+                    let item = kid(c, flip[c], flop[c]);
+                    let x = (lane[side] - item.bounds.l).max(node_floor + item.half.0);
+                    lane[side] = x + item.bounds.r + AXIS_GAP;
+                    node_floor = x + item.half.0 + AXIS_GAP;
+                    lane[1 - side] = lane[1 - side].max(node_floor);
+                    placed.push((c, (x, 0.0), Side::Right));
+                }
+            }
+            Family::Axis { vertical: true, .. } => {
+                let mut floor = half.1 + AXIS_GAP;
+                for (i, &c) in kids.iter().enumerate() {
+                    let item = kid(c, flip[c], flop[c]);
+                    // 第一个按主题盒留间距，之后按分支盒堆叠。
+                    let near = if i == 0 { -item.half.1 } else { item.bounds.t };
+                    let y = floor - near;
+                    floor = y + item.bounds.b + AXIS_GAP;
+                    placed.push((c, (0.0, y), Side::Down));
+                }
+            }
+            Family::SidedAxis => {
+                // 和两侧交替的竖直时间轴一样，只是转了 90 度。第一个在上。
+                let gap = table_major / 2.0;
+                let start = half.0 + gap;
+                let mut branch_floor = [start; 2];
+                let mut node_floor = [start; 2];
+                for (i, &c) in kids.iter().enumerate() {
+                    let side = i % 2;
+                    let above = side == 0;
+                    let item = kid(c, flip[c], flop[c]);
+                    let x =
+                        (branch_floor[side] - item.bounds.l).max(node_floor[side] + item.half.0);
+                    branch_floor[side] = x + item.bounds.r + minor;
+                    node_floor[1 - side] = x + minor;
+                    let reach = if above {
+                        item.bounds.b - item.half.1
+                    } else {
+                        -item.half.1 - item.bounds.t
+                    };
+                    let y = gap + reach.max(0.0) + item.half.1;
+                    placed.push((
+                        c,
+                        (x, if above { -y } else { y }),
+                        if above { Side::Up } else { Side::Down },
+                    ));
+                }
+            }
+            Family::FishHead => {
+                // 关节是大骨和脊线相交的点。每侧记两个下限：分支盒的和关节的。
+                let start = half.0 + table_major;
+                let mut branch_floor = [start; 2];
+                let mut joint_floor = [start; 2];
+                for (i, &c) in kids.iter().enumerate() {
+                    let side = i % 2;
+                    let below = side == 1;
+                    flop[c] = below;
+                    let item = kid(c, flip[c], below);
+                    let away = if below { Side::Down } else { Side::Up };
+                    // 分支盒、主题盒朝脊线的边离锚点多远。
+                    let branch_reach = -item.bounds.along(away).0;
+                    let rise = table_major + branch_reach - item.half.1;
+                    let lean = BONE_SLOPE * rise;
+                    let joint = joint_floor[side].max(branch_floor[side] - lean - item.bounds.l);
+                    let x = joint + lean;
+                    branch_floor[side] = x + item.bounds.r + minor;
+                    joint_floor[side] = branch_floor[side];
+                    joint_floor[1 - side] = joint_floor[1 - side].max(joint + minor);
+                    let y = table_major + branch_reach;
+                    placed.push((c, (x, if below { y } else { -y }), Side::Right));
+                }
+            }
+            Family::Bone => {
+                // 按在脊线上方的大骨算：子主题排在它下方，越往下越靠近鱼头。
+                let mut depth = table_major;
+                for &c in &kids {
+                    let item = kid(c, flip[c], flop[c]);
+                    let y = half.1 + depth - item.bounds.t;
+                    let bone_x = -BONE_SLOPE * (y - half.1);
+                    placed.push((c, (bone_x + table_major - item.bounds.l, y), Side::Right));
+                    depth += item.bounds.b - item.bounds.t + minor;
+                }
+            }
         }
 
         let mut own = Bounds {
@@ -560,12 +828,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         for (c, spot, side) in placed {
             offset[c] = spot;
             placed_on[c] = side;
-            let child = if flip[c] {
-                bounds[c].flipped()
-            } else {
-                bounds[c]
-            };
-            own.include(child, spot.0, spot.1);
+            own.include(bounds[c].turned(flip[c], flop[c]), spot.0, spot.1);
         }
         bounds[index] = own;
     }
@@ -573,37 +836,47 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
     // 第三遍：画布坐标。中心主题的锚点在原点。
     let mut anchor = vec![(0.0f32, 0.0f32); n];
     let mut flipped = vec![false; n];
+    let mut flopped = vec![false; n];
     let mut route = vec![Route::Side; n];
     flipped[0] = flip[0];
+    flopped[0] = flop[0];
     for index in 0..n {
         if let Some(parent) = tree.nodes[index].parent {
             flipped[index] = flipped[parent] ^ flip[index];
+            flopped[index] = flopped[parent] ^ flop[index];
             let (dx, dy) = offset[index];
             let dx = if flipped[parent] { -dx } else { dx };
+            let dy = if flopped[parent] { -dy } else { dy };
             anchor[index] = (anchor[parent].0 + dx, anchor[parent].1 + dy);
-            let side = placed_on[index];
-            tree.nodes[index].side = if flipped[parent] {
-                mirrored(side)
-            } else {
-                side
-            };
+            tree.nodes[index].side = turned(placed_on[index], flipped[parent], flopped[parent]);
             route[index] = match family[parent] {
                 Family::Map { .. } => Route::Radial,
                 Family::Logic => Route::Side,
                 Family::Brace => Route::Brace,
                 Family::Org { .. } => Route::Vertical,
                 Family::Tree { .. } | Family::Sided { .. } => Route::Trunk,
+                Family::Axis {
+                    vertical: false, ..
+                } => Route::AxisH,
+                Family::Axis { vertical: true, .. } => Route::AxisV,
+                Family::SidedAxis => Route::Hang,
+                Family::FishHead => Route::Bone,
+                Family::Bone => Route::Rib,
             };
         }
         let own = match family[index] {
-            Family::Map { .. } | Family::Logic | Family::Brace => Side::Right,
             Family::Org { up: true }
             | Family::Tree { up: true, .. }
             | Family::Sided { up: true } => Side::Up,
-            _ => Side::Down,
+            Family::Org { .. }
+            | Family::Tree { .. }
+            | Family::Sided { .. }
+            | Family::Bone
+            | Family::Axis { vertical: true, .. } => Side::Down,
+            _ => Side::Right,
         };
         let node = &mut tree.nodes[index];
-        node.grow = if flipped[index] { mirrored(own) } else { own };
+        node.grow = turned(own, flipped[index], flopped[index]);
         node.rect.x = anchor[index].0 - node.rect.w / 2.0;
         node.rect.y = anchor[index].1 - node.rect.h / 2.0;
     }
@@ -617,6 +890,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         let siblings = &tree.children[parent];
         let shape = link_shape(
             &tree.nodes[parent],
+            &tree.nodes[previous[index].unwrap_or(parent)],
             &tree.nodes[index],
             route,
             aligned,
@@ -633,6 +907,31 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
             });
         }
     }
+    // 侧挂时间轴的底线、鱼骨图的脊线：从主题画到它整个分支的尽头。
+    for index in 0..n {
+        if !matches!(family[index], Family::SidedAxis | Family::FishHead) {
+            continue;
+        }
+        let Some(&last) = tree.children[index].last() else {
+            continue;
+        };
+        let rect = tree.nodes[index].rect;
+        let (from, to) = if flipped[index] {
+            (rect.x, anchor[index].0 - bounds[index].r)
+        } else {
+            (rect.right(), anchor[index].0 + bounds[index].r)
+        };
+        let style = &tree.nodes[last].style;
+        links.push(Link {
+            node: last,
+            color: style.line_color,
+            width: style.line_width,
+            shape: Connector::Polyline {
+                points: vec![(from, rect.center_y()), (to, rect.center_y())],
+                rounded: false,
+            },
+        });
+    }
 
     Arranged {
         structure,
@@ -643,6 +942,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
 
 fn link_shape(
     parent: &Placed,
+    before: &Placed,
     node: &Placed,
     route: Route,
     aligned: bool,
@@ -791,6 +1091,68 @@ fn link_shape(
             Connector::Polyline {
                 points: vec![(trunk, y1), (trunk, y2), (near_x, y2)],
                 rounded: class != LineClass::Elbow && class != LineClass::Straight,
+            }
+        }
+        Route::AxisH => {
+            let (y1, y2) = (before.rect.center_y(), node.rect.center_y());
+            let points = if node_cx >= before.rect.x + before.rect.w / 2.0 {
+                vec![(before.rect.right(), y1), (node.rect.x, y2)]
+            } else {
+                vec![(before.rect.x, y1), (node.rect.right(), y2)]
+            };
+            Connector::Polyline {
+                points,
+                rounded: false,
+            }
+        }
+        Route::AxisV => {
+            let x1 = before.rect.x + before.rect.w / 2.0;
+            let points = if node.rect.center_y() >= before.rect.center_y() {
+                vec![(x1, before.rect.bottom()), (node_cx, node.rect.y)]
+            } else {
+                vec![(x1, before.rect.y), (node_cx, node.rect.bottom())]
+            };
+            Connector::Polyline {
+                points,
+                rounded: false,
+            }
+        }
+        Route::Hang => {
+            let axis = parent.rect.center_y();
+            let edge = if node.rect.center_y() < axis {
+                node.rect.bottom()
+            } else {
+                node.rect.y
+            };
+            Connector::Polyline {
+                points: vec![(node_cx, axis), (node_cx, edge)],
+                rounded: false,
+            }
+        }
+        Route::Bone => {
+            let spine = parent.rect.center_y();
+            let edge = if node.rect.center_y() < spine {
+                node.rect.bottom()
+            } else {
+                node.rect.y
+            };
+            let joint = node_cx - sign * BONE_SLOPE * (spine - edge).abs();
+            Connector::Polyline {
+                points: vec![(joint, spine), (node_cx, edge)],
+                rounded: false,
+            }
+        }
+        Route::Rib => {
+            let y = node.rect.center_y();
+            let edge = if y > parent.rect.center_y() {
+                parent.rect.bottom()
+            } else {
+                parent.rect.y
+            };
+            let bone = parent_cx - sign * BONE_SLOPE * (y - edge).abs();
+            Connector::Polyline {
+                points: vec![(bone, y), (near_x, y)],
+                rounded: false,
             }
         }
     })
