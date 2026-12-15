@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 83 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 83 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 92 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 92 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,7 +21,7 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 359 | 68 | 68 | 111 |
+| Free | 359 | 77 | 77 | 111 |
 | Free（有限制） | 56 | 1 | 1 | 28 |
 | Pro | 78 | 10 | 10 | 12 |
 | Pro+ | 28 | 0 | 0 | 4 |
@@ -41,13 +41,13 @@
 | 选择 | 14 | 0 | 0 | 14 |
 | 主题 | 33 | 11 | 11 | 0 |
 | 关系与区域 | 24 | 0 | 0 | 0 |
-| 主题元素 | 61 | 10 | 10 | 0 |
+| 主题元素 | 61 | 11 | 11 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
-| 文本样式 | 13 | 9 | 9 | 0 |
+| 文本样式 | 13 | 10 | 10 | 0 |
 | 主题样式 | 21 | 11 | 11 | 0 |
 | 附属对象样式 | 13 | 1 | 1 | 0 |
 | 结构 | 13 | 2 | 2 | 0 |
-| 画布 | 29 | 3 | 3 | 0 |
+| 画布 | 29 | 10 | 10 | 0 |
 | 风格 | 10 | 0 | 0 | 0 |
 | 视图 | 30 | 3 | 3 | 27 |
 | 大纲 | 12 | 4 | 4 | 0 |
@@ -341,7 +341,7 @@
 | 有测试 | 插入笔记（富文本） | `insert.note` |  | Free | ⇧⌘N |
 | 有测试 | 编辑笔记 / 删除笔记 / 在画布上显示笔记 | `note.edit` |  | Free |  |
 | 未做 | 笔记富文本：粗体/斜体/下划线/无序列表/有序列表/链接 | `note.richText` |  | Free |  |
-| 未做 | 显示当前画布上所有笔记 | `note.displayAll` |  | Free |  |
+| 有测试 | 显示当前画布上所有笔记 | `note.displayAll` |  | Free |  |
 | 有测试 | 插入标签 | `insert.label` |  | Free | ⇧⌘L |
 | 未做 | 突出相关的主题（按标签） | `label.highlight` |  | Pro |  |
 | 有测试 | 删除标签 | `label.delete` |  | Free |  |
@@ -429,7 +429,7 @@
 | 未做 | 文字颜色（含「跟随分支」） | `text.color` |  | Free |  |
 | 有测试 | 大小写：无 / 全大写 / 全小写 / 首字母大写 | `text.transform` |  | Free |  |
 | 有测试 | 文字对齐：左 / 中 / 右 | `text.align` |  | Free |  |
-| 未做 | 中日韩字体（画布级） | `text.cjkFont` |  | Free |  |
+| 有测试 | 中日韩字体（画布级） | `text.cjkFont` |  | Free |  |
 
 ### 主题样式
 
@@ -503,24 +503,24 @@
 | 未做 | 粘贴画布 | `sheet.paste` |  | Free（云端受限） |  |
 | 未做 | 复制画布 | `sheet.duplicate` |  | Free（云端受限） |  |
 | 有测试 | 删除画布 | `sheet.delete` | `sheet.remove` | Free |  |
-| 未做 | 调整画布顺序（拖动标签） | `sheet.move` |  | Free |  |
+| 有测试 | 调整画布顺序（拖动标签） | `sheet.move` |  | Free |  |
 | 未做 | 上一张画布 | `sheet.prev` |  | Free | ⇧⌘[ |
 | 未做 | 下一张画布 | `sheet.next` |  | Free | ⇧⌘] |
-| 未做 | 画布背景颜色 | `map.background` |  | Free |  |
+| 有测试 | 画布背景颜色 | `map.background` |  | Free |  |
 | 未做 | 背景纹理（点阵网格/网格，颜色、不透明度、疏密） | `map.texture` |  | Free |  |
 | 未做 | 画布水印（文字/图片，字体、大小、颜色、不透明度、旋转、缩放、疏密） | `map.watermark` |  | Pro+ |  |
 | 未做 | 全局字体 | `map.globalFont` |  | Free |  |
 | 未做 | 全局分支线粗细（含渐细） | `map.branchLineWidth` |  | Free |  |
 | 未做 | 彩虹分支（开关与配色组） | `map.coloredBranch` |  | Free（部分配色 Pro） |  |
-| 未做 | 主分支线条渐细 | `map.taperedLine` |  | Free |  |
+| 有测试 | 主分支线条渐细 | `map.taperedLine` |  | Free |  |
 | 未做 | 紧凑型布局 | `map.compact` |  | Pro |  |
 | 未做 | 平衡导图（自动左右平衡） | `map.balance` |  | Free |  |
 | 未做 | 统一同级主题长度 | `map.uniformLength` |  | Pro |  |
 | 未做 | 分支自由布局 | `map.freeBranch` |  | Free |  |
-| 未做 | 灵活自由主题 | `map.flexibleFloating` |  | Free |  |
-| 未做 | 主题层叠（允许主题互相重叠） | `map.topicOverlap` |  | Free |  |
-| 未做 | 自动着色自由主题 | `map.autoColorFloating` |  | Free |  |
-| 未做 | 联系线颜色跟随主题 | `map.relLineFollowTopic` |  | Free |  |
+| 有测试 | 灵活自由主题 | `map.flexibleFloating` |  | Free |  |
+| 有测试 | 主题层叠（允许主题互相重叠） | `map.topicOverlap` |  | Free |  |
+| 有测试 | 自动着色自由主题 | `map.autoColorFloating` |  | Free |  |
+| 有测试 | 联系线颜色跟随主题 | `map.relLineFollowTopic` |  | Free |  |
 | 未做 | 手绘风格（骨架/线条/填充的手绘变体） | `map.handDrawn` |  | Free |  |
 | 未做 | 显示主题数统计（主题数/字数/字符数） | `map.topicCount` |  | Free |  |
 | 未做 | 画布概览（小地图） | `map.overview` |  | Free |  |

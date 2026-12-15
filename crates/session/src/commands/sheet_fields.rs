@@ -1,0 +1,162 @@
+//! 画布级的设置：画布样式里的键，以及画布对象上的开关字段（docs/format/02 §1、
+//! docs/format/03 §7）。还有调整画布顺序。
+
+use super::fields::{Owner, field, own_style, set_field, set_style};
+use super::{Args, flag, index, sheet, text};
+use crate::{CommandError, Session};
+use mm_model::Op;
+use serde_json::{Value, json};
+
+/// 画布风格（theme.map）给这个键的值。
+fn themed(session: &Session, sheet: usize, prop: &str) -> Option<String> {
+    let value = session
+        .doc()
+        .sheets()
+        .get(sheet)?
+        .extra
+        .get("theme")?
+        .get("map")?
+        .get("properties")?
+        .get(prop)?;
+    Some(match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    })
+}
+
+fn color(value: &str) -> Result<String, CommandError> {
+    let hex = value.strip_prefix('#').unwrap_or("");
+    if (hex.len() == 6 || hex.len() == 8) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(value.to_string())
+    } else {
+        Err(CommandError::BadArgs(format!(
+            "{value} 不是有效的颜色（#RRGGBB 或 #RRGGBBAA）"
+        )))
+    }
+}
+
+/// 画布背景颜色：画布样式 svg:fill。不填 value 回到风格给的背景。
+pub(super) fn background(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let value = text(args, "value").map(color).transpose()?;
+    set_style(session, Owner::Sheet(index), "svg:fill", value)?;
+    Ok(Value::Null)
+}
+
+/// 中日韩字体：画布样式 cjk-font-family。
+pub(super) fn cjk_font(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let value = match text(args, "value") {
+        Some(v) if v.trim().is_empty() => {
+            return Err(CommandError::BadArgs("字体名不能为空".into()));
+        }
+        other => other.map(str::to_string),
+    };
+    set_style(session, Owner::Sheet(index), "cjk-font-family", value)?;
+    Ok(Value::Null)
+}
+
+/// 主分支线条渐细：画布样式 line-tapered 取 tapered / none。按画布样式、其次
+/// theme.map 的有效值切换；风格已满足时只去掉画布自己的设置。
+pub(super) fn tapered_line(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let owner = Owner::Sheet(index);
+    let prop = "line-tapered";
+    let is_on = |v: Option<&str>| v == Some("tapered");
+    let current = is_on(
+        own_style(session, owner, prop)?
+            .or_else(|| themed(session, index, prop))
+            .as_deref(),
+    );
+    let enabled = flag(args, "enabled").unwrap_or(!current);
+    let value = if is_on(themed(session, index, prop).as_deref()) == enabled {
+        None
+    } else {
+        Some(if enabled { "tapered" } else { "none" }.to_string())
+    };
+    set_style(session, owner, prop, value)?;
+    Ok(json!({ "enabled": enabled }))
+}
+
+/// 画布对象上的开关字段：打开写 `on`，关闭删除字段（缺省即关闭，原版只写非默认值）。
+fn sheet_switch(
+    session: &mut Session,
+    args: &Args,
+    name: &str,
+    on: Value,
+) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let owner = Owner::Sheet(index);
+    let current = field(session, owner, name) == Some(&on);
+    let enabled = flag(args, "enabled").unwrap_or(!current);
+    if enabled != current {
+        set_field(session, owner, name, enabled.then_some(on))?;
+    }
+    Ok(json!({ "enabled": enabled }))
+}
+
+pub(super) fn flexible_floating(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    sheet_switch(session, args, "floatingTopicFlexible", Value::Bool(true))
+}
+
+pub(super) fn topic_overlap(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    sheet_switch(session, args, "topicOverlapping", json!("overlap"))
+}
+
+pub(super) fn auto_color_floating(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    sheet_switch(
+        session,
+        args,
+        "floatingTopicAutoColor",
+        json!("follow-color-theme"),
+    )
+}
+
+pub(super) fn rel_line_follow_topic(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    sheet_switch(
+        session,
+        args,
+        "relationshipAutoColor",
+        json!("follow-target-topic"),
+    )
+}
+
+/// 在画布上显示所有笔记：topicNotesDisplay 取 block；关闭回到缺省的 icon。
+/// 单个主题自己的 notesDisplay 不动（未经原版确认）。
+pub(super) fn notes_display_all(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    sheet_switch(session, args, "topicNotesDisplay", json!("block"))
+}
+
+/// 调整画布顺序。没有专门的移动操作，用「取下再放回」两步完成；画布上有被引用的
+/// 主题时取下会被拒绝，整条命令也就拒绝。
+pub(super) fn move_sheet(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let from = sheet(session, args)?;
+    let count = session.doc().sheets().len();
+    let to = index(args, "index").unwrap_or(0);
+    if to >= count {
+        return Err(CommandError::BadArgs(format!(
+            "目标位置要小于画布数 {count}"
+        )));
+    }
+    if from == to {
+        return Ok(json!({ "index": to, "moved": false }));
+    }
+    let moving = session
+        .doc()
+        .sheets()
+        .get(from)
+        .cloned()
+        .ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))?;
+    session.apply(Op::RemoveSheet { index: from })?;
+    session.apply(Op::InsertSheet {
+        index: to,
+        sheet: Box::new(moving),
+    })?;
+    Ok(json!({ "index": to, "moved": true }))
+}

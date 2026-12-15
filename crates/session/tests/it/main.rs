@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod elements;
+mod sheet_fields;
 mod structure;
 mod style;
 mod topic_edit;
@@ -151,6 +152,10 @@ fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out.extend_from_slice(&cd_offset.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out
+}
+
+fn sheet_field(session: &Session, sheet: usize, key: &str) -> Option<Value> {
+    session.doc().sheets().get(sheet)?.extra.get(key).cloned()
 }
 
 struct TempDir(PathBuf);

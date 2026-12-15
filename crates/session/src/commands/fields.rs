@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 #[derive(Clone, Copy)]
 pub(super) enum Owner {
     Topic(TopicKey),
+    Sheet(usize),
 }
 
 fn extra_of(session: &Session, owner: Owner) -> Result<&Extra, CommandError> {
@@ -18,6 +19,12 @@ fn extra_of(session: &Session, owner: Owner) -> Result<&Extra, CommandError> {
             .topic(key)
             .map(|t| &t.extra)
             .ok_or_else(|| mm_model::ModelError::NoSuchTopic.into()),
+        Owner::Sheet(index) => session
+            .doc()
+            .sheets()
+            .get(index)
+            .map(|s| &s.extra)
+            .ok_or_else(|| mm_model::ModelError::NoSuchSheet.into()),
     }
 }
 
@@ -39,6 +46,12 @@ pub(super) fn set_field(
     session.apply(match owner {
         Owner::Topic(topic) => Op::SetTopicField {
             topic,
+            key,
+            value,
+            position: None,
+        },
+        Owner::Sheet(sheet) => Op::SetSheetField {
+            sheet,
             key,
             value,
             position: None,

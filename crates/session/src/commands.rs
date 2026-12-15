@@ -6,6 +6,7 @@
 
 mod elements;
 mod fields;
+mod sheet_fields;
 mod structure;
 mod style;
 mod topic_edit;
@@ -890,6 +891,82 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[req("sheet", ParamKind::Sheet, "画布 ID 或序号")],
         run: sheet_remove,
+    },
+    CommandSpec {
+        id: "sheet.move",
+        title: "调整画布顺序",
+        effect: Effect::Edit,
+        params: &[
+            req("sheet", ParamKind::Sheet, "画布 ID 或序号"),
+            req("index", ParamKind::Index, "移到第几个位置（从 0 开始）"),
+        ],
+        run: sheet_fields::move_sheet,
+    },
+    CommandSpec {
+        id: "map.background",
+        title: "画布背景颜色",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt(
+                "value",
+                ParamKind::Text,
+                "#RRGGBB 或 #RRGGBBAA；不填则回到风格的背景",
+            ),
+        ],
+        run: sheet_fields::background,
+    },
+    CommandSpec {
+        id: "text.cjkFont",
+        title: "中日韩字体",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt("value", ParamKind::Text, "字体名；不填则清除画布的设置"),
+        ],
+        run: sheet_fields::cjk_font,
+    },
+    CommandSpec {
+        id: "map.taperedLine",
+        title: "主分支线条渐细",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: sheet_fields::tapered_line,
+    },
+    CommandSpec {
+        id: "map.flexibleFloating",
+        title: "灵活自由主题",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: sheet_fields::flexible_floating,
+    },
+    CommandSpec {
+        id: "map.topicOverlap",
+        title: "主题层叠",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: sheet_fields::topic_overlap,
+    },
+    CommandSpec {
+        id: "map.autoColorFloating",
+        title: "自动着色自由主题",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: sheet_fields::auto_color_floating,
+    },
+    CommandSpec {
+        id: "map.relLineFollowTopic",
+        title: "联系线颜色跟随主题",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: sheet_fields::rel_line_follow_topic,
+    },
+    CommandSpec {
+        id: "note.displayAll",
+        title: "显示画布上所有笔记",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: sheet_fields::notes_display_all,
     },
     CommandSpec {
         id: "doc.stats",
