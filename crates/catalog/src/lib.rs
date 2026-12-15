@@ -103,6 +103,8 @@ pub const VIA: &[(&str, &str)] = &[
     ("topic.dragMove", "topic.move"),
     ("view.toggleFold", "topic.setFolded"),
     ("export.svg", "file.export.svg"),
+    ("outline.fold", "topic.setFolded"),
+    ("outline.editText", "topic.setTitle"),
 ];
 
 const SCRIPTING: &str = "脚本与 Agent";

@@ -19,6 +19,7 @@ use ids::IdSource;
 use mm_format_xmind::{DEFAULT_STRUCTURE, Opened, Package, root_topic_extra, sheet_extra};
 use mm_model::{Document, Op, Sheet, Topic, TopicKey};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub struct Session {
@@ -188,6 +189,75 @@ impl Session {
         Ok((key, id))
     }
 
+    /// 把 `root` 这棵子树复制成一棵还没接入文档的新树，返回新树的根。之后用
+    /// [`Op::Attach`] 接入。
+    ///
+    /// - 每个主题换新 ID；子树内部互相引用的 ID（概要的 `topicId`、`xmind:#` 主题链接
+    ///   等）改成对应的新 ID，指向子树外的引用保持不变。原版复制粘贴时也会改写被
+    ///   复制范围内的 `xmind:#` 目标（docs/format/02 §11.1）。
+    /// - 主题自身样式 `style.id` 换新，避免两个样式对象同 ID（未经原版确认）。
+    /// - 子树里有子项顺序被锁定的主题（外框、概要、看不懂的子项）时拒绝：
+    ///   这些数据里还有本软件不认识的 ID，复制后会重复。
+    pub(crate) fn copy_subtree(&mut self, root: TopicKey) -> Result<TopicKey, CommandError> {
+        let originals: Vec<TopicKey> = self.doc.walk(root).collect();
+        let mut renamed: HashMap<String, String> = HashMap::new();
+        let mut chosen: HashSet<String> = HashSet::new();
+        for &key in &originals {
+            let topic = self
+                .doc
+                .topic(key)
+                .ok_or(mm_model::ModelError::NoSuchTopic)?;
+            if topic.order_locked {
+                return Err(CommandError::BadArgs(format!(
+                    "主题 {} 带有外框、概要或无法识别的子项，暂不支持复制",
+                    topic.id
+                )));
+            }
+            let old = topic.id.clone();
+            let new = loop {
+                let candidate = self.ids.next(&self.doc);
+                if chosen.insert(candidate.clone()) {
+                    break candidate;
+                }
+            };
+            renamed.insert(old, new);
+        }
+
+        let mut copies: HashMap<TopicKey, TopicKey> = HashMap::new();
+        for &key in &originals {
+            let topic = self
+                .doc
+                .topic(key)
+                .ok_or(mm_model::ModelError::NoSuchTopic)?;
+            let id = renamed.get(&topic.id).cloned().unwrap_or_default();
+            let mut copy = Topic::new(id, topic.title.clone());
+            copy.folded = topic.folded;
+            copy.structure = topic.structure.clone();
+            copy.extra = topic.extra.clone();
+            let (parent, slot) = (topic.parent(), topic.slot().clone());
+            for value in copy.extra.values_mut() {
+                rename_ids(value, &renamed);
+            }
+            if let Some(Value::Object(style)) = copy.extra.get_mut("style")
+                && style.get("id").is_some_and(Value::is_string)
+            {
+                style.insert("id".into(), Value::String(self.ids.next(&self.doc)));
+            }
+            let new_key = self.doc.create(copy)?;
+            copies.insert(key, new_key);
+            if key != root {
+                let parent = parent
+                    .and_then(|p| copies.get(&p).copied())
+                    .ok_or_else(|| CommandError::Internal("复制时找不到父主题".into()))?;
+                self.doc.link(parent, slot, new_key)?;
+            }
+        }
+        copies
+            .get(&root)
+            .copied()
+            .ok_or_else(|| CommandError::Internal("复制结果为空".into()))
+    }
+
     pub(crate) fn new_sheet(&mut self, title: String) -> Result<Sheet, CommandError> {
         Ok(new_sheet(&mut self.doc, &mut self.ids, title)?)
     }
@@ -265,6 +335,27 @@ impl Session {
         self.path = Some(path.to_path_buf());
         self.saved_state = self.history.state();
         Ok(true)
+    }
+}
+
+/// 把值里所有等于旧 ID（或 `xmind:#旧 ID`）的字符串换成新 ID。显式栈，不递归。
+fn rename_ids(value: &mut Value, renamed: &HashMap<String, String>) {
+    let mut stack = vec![value];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::String(text) => {
+                if let Some(new) = renamed.get(text.as_str()) {
+                    *text = new.clone();
+                } else if let Some(new) =
+                    text.strip_prefix("xmind:#").and_then(|id| renamed.get(id))
+                {
+                    *text = format!("xmind:#{new}");
+                }
+            }
+            Value::Array(items) => stack.extend(items.iter_mut()),
+            Value::Object(map) => stack.extend(map.values_mut()),
+            _ => {}
+        }
     }
 }
 

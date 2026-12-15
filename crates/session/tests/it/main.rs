@@ -4,6 +4,8 @@ use mm_session::{Access, CommandError, Session, commands};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+mod topic_edit;
+
 fn run(session: &mut Session, id: &str, args: Value) -> Result<Value, CommandError> {
     let Value::Object(map) = args else {
         panic!("参数必须是 JSON 对象")
@@ -61,6 +63,91 @@ fn tree(session: &mut Session, sheet: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// 主题的一个普通字段（会写进文件、本软件按原样保留的那些）。
+fn field(session: &Session, topic: &str, key: &str) -> Option<Value> {
+    let doc = session.doc();
+    doc.topic(doc.find(topic)?)?.extra.get(key).cloned()
+}
+
+/// 用手写的 content.json 打开一份文档。包用不压缩的 zip 写成，测试不需要额外依赖。
+fn from_content(content: &str) -> Session {
+    let entries: [(&str, &[u8]); 3] = [
+        ("content.json", content.as_bytes()),
+        ("metadata.json", b"{}"),
+        (
+            "manifest.json",
+            br#"{"file-entries":{"content.json":{},"metadata.json":{}}}"#,
+        ),
+    ];
+    Session::from_bytes(stored_zip(&entries)).unwrap()
+}
+
+/// 只有一张画布、根主题由参数给出的文档。
+fn from_root(root_topic: &str) -> Session {
+    from_content(&format!(
+        r#"[{{"id":"s","class":"sheet","title":"画布","rootTopic":{root_topic}}}]"#
+    ))
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = out.len() as u32;
+        let (crc, size, name_len) = (crc32(data), data.len() as u32, name.len() as u16);
+        let common = |buf: &mut Vec<u8>| {
+            for v in [20u16, 0, 0, 0, 33] {
+                buf.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in [crc, size, size] {
+                buf.extend_from_slice(&v.to_le_bytes());
+            }
+            buf.extend_from_slice(&name_len.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+        };
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        common(&mut out);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        common(&mut central);
+        for v in [0u16, 0, 0] {
+            central.extend_from_slice(&v.to_le_bytes());
+        }
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let (cd_offset, cd_size, count) =
+        (out.len() as u32, central.len() as u32, entries.len() as u16);
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    for v in [0u16, 0, count, count] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
 }
 
 struct TempDir(PathBuf);
@@ -662,4 +749,29 @@ fn every_command_describes_itself() {
             assert!(!param["doc"].as_str().unwrap().is_empty());
         }
     }
+}
+
+#[test]
+fn every_edit_command_is_refused_on_a_read_only_file() {
+    let mut s = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    for command in commands::registry() {
+        let about = command.describe();
+        if about["effect"] != "edit" {
+            continue;
+        }
+        let mut args = serde_json::Map::new();
+        for param in about["params"].as_array().unwrap() {
+            if param["required"] == true {
+                let dummy = match param["kind"].as_str().unwrap() {
+                    "bool" => json!(true),
+                    "index" | "sheet" => json!(1),
+                    _ => json!("x"),
+                };
+                args.insert(param["name"].as_str().unwrap().into(), dummy);
+            }
+        }
+        let error = s.run(command.id, &args).unwrap_err();
+        assert_eq!(error.code(), "read-only", "{}", command.id);
+    }
+    assert!(!s.is_dirty());
 }

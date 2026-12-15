@@ -4,6 +4,9 @@
 //! 调用的都是同一条命令。`crates/catalog` 里的功能清单按命令 ID 对照这张表，
 //! 生成 `docs/parity-checklist.md`。
 
+mod fields;
+mod topic_edit;
+
 use crate::{CommandError, Session, store};
 use mm_export::svg;
 use mm_format_xmind::Access;
@@ -268,6 +271,125 @@ static REGISTRY: &[CommandSpec] = &[
             opt("folded", ParamKind::Bool, "是否折叠，不填则切换"),
         ],
         run: topic_set_folded,
+    },
+    CommandSpec {
+        id: "topic.addParent",
+        title: "插入上级主题",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("title", ParamKind::Text, "新上级主题的标题，默认为空"),
+        ],
+        run: topic_edit::add_parent,
+    },
+    CommandSpec {
+        id: "edit.duplicate",
+        title: "复制主题",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::duplicate,
+    },
+    CommandSpec {
+        id: "edit.deleteSingleTopic",
+        title: "删除单个主题",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::delete_single,
+    },
+    CommandSpec {
+        id: "edit.clearText",
+        title: "清空文本",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::clear_text,
+    },
+    CommandSpec {
+        id: "topic.moveUp",
+        title: "主题上移",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::move_up,
+    },
+    CommandSpec {
+        id: "topic.moveDown",
+        title: "主题下移",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::move_down,
+    },
+    CommandSpec {
+        id: "topic.moveToFirst",
+        title: "移至最前",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::move_to_first,
+    },
+    CommandSpec {
+        id: "topic.moveToLast",
+        title: "移至最后",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::move_to_last,
+    },
+    CommandSpec {
+        id: "outline.indent",
+        title: "缩进",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::indent,
+    },
+    CommandSpec {
+        id: "outline.outdent",
+        title: "减少缩进",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::outdent,
+    },
+    CommandSpec {
+        id: "view.toggleFoldAll",
+        title: "折叠或展开所有次级分支",
+        effect: Effect::Edit,
+        params: &[
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "从哪个主题开始，默认画布的中心主题",
+            ),
+            SHEET,
+            opt("folded", ParamKind::Bool, "折叠还是展开，不填则按现状切换"),
+        ],
+        run: topic_edit::toggle_fold_all,
+    },
+    CommandSpec {
+        id: "view.foldToLevel",
+        title: "折叠到第 N 级",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "level",
+                ParamKind::Index,
+                "显示到第几级（1–9），中心主题为第 0 级",
+            ),
+            SHEET,
+        ],
+        run: topic_edit::fold_to_level,
+    },
+    CommandSpec {
+        id: "topic.width",
+        title: "调整主题宽度",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("width", ParamKind::Index, "文本宽度；不填则回到适应文本"),
+        ],
+        run: topic_edit::width,
+    },
+    CommandSpec {
+        id: "topic.resetPosition",
+        title: "重设位置",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::reset_position,
     },
     CommandSpec {
         id: "sheet.add",

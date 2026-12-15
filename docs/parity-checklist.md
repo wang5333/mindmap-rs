@@ -2,12 +2,12 @@
 
 > 本文件由 `cargo xtask parity` 生成，不要手改。数字只随代码、测试和真机验收变化。
 
-清单共 **541** 项，来自对原版 Xmind 27.01.05089 的[盘点](inventory/README.md)：一项是一个用户能单独触发的操作，或一个能单独调整的属性。其中 167 项要等桌面窗口、系统集成或联网服务，其余可以先做成引擎命令。
+清单共 **541** 项，来自对原版 Xmind 27.01.05089 的[盘点](inventory/README.md)：一项是一个用户能单独触发的操作，或一个能单独调整的属性。其中 165 项要等桌面窗口、系统集成或联网服务，其余可以先做成引擎命令。
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 21 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 21 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 37 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 37 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,7 +21,7 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 359 | 15 | 15 | 113 |
+| Free | 359 | 31 | 31 | 111 |
 | Free（有限制） | 56 | 1 | 1 | 28 |
 | Pro | 78 | 1 | 1 | 12 |
 | Pro+ | 28 | 0 | 0 | 4 |
@@ -37,9 +37,9 @@
 | 导出 | 34 | 1 | 1 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
 | 分享与协作 | 24 | 0 | 0 | 24 |
-| 编辑 | 28 | 4 | 4 | 0 |
+| 编辑 | 28 | 7 | 7 | 0 |
 | 选择 | 14 | 0 | 0 | 14 |
-| 主题 | 33 | 4 | 4 | 0 |
+| 主题 | 33 | 11 | 11 | 0 |
 | 关系与区域 | 24 | 0 | 0 | 0 |
 | 主题元素 | 61 | 0 | 0 | 0 |
 | 编号 | 8 | 0 | 0 | 0 |
@@ -49,8 +49,8 @@
 | 结构 | 13 | 0 | 0 | 0 |
 | 画布 | 29 | 3 | 3 | 0 |
 | 风格 | 10 | 0 | 0 | 0 |
-| 视图 | 30 | 1 | 1 | 29 |
-| 大纲 | 12 | 0 | 0 | 0 |
+| 视图 | 30 | 3 | 3 | 27 |
+| 大纲 | 12 | 4 | 4 | 0 |
 | 演说 | 21 | 0 | 0 | 0 |
 | ZEN | 6 | 0 | 0 | 6 |
 | 甘特图 | 11 | 0 | 0 | 0 |
@@ -224,10 +224,10 @@
 | 未做 | 剪切 | `edit.cut` |  | Free | ⌘X |
 | 未做 | 拷贝 | `edit.copy` |  | Free | ⌘C |
 | 未做 | 粘贴 | `edit.paste` |  | Free | ⌘V |
-| 未做 | 复制（原地复制主题） | `edit.duplicate` |  | Free | ⌘D |
+| 有测试 | 复制（原地复制主题） | `edit.duplicate` |  | Free | ⌘D |
 | 有测试 | 删除（连同子树） | `edit.delete` | `topic.delete` | Free | Delete/⌫ |
-| 未做 | 删除单个主题（保留子主题上提） | `edit.deleteSingleTopic` |  | Free | ⌘Delete |
-| 未做 | 清空文本 | `edit.clearText` |  | Free |  |
+| 有测试 | 删除单个主题（保留子主题上提） | `edit.deleteSingleTopic` |  | Free | ⌘Delete |
+| 有测试 | 清空文本 | `edit.clearText` |  | Free |  |
 | 未做 | 拷贝样式 | `edit.copyStyle` |  | Free | ⌥⌘C |
 | 未做 | 粘贴样式 | `edit.pasteStyle` |  | Free | ⌥⌘V |
 | 未做 | 重设样式 | `edit.resetStyle` |  | Free | ⌥⌘0 |
@@ -274,19 +274,19 @@
 | 有测试 | 插入细分主题（子主题） | `topic.addChild` |  | Free | Tab |
 | 有测试 | 插入主题（之后） | `topic.addSiblingAfter` | `topic.addSibling` | Free | ↩ |
 | 有测试 | 插入主题（之前） | `topic.addSiblingBefore` | `topic.addSibling` | Free | ⇧↩ |
-| 未做 | 插入上级主题 | `topic.addParent` |  | Free | ⌘↩ |
+| 有测试 | 插入上级主题 | `topic.addParent` |  | Free | ⌘↩ |
 | 未做 | 插入自由主题（画布空白处双击或菜单） | `topic.addFloating` |  | Free |  |
 | 未做 | 插入标注 | `topic.addCallout` |  | Free |  |
 | 未做 | 插入概要 | `topic.addSummary` |  | Free |  |
-| 未做 | 主题上移（与兄弟交换） | `topic.moveUp` |  | Free | ⌥↑ |
-| 未做 | 主题下移 | `topic.moveDown` |  | Free | ⌥↓ |
+| 有测试 | 主题上移（与兄弟交换） | `topic.moveUp` |  | Free | ⌥↑ |
+| 有测试 | 主题下移 | `topic.moveDown` |  | Free | ⌥↓ |
 | 未做 | 主题左移（与兄弟交换，横向结构） | `topic.moveLeft` |  | Free | ⌥← |
 | 未做 | 主题右移 | `topic.moveRight` |  | Free | ⌥→ |
-| 未做 | 移至最前（同级第一） | `topic.moveToFirst` |  | Free | ⌥⌘↑ |
-| 未做 | 移至最后 | `topic.moveToLast` |  | Free | ⌥⌘↓ |
+| 有测试 | 移至最前（同级第一） | `topic.moveToFirst` |  | Free | ⌥⌘↑ |
+| 有测试 | 移至最后 | `topic.moveToLast` |  | Free | ⌥⌘↓ |
 | 有测试 | 拖动主题改变父级/顺序/成为自由主题 | `topic.dragMove` | `topic.move` | Free |  |
-| 未做 | 重设位置（取消手动拖动的偏移） | `topic.resetPosition` |  | Free |  |
-| 未做 | 调整主题宽度（自定义宽度/适应文本） | `topic.width` |  | Free |  |
+| 有测试 | 重设位置（取消手动拖动的偏移） | `topic.resetPosition` |  | Free |  |
+| 有测试 | 调整主题宽度（自定义宽度/适应文本） | `topic.width` |  | Free |  |
 | 未做 | 从主题新建画布 | `topic.newSheetFromTopic` |  | Free（云端受 3 画布限制） |  |
 | 未做 | 主题标题富文本（局部加粗、斜体、颜色等） | `topic.richText` |  | Free |  |
 | 未做 | 置于顶层（自由主题/图片层级） | `topic.arrangeFront` |  | Free | ⌥⌘↑ |
@@ -556,8 +556,8 @@
 | 待窗口 | 缩放比例输入/选择 | `view.zoomScale` |  | Free |  |
 | 待窗口 | 仅显示该分支 / 显示全部内容 | `view.showBranchOnly` |  | Pro | ⌘; |
 | 有测试 | 折叠/展开细分主题 | `view.toggleFold` | `topic.setFolded` | Free | ⌘/ |
-| 待窗口 | 折叠/展开所有次级分支 | `view.toggleFoldAll` |  | Free | ⌥⌘/ |
-| 待窗口 | 折叠/展开到第 1–9 级 | `view.foldToLevel` |  | Free | ⌥⌘1…9 |
+| 有测试 | 折叠/展开所有次级分支 | `view.toggleFoldAll` |  | Free | ⌥⌘/ |
+| 有测试 | 折叠/展开到第 1–9 级 | `view.foldToLevel` |  | Free | ⌥⌘1…9 |
 | 待窗口 | 全屏 | `view.fullScreen` |  | Free | ⌃⌘F |
 | 待窗口 | 导航面板 - 主题（大纲树导航） | `view.navPanel.topic` |  | Free |  |
 | 待窗口 | 导航面板 - 笔记（查看所有笔记、搜索笔记） | `view.navPanel.notes` |  | Free |  |
@@ -581,16 +581,16 @@
 
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
-| 未做 | 缩进 | `outline.indent` |  | Free | Tab |
-| 未做 | 减少缩进 | `outline.outdent` |  | Free | ⇧Tab |
+| 有测试 | 缩进 | `outline.indent` |  | Free | Tab |
+| 有测试 | 减少缩进 | `outline.outdent` |  | Free | ⇧Tab |
 | 未做 | 创建新主题 | `outline.createTopic` |  | Free | ↩ |
 | 未做 | 快速删除主题 | `outline.quickDelete` |  | Free |  |
 | 未做 | 向上多选 | `outline.multiSelectUp` |  | Free | ⇧↑ |
 | 未做 | 向下多选 | `outline.multiSelectDown` |  | Free | ⇧↓ |
-| 未做 | 编辑文本（大纲模式） | `outline.editText` |  | Free |  |
+| 有测试 | 编辑文本（大纲模式） | `outline.editText` | `topic.setTitle` | Free |  |
 | 未做 | 移动到当前主题末尾 | `outline.moveToEnd` |  | Free |  |
 | 未做 | 移动到下个同级主题 | `outline.moveToNextSameLevel` |  | Free |  |
-| 未做 | 大纲中折叠/展开 | `outline.fold` |  | Free | ⌘/ |
+| 有测试 | 大纲中折叠/展开 | `outline.fold` | `topic.setFolded` | Free | ⌘/ |
 | 未做 | 大纲中插入笔记/标签/待办/任务/网页与主题链接/附件/语音/标记/图片/方程 | `outline.insertElements` |  | 同各元素 |  |
 | 未做 | 导出/打印大纲（PDF 选「大纲」） | `outline.exportPrint` |  | Free |  |
 

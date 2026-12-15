@@ -1,0 +1,292 @@
+//! 主题的结构编辑：插入上级、复制、删除单个、调整顺序和层级、折叠、宽度和位置。
+
+use super::fields::{Owner, set_field};
+use super::{Args, flag, id_of, index, required_topic, sheet, text, topic};
+use crate::{CommandError, Session};
+use mm_model::{Op, Slot, TopicKey};
+use serde_json::{Value, json};
+
+/// 普通子主题在父主题里的位置。中心主题和自由主题、概要、标注这类子项没有。
+fn place(session: &Session, key: TopicKey, what: &str) -> Result<(TopicKey, usize), CommandError> {
+    let node = session
+        .doc()
+        .topic(key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let Some(parent) = node.parent() else {
+        return Err(CommandError::BadArgs(format!("中心主题不能{what}")));
+    };
+    if node.slot() != &Slot::Attached {
+        return Err(CommandError::BadArgs(format!(
+            "自由主题、概要、标注不能{what}"
+        )));
+    }
+    let at = super::position(session, parent, key)
+        .ok_or_else(|| CommandError::Internal("主题不在父主题的子项里".into()))?;
+    Ok((parent, at))
+}
+
+fn children_len(session: &Session, key: TopicKey) -> usize {
+    session.doc().topic(key).map_or(0, |t| t.children().len())
+}
+
+fn unfold(session: &mut Session, key: TopicKey) -> Result<(), CommandError> {
+    if session.doc().topic(key).is_some_and(|t| t.folded) {
+        session.apply(Op::SetFolded {
+            topic: key,
+            folded: false,
+        })?;
+    }
+    Ok(())
+}
+
+/// 插入上级主题：新主题占住原位置，原主题成为它唯一的子主题。
+pub(super) fn add_parent(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let (parent, at) = place(session, key, "插入上级主题")?;
+    let (new, id) = session.new_topic(text(args, "title").unwrap_or_default().to_string())?;
+    session.apply(Op::Attach {
+        topic: new,
+        parent,
+        index: at,
+    })?;
+    session.apply(Op::Move {
+        topic: key,
+        parent: new,
+        index: 0,
+    })?;
+    Ok(json!({ "id": id }))
+}
+
+/// 原地复制主题（连同子树），副本紧跟在原主题之后。
+pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let (parent, at) = place(session, key, "复制")?;
+    let copy = session.copy_subtree(key)?;
+    session.apply(Op::Attach {
+        topic: copy,
+        parent,
+        index: at + 1,
+    })?;
+    Ok(json!({ "id": id_of(session, copy) }))
+}
+
+/// 删除单个主题：它的子主题按原顺序上提到它的位置。主题自己的标注随它一起删除。
+pub(super) fn delete_single(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let (parent, at) = place(session, key, "删除")?;
+    let children: Vec<TopicKey> = session
+        .doc()
+        .topic(key)
+        .map(|t| t.children().to_vec())
+        .unwrap_or_default();
+    for (offset, &child) in children.iter().enumerate() {
+        session.apply(Op::Move {
+            topic: child,
+            parent,
+            index: at + 1 + offset,
+        })?;
+    }
+    session.apply(Op::Detach { topic: key })?;
+    Ok(json!({ "liftedChildren": children.len() }))
+}
+
+/// 清空文本：标题变为空，富文本标题一并去掉。
+pub(super) fn clear_text(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    if session.doc().topic(key).and_then(|t| t.title.as_deref()) != Some("") {
+        session.apply(Op::SetTitle {
+            topic: key,
+            title: Some(String::new()),
+        })?;
+    }
+    set_field(session, Owner::Topic(key), "attributedTitle", None)?;
+    Ok(Value::Null)
+}
+
+/// 在同级之间移动到 `target`（取走之后的位置）。已经在那里时不产生修改。
+fn reorder(
+    session: &mut Session,
+    args: &Args,
+    target: impl Fn(usize, usize) -> usize,
+) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let (parent, at) = place(session, key, "调整顺序")?;
+    let last = children_len(session, parent).saturating_sub(1);
+    let to = target(at, last).min(last);
+    if to != at {
+        session.apply(Op::Move {
+            topic: key,
+            parent,
+            index: to,
+        })?;
+    }
+    Ok(json!({ "index": to, "moved": to != at }))
+}
+
+/// 和前一个同级主题交换。已经是第一个时不动（未经原版确认：原版是否循环到末尾）。
+pub(super) fn move_up(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reorder(session, args, |at, _| at.saturating_sub(1))
+}
+
+pub(super) fn move_down(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reorder(session, args, |at, _| at + 1)
+}
+
+pub(super) fn move_to_first(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reorder(session, args, |_, _| 0)
+}
+
+pub(super) fn move_to_last(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reorder(session, args, |_, last| last)
+}
+
+/// 缩进：成为前一个同级主题的最后一个子主题；那个主题折叠着就展开它。
+/// 按常见大纲软件的做法实现，未经原版确认。
+pub(super) fn indent(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let (parent, at) = place(session, key, "缩进")?;
+    let Some(previous) = at.checked_sub(1).and_then(|i| {
+        session
+            .doc()
+            .topic(parent)
+            .and_then(|t| t.children().get(i).copied())
+    }) else {
+        return Err(CommandError::BadArgs(
+            "第一个同级主题前面没有主题，不能缩进".into(),
+        ));
+    };
+    let len = children_len(session, previous);
+    session.apply(Op::Move {
+        topic: key,
+        parent: previous,
+        index: len,
+    })?;
+    unfold(session, previous)?;
+    Ok(json!({ "parent": id_of(session, previous) }))
+}
+
+/// 减少缩进：成为原父主题之后的同级主题。后面的同级主题仍留在原父主题下。
+/// 按常见大纲软件的做法实现，未经原版确认。
+pub(super) fn outdent(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let (parent, _) = place(session, key, "减少缩进")?;
+    let (grand, at) = place(session, parent, "再有上一级").map_err(|_| {
+        CommandError::BadArgs("中心主题和自由主题的直接子主题不能再减少缩进".into())
+    })?;
+    session.apply(Op::Move {
+        topic: key,
+        parent: grand,
+        index: at + 1,
+    })?;
+    Ok(json!({ "parent": id_of(session, grand) }))
+}
+
+/// 起点：指定的主题，否则指定画布（默认第一张）的中心主题。
+fn start(session: &Session, args: &Args) -> Result<TopicKey, CommandError> {
+    match topic(session, args, "topic")? {
+        Some(key) => Ok(key),
+        None => {
+            let index = sheet(session, args)?;
+            session
+                .doc()
+                .sheets()
+                .get(index)
+                .map(|s| s.root)
+                .ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))
+        }
+    }
+}
+
+fn has_children(session: &Session, key: TopicKey) -> bool {
+    children_len(session, key) > 0
+}
+
+fn set_folded(session: &mut Session, key: TopicKey, folded: bool) -> Result<bool, CommandError> {
+    let current = session.doc().topic(key).is_some_and(|t| t.folded);
+    if current != folded {
+        session.apply(Op::SetFolded { topic: key, folded })?;
+    }
+    Ok(current != folded)
+}
+
+/// 折叠或展开所有次级分支：起点下面所有带子主题的主题一起折叠；展开时连起点一起展开。
+/// 不填 folded 时，只要还有展开着的次级分支就折叠，否则展开。
+pub(super) fn toggle_fold_all(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let from = start(session, args)?;
+    let branches: Vec<TopicKey> = session
+        .doc()
+        .walk(from)
+        .skip(1)
+        .filter(|&k| has_children(session, k))
+        .collect();
+    let folded = flag(args, "folded").unwrap_or_else(|| {
+        branches
+            .iter()
+            .any(|&k| session.doc().topic(k).is_some_and(|t| !t.folded))
+    });
+    let mut changed = 0;
+    if !folded {
+        changed += usize::from(set_folded(session, from, false)?);
+    }
+    for key in branches {
+        changed += usize::from(set_folded(session, key, folded)?);
+    }
+    Ok(json!({ "folded": folded, "changed": changed }))
+}
+
+/// 折叠或展开到第 N 级：中心主题为第 0 级，第 N 级以内的分支展开，第 N 级的分支折叠，
+/// 更深的保持原样。以画布为范围，未经原版确认。
+pub(super) fn fold_to_level(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let level = index(args, "level").unwrap_or(0);
+    if !(1..=9).contains(&level) {
+        return Err(CommandError::BadArgs("level 取 1 到 9".into()));
+    }
+    let root = start(session, args)?;
+    let mut stack = vec![(root, 0usize)];
+    let mut plan = Vec::new();
+    while let Some((key, depth)) = stack.pop() {
+        let Some(node) = session.doc().topic(key) else {
+            continue;
+        };
+        if !node.children().is_empty() {
+            plan.push((key, depth >= level));
+        }
+        if depth < level {
+            for group in node.aux() {
+                stack.extend(group.items.iter().map(|&k| (k, depth + 1)));
+            }
+            stack.extend(node.children().iter().map(|&k| (k, depth + 1)));
+        }
+    }
+    let mut changed = 0;
+    for (key, folded) in plan {
+        changed += usize::from(set_folded(session, key, folded)?);
+    }
+    Ok(json!({ "level": level, "changed": changed }))
+}
+
+/// 自定义宽度：填 width 设为固定文本宽度，不填则回到适应文本（删除 customWidth）。
+pub(super) fn width(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let value = match index(args, "width") {
+        Some(0) => return Err(CommandError::BadArgs("宽度必须大于 0".into())),
+        Some(w) => Some(json!(w)),
+        None => None,
+    };
+    set_field(session, Owner::Topic(key), "customWidth", value)?;
+    Ok(Value::Null)
+}
+
+/// 重设位置：去掉手动拖动留下的 position。自由主题必须有位置（docs/format/05 §1），拒绝。
+pub(super) fn reset_position(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    if session
+        .doc()
+        .topic(key)
+        .is_some_and(|t| matches!(t.slot(), Slot::Aux(kind) if kind == "detached"))
+    {
+        return Err(CommandError::BadArgs("自由主题必须有位置，不能重设".into()));
+    }
+    let changed = set_field(session, Owner::Topic(key), "position", None)?;
+    Ok(json!({ "changed": changed }))
+}
