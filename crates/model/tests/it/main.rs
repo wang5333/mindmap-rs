@@ -313,7 +313,24 @@ fn random_edits_undo_to_initial_and_redo_to_final() {
             let pick = live[rng.below(live.len())];
             let other = live[rng.below(live.len())];
             let slots = doc.topic(other).unwrap().children().len() + 1;
-            let op = match rng.below(8) {
+            let op = match rng.below(11) {
+                8 => Op::SetTopicField {
+                    topic: pick,
+                    key: ["labels", "markers", "notes"][rng.below(3)].to_string(),
+                    // 三次里有一次是删除，这样设置、覆盖、删除都会走到。
+                    value: (rng.below(3) > 0).then(|| serde_json::json!([format!("值 {step}")])),
+                    position: None,
+                },
+                9 => Op::SetSheetField {
+                    sheet: 0,
+                    key: ["theme", "style"][rng.below(2)].to_string(),
+                    value: (rng.below(3) > 0).then(|| serde_json::json!({ "step": step })),
+                    position: None,
+                },
+                10 => Op::SetStructure {
+                    topic: pick,
+                    structure: (step % 3 > 0).then(|| format!("org.xmind.ui.s{}", step % 5)),
+                },
                 0 => Op::SetTitle {
                     topic: pick,
                     title: Some(format!("第 {step} 步")),
@@ -387,4 +404,61 @@ fn deep_chain_can_be_walked_and_compared() {
     assert_eq!(doc.depth(parent), 199_999);
     assert!(doc.content_eq(&doc.clone()));
     doc.check().unwrap();
+}
+
+/// 字段删除后撤销，要回到原来的位置：文件里字段的顺序不能因为一次撤销而改变。
+#[test]
+fn undoing_a_field_removal_restores_its_position() {
+    let (mut doc, keys) = sample();
+    let topic = keys[1];
+    for key in ["markers", "labels", "notes"] {
+        doc.apply(Op::SetTopicField {
+            topic,
+            key: key.into(),
+            value: Some(serde_json::json!([key])),
+            position: None,
+        })
+        .unwrap();
+    }
+    let order = |doc: &Document| -> Vec<String> {
+        doc.topic(topic).unwrap().extra.keys().cloned().collect()
+    };
+    let before = order(&doc);
+
+    let inverse = doc
+        .apply(Op::SetTopicField {
+            topic,
+            key: "labels".into(),
+            value: None,
+            position: None,
+        })
+        .unwrap();
+    assert!(!order(&doc).contains(&"labels".to_string()));
+    doc.apply(inverse).unwrap();
+    assert_eq!(order(&doc), before);
+}
+
+/// 有专门操作负责的字段，不能绕过它们当普通字段改。
+#[test]
+fn reserved_fields_cannot_be_set_as_plain_fields() {
+    let (mut doc, keys) = sample();
+    for key in ["title", "children", "summaries", "boundaries", "id"] {
+        let result = doc.apply(Op::SetTopicField {
+            topic: keys[1],
+            key: key.into(),
+            value: Some(serde_json::json!("x")),
+            position: None,
+        });
+        assert_eq!(result, Err(ModelError::ReservedField(key.into())));
+    }
+    let result = doc.apply(Op::SetSheetField {
+        sheet: 0,
+        key: "relationships".into(),
+        value: None,
+        position: None,
+    });
+    assert_eq!(
+        result,
+        Err(ModelError::ReservedField("relationships".into()))
+    );
 }

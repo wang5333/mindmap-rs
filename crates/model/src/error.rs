@@ -23,6 +23,8 @@ pub enum ModelError {
     NoSuchSheet,
     LastSheet,
     TooManyTopics,
+    /// 这个字段有专门的操作负责，不能当作普通字段直接改。
+    ReservedField(String),
     /// 只允许在文档构建阶段调用的方法被用在了已生效的主题上。
     BuilderOnly,
     /// 内部结构不一致，属于程序缺陷。
@@ -55,6 +57,7 @@ impl fmt::Display for ModelError {
             Self::NoSuchSheet => write!(f, "画布不存在"),
             Self::LastSheet => write!(f, "文档至少要保留一张画布"),
             Self::TooManyTopics => write!(f, "主题数量超出上限"),
+            Self::ReservedField(key) => write!(f, "字段 {key} 有专门的操作负责，不能直接修改"),
             Self::BuilderOnly => write!(f, "该方法只能在构建文档时使用"),
             Self::Corrupt(what) => write!(f, "文档内部结构不一致：{what}"),
         }

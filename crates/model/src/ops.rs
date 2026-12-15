@@ -1,4 +1,19 @@
-use crate::{Document, ModelError, Sheet, Slot, TopicKey};
+use crate::{Document, Extra, ModelError, Sheet, Slot, TopicKey};
+use serde_json::Value;
+
+/// 主题上由专门的操作负责的字段。概要和外框按子主题的序号划范围，
+/// 随意改动会让结构保护失效，所以也不能当普通字段改。
+const TOPIC_RESERVED: [&str; 7] = [
+    "id",
+    "title",
+    "children",
+    "structureClass",
+    "branch",
+    "summaries",
+    "boundaries",
+];
+/// 画布上由专门的操作负责的字段。关系线引用主题 ID，要和删除保护一起处理。
+const SHEET_RESERVED: [&str; 4] = ["id", "title", "rootTopic", "relationships"];
 
 /// 原子操作。每个操作成功后都返回能把文档恢复原状的逆操作。
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +41,27 @@ pub enum Op {
         topic: TopicKey,
         parent: TopicKey,
         index: usize,
+    },
+    /// 改主题的结构。`None` 表示跟随上级。
+    SetStructure {
+        topic: TopicKey,
+        structure: Option<String>,
+    },
+    /// 设置或删除主题上的一个普通字段（标记、标签、备注、链接、样式等）。
+    /// `value` 为 `None` 表示删除。`position` 只在撤销删除时使用，把字段放回原来的位置，
+    /// 这样写回文件时字段顺序不变。
+    SetTopicField {
+        topic: TopicKey,
+        key: String,
+        value: Option<Value>,
+        position: Option<usize>,
+    },
+    /// 设置或删除画布上的一个普通字段。含义同 [`Op::SetTopicField`]。
+    SetSheetField {
+        sheet: usize,
+        key: String,
+        value: Option<Value>,
+        position: Option<usize>,
     },
     SetSheetTitle {
         sheet: usize,
@@ -65,6 +101,51 @@ impl Document {
                 parent,
                 index,
             } => self.move_topic(topic, parent, index)?,
+            Op::SetStructure { topic, structure } => {
+                self.require_live(topic)?;
+                let old = std::mem::replace(&mut self.topic_mut(topic)?.structure, structure);
+                Op::SetStructure {
+                    topic,
+                    structure: old,
+                }
+            }
+            Op::SetTopicField {
+                topic,
+                key,
+                value,
+                position,
+            } => {
+                self.require_live(topic)?;
+                if TOPIC_RESERVED.contains(&key.as_str()) {
+                    return Err(ModelError::ReservedField(key));
+                }
+                let (value, position) =
+                    set_field(&mut self.topic_mut(topic)?.extra, &key, value, position);
+                Op::SetTopicField {
+                    topic,
+                    key,
+                    value,
+                    position,
+                }
+            }
+            Op::SetSheetField {
+                sheet,
+                key,
+                value,
+                position,
+            } => {
+                if SHEET_RESERVED.contains(&key.as_str()) {
+                    return Err(ModelError::ReservedField(key));
+                }
+                let entry = self.sheets.get_mut(sheet).ok_or(ModelError::NoSuchSheet)?;
+                let (value, position) = set_field(&mut entry.extra, &key, value, position);
+                Op::SetSheetField {
+                    sheet,
+                    key,
+                    value,
+                    position,
+                }
+            }
             Op::SetSheetTitle { sheet, title } => {
                 let entry = self.sheets.get_mut(sheet).ok_or(ModelError::NoSuchSheet)?;
                 let old = std::mem::replace(&mut entry.title, title);
@@ -211,5 +292,35 @@ impl Document {
             .iter()
             .position(|&k| k == child)
             .ok_or(ModelError::Corrupt("父主题的子项里找不到该主题"))
+    }
+}
+
+/// 设置或删除一个字段，返回撤销时要用的旧值和位置。
+/// 已有的字段原地替换；新字段放在 `position`，没有指定就放在最后。
+fn set_field(
+    extra: &mut Extra,
+    key: &str,
+    value: Option<Value>,
+    position: Option<usize>,
+) -> (Option<Value>, Option<usize>) {
+    match value {
+        Some(value) => {
+            if let Some(slot) = extra.get_mut(key) {
+                return (Some(std::mem::replace(slot, value)), None);
+            }
+            match position {
+                Some(index) if index <= extra.len() => {
+                    extra.shift_insert(index, key.to_string(), value);
+                }
+                _ => {
+                    extra.insert(key.to_string(), value);
+                }
+            }
+            (None, None)
+        }
+        None => {
+            let index = extra.keys().position(|k| k == key);
+            (extra.shift_remove(key), index)
+        }
     }
 }
