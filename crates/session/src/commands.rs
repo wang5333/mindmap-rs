@@ -5,6 +5,7 @@
 //! 生成 `docs/parity-checklist.md`。
 
 mod fields;
+mod structure;
 mod topic_edit;
 
 use crate::{CommandError, Session, store};
@@ -390,6 +391,27 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[TOPIC],
         run: topic_edit::reset_position,
+    },
+    CommandSpec {
+        id: "structure.set",
+        title: "设置主题结构",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "structure",
+                ParamKind::Text,
+                "结构 ID，如 org.xmind.ui.logic.right，可省略 org.xmind.ui. 前缀",
+            ),
+        ],
+        run: structure::set,
+    },
+    CommandSpec {
+        id: "structure.followParent",
+        title: "继承上级节点结构",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: structure::follow_parent,
     },
     CommandSpec {
         id: "sheet.add",

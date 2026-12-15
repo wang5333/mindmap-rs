@@ -4,6 +4,7 @@ use mm_session::{Access, CommandError, Session, commands};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+mod structure;
 mod topic_edit;
 
 fn run(session: &mut Session, id: &str, args: Value) -> Result<Value, CommandError> {
