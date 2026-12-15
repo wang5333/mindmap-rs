@@ -1,6 +1,6 @@
 //! 量出每个主题的盒子，并把可见的主题按先序排好。用显式栈，深树不会耗尽调用栈。
 
-use crate::{Metrics, Placed, Rect, Side, TextMeasurer};
+use crate::{Metrics, Placed, PlacedImage, PlacedMarker, Rect, Side, TextMeasurer};
 use mm_model::{Document, TopicKey};
 use mm_style::SheetStyles;
 
@@ -36,12 +36,18 @@ pub(crate) fn measure(
         let (pad_x, pad_y) = crate::padding(&style, styles.builtin_theme, metrics);
         let text = measurer.measure(topic.title_str(), font_size);
         // 外形有斜边或弧线时盒子要更大，文字居中，内边距按最终的盒子重算。
+        let content = content(topic, text, font_size);
         let (w, h) = crate::draw::grow(
             style.shape,
-            (text.w + pad_x * 2.0).max(metrics.min_width),
-            text.h + pad_y * 2.0,
+            (content.size.w + pad_x * 2.0).max(metrics.min_width),
+            content.size.h + pad_y * 2.0,
         );
-        let (pad_x, pad_y) = ((w - text.w) / 2.0, (h - text.h) / 2.0);
+        let (pad_x, pad_y) = ((w - content.size.w) / 2.0, (h - content.size.h) / 2.0);
+        let shift = |r: Rect| Rect {
+            x: r.x + pad_x,
+            y: r.y + pad_y,
+            ..r
+        };
         let index = tree.nodes.len();
         let hidden = if topic.folded {
             doc.walk(key).count() - 1
@@ -71,6 +77,21 @@ pub(crate) fn measure(
             style,
             parent,
             hidden,
+            text: shift(content.text),
+            markers: content
+                .markers
+                .into_iter()
+                .map(|(id, x, y, size)| PlacedMarker {
+                    id,
+                    x: x + pad_x,
+                    y: y + pad_y,
+                    size,
+                })
+                .collect(),
+            image: content.image.map(|(src, rect)| PlacedImage {
+                src,
+                rect: shift(rect),
+            }),
         });
         tree.children.push(Vec::new());
         if let Some(parent) = parent {
@@ -84,4 +105,135 @@ pub(crate) fn measure(
         }
     }
     tree
+}
+
+/// 主题盒子里的内容怎么摆。坐标相对内容区的左上角。
+struct Content {
+    size: crate::Size,
+    text: Rect,
+    markers: Vec<(String, f32, f32, f32)>,
+    image: Option<(String, Rect)>,
+}
+
+/// 横向相邻两项之间的间隔。
+const GAP_X: f32 = 10.0;
+/// 纵向相邻两项之间的间隔。
+const GAP_Y: f32 = 12.0;
+/// 文件没写图片尺寸时用的边长。原版会按原图等比缩进 200×200，
+/// 布局这一层读不到图片本身，先用一个固定的方块。
+const IMAGE_FALLBACK: f32 = 120.0;
+const IMAGE_MAX: f32 = 4000.0;
+
+/// 标记在标题左边排成一排，互相叠住半个；图片按 `align` 放在标题的上下左右。
+/// 规则来自 docs/format/06 §1.1，未经原版样本核对。
+fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Content {
+    let ids: Vec<String> = topic
+        .extra
+        .get("markers")
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("markerId")?.as_str())
+        .map(str::to_string)
+        .collect();
+    let cell = font_size * 4.0 / 3.0;
+    let step = cell - font_size / 2.0;
+    let prefix = match ids.len() {
+        0 => 0.0,
+        n => cell + step * (n - 1) as f32 + GAP_X,
+    };
+
+    let picture = topic.extra.get("image").and_then(|image| {
+        let src = image.get("src")?.as_str()?.to_string();
+        let side = |key: &str| {
+            image
+                .get(key)
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| v.min(IMAGE_MAX))
+        };
+        let (w, h) = match (side("width"), side("height")) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(s), None) | (None, Some(s)) => (s, s),
+            (None, None) => (IMAGE_FALLBACK, IMAGE_FALLBACK),
+        };
+        let align = image.get("align").and_then(|a| a.as_str()).unwrap_or("top");
+        Some((src, w, h, align.to_string()))
+    });
+
+    // 中心组：图片和标题。
+    let (group, mut text_at, image_at) = match &picture {
+        None => ((text.w, text.h), (0.0, 0.0), None),
+        Some((_, w, h, align)) => match align.as_str() {
+            "left" | "right" => {
+                let height = text.h.max(*h);
+                let (image_x, text_x) = if align == "left" {
+                    (0.0, w + GAP_X)
+                } else {
+                    (text.w + GAP_X, 0.0)
+                };
+                (
+                    (w + GAP_X + text.w, height),
+                    (text_x, (height - text.h) / 2.0),
+                    Some((image_x, (height - h) / 2.0)),
+                )
+            }
+            other => {
+                let width = text.w.max(*w);
+                let (image_y, text_y) = if other == "bottom" {
+                    (text.h + GAP_Y, 0.0)
+                } else {
+                    (0.0, h + GAP_Y)
+                };
+                (
+                    (width, h + GAP_Y + text.h),
+                    ((width - text.w) / 2.0, text_y),
+                    Some(((width - w) / 2.0, image_y)),
+                )
+            }
+        },
+    };
+
+    // 标记对齐标题那一行，而不是整个中心组。
+    let title_center = text_at.1 + text.h / 2.0;
+    // 标记比标题高时，整个中心组往下让出位置。没有标记就不用让。
+    let lift = if prefix > 0.0 {
+        (cell / 2.0 - title_center).max(0.0)
+    } else {
+        0.0
+    };
+    text_at = (text_at.0 + prefix, text_at.1 + lift);
+    let markers = ids
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| (id, step * i as f32, title_center + lift - cell / 2.0, cell))
+        .collect();
+    let image = picture.zip(image_at).map(|((src, w, h, _), (x, y))| {
+        (
+            src,
+            Rect {
+                x: x + prefix,
+                y: y + lift,
+                w,
+                h,
+            },
+        )
+    });
+    let bottom =
+        (group.1 + lift).max(title_center + lift + if prefix > 0.0 { cell / 2.0 } else { 0.0 });
+    Content {
+        size: crate::Size {
+            w: prefix + group.0,
+            h: bottom,
+        },
+        text: Rect {
+            x: text_at.0,
+            y: text_at.1,
+            w: text.w,
+            h: text.h,
+        },
+        markers,
+        image,
+    }
 }

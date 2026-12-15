@@ -12,15 +12,25 @@ pub use markdown::markdown;
 pub use opml::opml;
 pub use tree::TextExport;
 
-use mm_layout::{Connector, Outline, Placed, Seg, SheetLayout, outline};
+use mm_layout::{Connector, Outline, Placed, Prim, Seg, SheetLayout, marker_art, outline};
 use mm_model::Document;
 use std::fmt::Write;
 
 const MARGIN: f32 = 32.0;
 const FONT: &str = "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif";
 
-/// 把一张画布的布局画成 SVG。
+/// 把一张画布的布局画成 SVG。主题上的图片只画出占位的框。
 pub fn svg(doc: &Document, layout: &SheetLayout) -> String {
+    svg_with_images(doc, layout, &|_| None)
+}
+
+/// 把一张画布的布局画成 SVG。`image` 按文件包里的条目名给出图片内容，
+/// 给不出的图片画成占位的框。
+pub fn svg_with_images(
+    doc: &Document,
+    layout: &SheetLayout,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> String {
     let bounds = layout.bounds;
     let (width, height) = (bounds.w + MARGIN * 2.0, bounds.h + MARGIN * 2.0);
     let (dx, dy) = (MARGIN - bounds.x, MARGIN - bounds.y);
@@ -78,13 +88,18 @@ pub fn svg(doc: &Document, layout: &SheetLayout) -> String {
     }
 
     for node in &layout.nodes {
-        draw_node(&mut out, doc, node);
+        draw_node(&mut out, doc, node, image);
     }
     out.push_str("</g></svg>\n");
     out
 }
 
-fn draw_node(out: &mut String, doc: &Document, node: &Placed) {
+fn draw_node(
+    out: &mut String,
+    doc: &Document,
+    node: &Placed,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+) {
     let rect = node.rect;
     let style = &node.style;
     let fill = style.fill.map_or("none".to_string(), |c| c.to_hex());
@@ -137,9 +152,10 @@ fn draw_node(out: &mut String, doc: &Document, node: &Placed) {
     let title = doc.topic(node.topic).map(|t| t.title_str()).unwrap_or("");
     let lines: Vec<&str> = title.split('\n').collect();
     let line_height = node.font_size * 1.4;
+    let text = node.absolute(node.text);
     // 基线大约在字高中线下方 0.35 个字号处。
     let first =
-        rect.center_y() - line_height * (lines.len() as f32 - 1.0) / 2.0 + node.font_size * 0.35;
+        text.center_y() - line_height * (lines.len() as f32 - 1.0) / 2.0 + node.font_size * 0.35;
     let mut attrs = String::new();
     if style.bold {
         attrs.push_str(r#" font-weight="bold""#);
@@ -166,12 +182,52 @@ fn draw_node(out: &mut String, doc: &Document, node: &Placed) {
         let _ = write!(
             out,
             r#"<tspan x="{:.1}" y="{:.1}">{}</tspan>"#,
-            rect.x + rect.w / 2.0,
+            text.x + text.w / 2.0,
             first + line_height * i as f32,
             escape(line)
         );
     }
     out.push_str("</text>");
+
+    if let Some(picture) = &node.image {
+        let at = node.absolute(picture.rect);
+        let place = format!(
+            r#"x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}""#,
+            at.x, at.y, at.w, at.h
+        );
+        let data = picture
+            .entry()
+            .and_then(|entry| Some((mime(entry)?, image(entry)?)));
+        match data {
+            Some((mime, bytes)) => {
+                let _ = write!(
+                    out,
+                    r#"<image {place} preserveAspectRatio="xMidYMid meet" href="data:{mime};base64,{}"/>"#,
+                    base64(&bytes)
+                );
+            }
+            None => {
+                let _ = write!(
+                    out,
+                    r##"<rect {place} fill="none" stroke="#9aa0a6" stroke-dasharray="4 3"/>"##
+                );
+            }
+        }
+    }
+    // 排在前面的标记画在上层，所以倒着画。
+    for marker in node.markers.iter().rev() {
+        let _ = write!(
+            out,
+            r#"<g transform="translate({:.1} {:.1}) scale({:.2})">"#,
+            rect.x + marker.x,
+            rect.y + marker.y,
+            marker.size
+        );
+        for prim in marker_art(&marker.id).prims {
+            draw_prim(out, &prim);
+        }
+        out.push_str("</g>");
+    }
 
     if node.hidden > 0 {
         let (x, y) = node.badge_center(12.0);
@@ -183,6 +239,92 @@ fn draw_node(out: &mut String, doc: &Document, node: &Placed) {
             node.hidden
         );
     }
+}
+
+fn draw_prim(out: &mut String, prim: &Prim) {
+    let _ = match prim {
+        Prim::Circle {
+            center,
+            radius,
+            fill,
+            stroke,
+        } => {
+            let fill = fill.map_or("none".to_string(), |c| c.to_hex());
+            let (color, width) = stroke.map_or(("none".to_string(), 0.0), |(c, w)| (c.to_hex(), w));
+            write!(
+                out,
+                r#"<circle cx="{:.3}" cy="{:.3}" r="{radius:.3}" fill="{fill}" stroke="{color}" stroke-width="{width:.3}"/>"#,
+                center.0, center.1
+            )
+        }
+        Prim::Polygon { points, fill } => {
+            let list: Vec<String> = points
+                .iter()
+                .map(|(x, y)| format!("{x:.3},{y:.3}"))
+                .collect();
+            write!(
+                out,
+                r#"<polygon points="{}" fill="{}"/>"#,
+                list.join(" "),
+                fill.to_hex()
+            )
+        }
+        Prim::Line {
+            from,
+            to,
+            color,
+            width,
+        } => write!(
+            out,
+            r#"<line x1="{:.3}" y1="{:.3}" x2="{:.3}" y2="{:.3}" stroke="{}" stroke-width="{width:.3}" stroke-linecap="round"/>"#,
+            from.0,
+            from.1,
+            to.0,
+            to.1,
+            color.to_hex()
+        ),
+        Prim::Text { text, size, color } => write!(
+            out,
+            r#"<text x="0.5" y="{:.3}" text-anchor="middle" font-size="{size:.3}" font-weight="bold" fill="{}">{}</text>"#,
+            0.5 + size * 0.35,
+            color.to_hex(),
+            escape(text)
+        ),
+    };
+}
+
+/// 按扩展名判断图片类型。不认识的不嵌入。
+fn mime(entry: &str) -> Option<&'static str> {
+    let extension = entry.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => return None,
+    })
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= chunk.len() {
+                out.push(char::from(TABLE[((n >> shift) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn escape(text: &str) -> String {
@@ -235,5 +377,59 @@ mod tests {
             image.contains(&format!("fill=\"{}\"", layout.background.to_hex())),
             "背景用算出来的画布颜色"
         );
+    }
+
+    #[test]
+    fn markers_and_images_are_drawn_and_images_are_embedded() {
+        let mut doc = Document::new();
+        let mut topic = Topic::new("r", Some("带图".into()));
+        topic.extra.insert(
+            "markers".into(),
+            serde_json::json!([{"markerId": "priority-1"}, {"markerId": "task-half"}]),
+        );
+        topic.extra.insert(
+            "image".into(),
+            serde_json::json!({"src": "xap:resources/a.png", "width": 40, "height": 30}),
+        );
+        let root = doc.alloc(topic).unwrap();
+        doc.push_sheet(Sheet {
+            id: "s".into(),
+            title: None,
+            root,
+            extra: Default::default(),
+        })
+        .unwrap();
+        let layout = layout_sheet(&doc, 0, &EstimateMeasurer, &Metrics::default()).unwrap();
+        let node = &layout.nodes[0];
+        assert_eq!(node.markers.len(), 2);
+        let picture = node.image.as_ref().unwrap();
+        assert!(picture.rect.bottom() <= node.text.y, "图片默认在标题上方");
+        assert!(
+            node.markers[1].x + node.markers[1].size <= node.text.x,
+            "标记在标题左边"
+        );
+
+        let plain = svg(&doc, &layout);
+        assert_eq!(
+            plain.matches("<g transform=\"translate(").count(),
+            3,
+            "两个标记各一组"
+        );
+        assert!(
+            plain.contains("stroke-dasharray"),
+            "拿不到图片内容时画占位框"
+        );
+
+        let embedded = svg_with_images(&doc, &layout, &|entry| {
+            (entry == "resources/a.png").then(|| b"Man".to_vec())
+        });
+        assert!(embedded.contains("data:image/png;base64,TWFu"));
+    }
+
+    #[test]
+    fn base64_pads_short_tails() {
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+        assert_eq!(base64(b""), "");
     }
 }

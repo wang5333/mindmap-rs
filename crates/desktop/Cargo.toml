@@ -19,11 +19,11 @@ mm-agent.workspace = true
 serde_json.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "accesskit", "system_fonts", "clipboard", "default_fonts"] }
 rfd = { version = "0.18", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 egui_system_font_provider = "0.38"
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true

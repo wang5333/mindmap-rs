@@ -55,7 +55,7 @@ pub const LAYERS: &[Layer] = &[
     Layer {
         package: "mm-export",
         level: 3,
-        external: &[],
+        external: &["serde_json"],
     },
     // L4：引擎（命令注册表、事务、保存）
     Layer {

@@ -7,9 +7,11 @@
 
 mod draw;
 mod engine;
+mod marker;
 mod tidy;
 
 pub use draw::{Connector, Outline, Seg, outline};
+pub use marker::{MarkerArt, Prim, marker_art};
 use mm_model::{Document, TopicKey};
 pub use mm_style::{Align, Color, Kind, LineClass, Shape, TopicStyle};
 
@@ -265,6 +267,36 @@ pub struct Placed {
     pub parent: Option<usize>,
     /// 因为折叠而没有显示的后代数量。
     pub hidden: usize,
+    /// 标题文字占的位置，相对主题盒子的左上角。
+    pub text: Rect,
+    /// 标记，按文件里的顺序。排在前面的画在上层。
+    pub markers: Vec<PlacedMarker>,
+    pub image: Option<PlacedImage>,
+}
+
+/// 主题上的一个标记。位置相对主题盒子的左上角。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedMarker {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    /// 占一个边长为 `size` 的方格。
+    pub size: f32,
+}
+
+/// 主题上的图片。位置相对主题盒子的左上角。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedImage {
+    /// 文件里写的来源，例如 `xap:resources/a.png`。
+    pub src: String,
+    pub rect: Rect,
+}
+
+impl PlacedImage {
+    /// 图片在文件包里的条目名。来源是网址等别的写法时返回 `None`。
+    pub fn entry(&self) -> Option<&str> {
+        self.src.strip_prefix("xap:")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -316,6 +348,15 @@ pub fn layout_sheet(
 }
 
 impl Placed {
+    /// 把相对主题盒子的矩形换成画布坐标。
+    pub fn absolute(&self, inner: Rect) -> Rect {
+        Rect {
+            x: self.rect.x + inner.x,
+            y: self.rect.y + inner.y,
+            ..inner
+        }
+    }
+
     /// 折叠标记的圆心，`gap` 是它离主题边框多远。
     pub fn badge_center(&self, gap: f32) -> (f32, f32) {
         let center_x = self.rect.x + self.rect.w / 2.0;

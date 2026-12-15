@@ -129,6 +129,10 @@ pub struct App {
     quit: bool,
     /// AI Agent 连进来的通道。
     agent: Option<mm_agent::bridge::Bridge>,
+    /// 主题图片的纹理，按文件包里的条目名存。解不出来的记 `None`，不反复重试。
+    textures: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+    /// 纹理是给哪一份文档载入的。
+    textures_epoch: u64,
 }
 
 impl Default for App {
@@ -161,6 +165,8 @@ impl App {
             canvas_area: egui::Rect::NOTHING,
             quit: false,
             agent: None,
+            textures: Default::default(),
+            textures_epoch: 0,
         }
     }
 

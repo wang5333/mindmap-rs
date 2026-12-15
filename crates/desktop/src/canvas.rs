@@ -105,11 +105,111 @@ pub(crate) fn neighbour(layout: &SheetLayout, index: usize, direction: Direction
         .position(|n| n.parent == Some(index) && beyond(n).is_some())
 }
 
+/// 按布局给的图元画一个标记。`origin` 是方格的左上角，`cell` 是它的边长。
+fn paint_marker(painter: &egui::Painter, origin: Pos2, cell: f32, id: &str) {
+    use mm_layout::Prim;
+    let at = |p: (f32, f32)| origin + Vec2::new(p.0, p.1) * cell;
+    for prim in mm_layout::marker_art(id).prims {
+        match prim {
+            Prim::Circle {
+                center,
+                radius,
+                fill,
+                stroke,
+            } => {
+                painter.circle(
+                    at(center),
+                    radius * cell,
+                    fill.map_or(Color32::TRANSPARENT, color32),
+                    stroke.map_or(Stroke::NONE, |(c, w)| Stroke::new(w * cell, color32(c))),
+                );
+            }
+            Prim::Polygon { points, fill } => {
+                painter.add(egui::Shape::convex_polygon(
+                    points.into_iter().map(at).collect(),
+                    color32(fill),
+                    Stroke::NONE,
+                ));
+            }
+            Prim::Line {
+                from,
+                to,
+                color,
+                width,
+            } => {
+                painter.line_segment(
+                    [at(from), at(to)],
+                    Stroke::new(width * cell, color32(color)),
+                );
+            }
+            Prim::Text { text, size, color } => {
+                if size * cell >= 3.0 {
+                    painter.text(
+                        at((0.5, 0.5)),
+                        egui::Align2::CENTER_CENTER,
+                        text,
+                        egui::FontId::proportional(size * cell),
+                        color32(color),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 一张图片最多多少字节、边长最多多少像素。超过的不载入，画占位框。
+const IMAGE_MAX_BYTES: usize = 64 * 1024 * 1024;
+const IMAGE_MAX_SIDE: u32 = 8192;
+
+fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
+    if bytes.len() > IMAGE_MAX_BYTES {
+        return None;
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(IMAGE_MAX_SIDE);
+    limits.max_image_height = Some(IMAGE_MAX_SIDE);
+    reader.limits(limits);
+    let pixels = reader.decode().ok()?.to_rgba8();
+    let size = [pixels.width() as usize, pixels.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        pixels.as_raw(),
+    ))
+}
+
 fn color32(color: mm_layout::Color) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
 }
 
 impl App {
+    /// 把画面上用到、还没载入的图片从文件包里读出来。
+    fn load_textures(&mut self, ctx: &egui::Context, layout: &SheetLayout) {
+        if self.textures_epoch != self.epoch {
+            self.textures.clear();
+            self.textures_epoch = self.epoch;
+        }
+        for node in &layout.nodes {
+            let Some(entry) = node.image.as_ref().and_then(|picture| picture.entry()) else {
+                continue;
+            };
+            if self.textures.contains_key(entry) {
+                continue;
+            }
+            let texture = self
+                .session
+                .package()
+                .entry_bytes(entry)
+                .ok()
+                .flatten()
+                .and_then(|bytes| decode(&bytes))
+                .map(|image| ctx.load_texture(entry, image, egui::TextureOptions::LINEAR));
+            self.textures.insert(entry.to_string(), texture);
+        }
+    }
+
     pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
         let area = ui.available_rect_before_wrap();
         self.canvas_area = area;
@@ -119,6 +219,7 @@ impl App {
             painter.rect_filled(area, 0.0, Color32::WHITE);
             return;
         };
+        self.load_textures(ui.ctx(), &layout);
         let center = area.center();
 
         self.place_view(&layout, area);
@@ -431,12 +532,47 @@ impl App {
                 && let Some(topic) = doc.topic(node.topic)
             {
                 painter.text(
-                    rect.center(),
+                    view.to_screen(center, node.absolute(node.text)).center(),
                     egui::Align2::CENTER_CENTER,
                     topic.title_str(),
                     egui::FontId::proportional(font),
                     text_color,
                 );
+            }
+
+            if let Some(picture) = &node.image {
+                let slot = view.to_screen(center, node.absolute(picture.rect));
+                let texture = picture
+                    .entry()
+                    .and_then(|entry| self.textures.get(entry))
+                    .and_then(Option::as_ref);
+                match texture {
+                    Some(texture) => {
+                        // 等比放进给它的位置里。
+                        let size = texture.resolution_vec2();
+                        let scale = (slot.width() / size.x).min(slot.height() / size.y);
+                        painter.image(
+                            texture.id(),
+                            Rect::from_center_size(slot.center(), size * scale),
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                    None => {
+                        painter.rect_stroke(
+                            slot,
+                            2.0,
+                            Stroke::new(1.0, text_color.gamma_multiply(0.3)),
+                            StrokeKind::Inside,
+                        );
+                    }
+                }
+            }
+            // 排在前面的标记画在上层，所以倒着画。
+            for marker in node.markers.iter().rev() {
+                let cell = marker.size * view.zoom;
+                let origin = rect.min + Vec2::new(marker.x, marker.y) * view.zoom;
+                paint_marker(painter, origin, cell, &marker.id);
             }
 
             if selected == Some(node.topic) {

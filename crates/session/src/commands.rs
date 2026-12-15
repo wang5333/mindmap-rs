@@ -13,7 +13,7 @@ mod topic_edit;
 mod transfer;
 
 use crate::{CommandError, Session, store};
-use mm_export::svg;
+use mm_export::svg_with_images;
 use mm_format_xmind::Access;
 use mm_layout::{EstimateMeasurer, Metrics, layout_sheet};
 use mm_model::{Op, Slot, TopicKey};
@@ -1157,7 +1157,11 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
     let sheet = sheet(session, args)?;
     let layout = layout_sheet(session.doc(), sheet, &EstimateMeasurer, &Metrics::default())
         .ok_or_else(|| CommandError::Internal("画布无法排版".into()))?;
-    store::write_atomic(path, svg(session.doc(), &layout).as_bytes())?;
+    let package = session.package();
+    let image = svg_with_images(session.doc(), &layout, &|entry| {
+        package.entry_bytes(entry).ok().flatten()
+    });
+    store::write_atomic(path, image.as_bytes())?;
     Ok(json!({
         "path": path.display().to_string(),
         "topics": layout.nodes.len(),
