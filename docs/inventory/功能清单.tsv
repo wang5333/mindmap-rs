@@ -1,0 +1,538 @@
+分组	建议的命令ID	中文名	英文名	套餐档位	快捷键	依据
+应用	app.about	关于 Xmind	About Xmind	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+应用	app.upgrade	升级（打开购买窗口）	Upgrade	不适用		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+应用	app.subscriptionInfo	订阅信息	Subscription Info	不适用		包内:命令标签表(main.js)
+应用	app.licenseInfo	授权信息	License Info	不适用		包内:命令标签表(main.js)
+应用	app.enterLicense	输入序列号	Enter License Key	不适用		包内:命令标签表(main.js)
+应用	app.checkForUpdates	检查更新	Check For Updates	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+应用	app.preferences	设置	Settings	Free	⌘,	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+应用	app.openQuickEntry	打开快捷输入	Open Quick Entry	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+应用	app.hide	隐藏 Xmind	Hide Xmind	Free	⌘H	界面:m-*.tsv 菜单栏（系统菜单项）
+应用	app.hideOthers	隐藏其他	Hide Others	Free	⌥⌘H	界面:m-*.tsv 菜单栏（系统菜单项）
+应用	app.showAll	显示全部	Show All	Free		界面:m-*.tsv 菜单栏（系统菜单项）
+应用	app.quit	退出 Xmind	Quit Xmind	Free	⌘Q	界面:m-*.tsv 菜单栏
+应用	app.quitKeepWindows	退出并保留窗口	Quit and Keep Windows	Free	⌥⌘Q	界面:m-*.tsv 菜单栏（系统菜单项）
+应用	app.closeAllWindows	关闭所有窗口	Close All Windows	Free	⌘Q	包内:快捷键表(main.js)/快捷键助手（快捷键助手固定键）
+应用	app.rateUs	评价 Xmind	Rate Xmind	不适用		包内:命令标签表(main.js)
+文件	file.newBlank	快速新建（空白导图）	New Blank Map	Free	⌘N	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+文件	file.newFromTemplate	新建（选择模板）	New	Free（部分模板 Pro）		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)；包内:套餐门槛表(main.js)(action.selectLimitedTemplate)
+文件	file.newFromLibrary	从图库中新建	New From Library	Free		包内:命令标签表(main.js)；界面:upgrade-table.md
+文件	file.newTab	新建标签页	New Tab	Free	⌘T	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+文件	file.openHome	打开主页	Open Home	Free	⇧⌘H	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+文件	file.open	打开本地文件	Open Local File	Free	⌘O	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+文件	file.openRecent	最近打开（文件列表）	Open Recent	Free		界面:m-*.tsv 菜单栏
+文件	file.clearRecent	清空最近打开目录	Clear Menu	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+文件	file.save	保存	Save	Free	⌘S	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+文件	file.saveAs	另存为	Save As	Free	⇧⌘S	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+文件	file.saveSheetAs	画布另存为（单张画布存成新文件）	Save Sheet As / Save Map As	Free		界面:ctx-*.tsv 右键菜单(ctx-sheettab)；包内:命令标签表(main.js)
+文件	file.saveLocation	保存位置选择（本机 / Xmind 服务器）	Save to Current Device / Xmind Server	Free（需登录）		包内:多处另存为对话框(dialog-multiple-save-as)
+文件	file.fileCache	文件缓存（自动备份列表、取回、清空）	File Cache	Free		界面:m-*.tsv 菜单栏；包内:文件缓存对话框；界面:upgrade-table.md
+文件	file.setPassword	设置文件密码（设置/修改/移除，含密码提示）	Set File Password	Pro		界面:m-*.tsv 菜单栏；包内:设置密码对话框；包内:套餐门槛表(main.js)
+文件	file.openEncrypted	打开加密文件（输入密码、显示密码提示）	Enter Password	Free		包内:输入密码对话框
+文件	file.versionHistory	版本历史（云端文件）	Version History	Free（3 天）/Pro+（30 天）		包内:命令标签表(main.js)；界面:upgrade-table.md；官网:web-official.md
+文件	file.closeWindow	关闭窗口/标签页	Close Window/Tab	Free	⌘W	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+文件	file.closeFile	关闭文件（云端未同步时警告）	Close File	Free		包内:语言文件
+文件	file.repairOpen	修复并打开损坏文件	Fix & Open	Free		包内:语言文件；包内:文件读取脚本
+文件	file.legacyWarning	打开旧版文件提示（保存后 Xmind 8 无法正常打开）	Older Version Warning	Free		包内:语言文件
+文件	file.properties	文件属性（作者、创建/修改时间、主题数、字数、版本数等）	File Properties	Free		包内:语言文件（推断：旧版遗留，当前菜单未见）
+文件	file.openAttachment	打开附件（保存并打开/仅保存）	Save and Open Attachment	Free		包内:语言文件
+文件	file.securityPrompt	打开本地文件/外部链接前的安全提醒	Security Alert	Free		包内:语言文件；界面:ctx-*.tsv 右键菜单
+导入	import.otherMindMap	导入其他思维导图格式（MindManager .mmap / FreeMind .mm / Lighten / MindNode / MindMaster .emmx / iThoughts .itmz / MindMeister .mind）	Other Mind Map Format	Free		界面:m-*.tsv 菜单栏；包内:导入插件表(main.js)
+导入	import.markdown	导入 Markdown	Import Markdown	Free		界面:m-*.tsv 菜单栏
+导入	import.opml	导入 OPML	Import OPML	Free		界面:m-*.tsv 菜单栏
+导入	import.textBundle	导入 TextBundle（.textbundle/.textpack）	Import TextBundle	Free		界面:m-*.tsv 菜单栏；包内:导入插件表
+导入	import.word	导入 Word（仅 DOCX）	Import Word (DOCX Only)	Free		界面:m-*.tsv 菜单栏
+导入	import.customTheme	导入自定义风格（.xtheme）	Import Custom Themes	Pro		包内:命令标签表(main.js)；包内:文件过滤器
+导入	import.template	打开/使用 Xmind 模板文件（.xmt）	Xmind Template	Free		包内:文件过滤器(main.js)
+导入	import.dragFile	拖入文件成为文件链接/附件	Drag File into Topic	Pro		包内:套餐门槛表(main.js)(dndFile)
+导入	import.dragFolder	拖入文件夹成为文件夹链接	Drag Folder into Topic	Pro		包内:套餐门槛表(main.js)(dndFolder)
+导入	import.pasteContent	粘贴外部文本/图片生成主题	Paste	Free	⌘V	界面:m-*.tsv 菜单栏；推断
+导出	export.png	导出为 PNG	Export to PNG	Free（单画布、带水印）		界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；界面:upgrade-table.md
+导出	export.jpeg	导出为 JPEG	Export to JPEG	Free（单画布、带水印）		界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+导出	export.svg	导出为 SVG	Export to SVG	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.pdf	导出为 PDF（当前画布/当前文件；导图/大纲/演说三种内容）	Export to PDF	Free（单画布）		界面:m-*.tsv 菜单栏；包内:导出PDF对话框；界面:upgrade-table.md
+导出	export.markdown	导出为 Markdown	Export to Markdown	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.word	导出为 Word	Export to Word	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.excel	导出为 Excel	Export to Excel	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.powerpoint	导出演说为 PowerPoint	PowerPoint (Pitch)	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.opml	导出为 OPML	Export to OPML	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.textBundle	导出为 TextBundle	Export to TextBundle	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.taskExcel	导出任务到 Excel	Excel (Task)	Pro+		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.taskCalendar	导出任务到日历（.ics）	Calendar (Task)	Pro+		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+导出	export.customTheme	导出自定义风格（.xtheme）	Export Custom Themes	Pro		包内:命令标签表(main.js)
+导出	export.image.content	图片导出：内容范围（当前画布 / 当前文件全部画布 / 选中部分）	Content: Current Map / Current File / Selection	Free（当前文件为 Pro）		包内:导出图片对话框；包内:套餐门槛表(main.js)(PRO_EXPORT_CONTENT_SCOPE)
+导出	export.image.scale	图片导出：缩放 100% / 200% / 300%	Scale	Free（2x/3x 为 Pro）		包内:导出图片对话框；包内:套餐门槛表(main.js)(PRO_EXPORT_SCALE)
+导出	export.image.aspectRatio	图片导出：长宽比（自动/1:1/4:3/16:9/3:4/9:16）	Aspect Ratio	Free（部分为 Pro）		包内:导出图片对话框；包内:套餐门槛表(main.js)(PRO_IMAGE_FRAME_LAYOUT)
+导出	export.image.frame	图片导出：画框/边距（无/小/中/大）	Frame / Padding	Free		包内:导出图片对话框
+导出	export.image.background	图片导出：背景色	Background	Free		包内:导出图片对话框
+导出	export.image.shadow	图片导出：阴影	Shadow	Free		包内:导出图片对话框
+导出	export.image.radius	图片导出：圆角	Radius	Free		包内:导出图片对话框
+导出	export.image.transparent	图片导出：透明背景	Transparent Background	Pro		包内:导出图片对话框；包内:套餐门槛表(main.js)
+导出	export.image.branding	图片导出：显示 Xmind 品牌标识	Show Xmind Branding	Pro（关闭需 Pro）		包内:导出图片对话框；包内:套餐门槛表(main.js)(toggleImageFrameBranding)
+导出	export.image.date	图片导出：添加当前日期	Insert Current Date	Pro		包内:导出图片对话框；包内:套餐门槛表(main.js)
+导出	export.image.splitByMainBranch	图片导出：按主分支拆分	Split By Main Branch	Pro		包内:导出图片对话框；包内:套餐门槛表(main.js)；界面:upgrade-table.md
+导出	export.removeWatermark	导出去水印	Remove Watermark	Pro		界面:upgrade-table.md；包内:套餐门槛表(main.js)(action.toggleWatermark)
+导出	export.pdf.background	PDF 导出：背景色选项	Background Color	Free		包内:导出PDF对话框
+导出	export.pdf.scope	PDF 导出：导出全部画布 / 2 倍尺寸	Export PDF scope / scale	Pro		包内:套餐门槛表(main.js)(action.export2ScopeFilePdf / export2ScalePdf)
+导出	export.branch	导出分支为（PNG/JPEG/SVG/PDF/Markdown/Word/Excel/PowerPoint/OPML/TextBundle）	Export Branch To	同整图导出档位		界面:ctx-*.tsv 右键菜单(ctx-branch)；包内:套餐门槛表(main.js)
+导出	export.zone	导出专区为（PNG/JPEG/SVG/PDF/Markdown/Word/Excel/OPML/TextBundle）	Export Zone to	同整图导出档位		包内:右键菜单脚本(5293)；包内:只读禁用命令表
+导出	export.saveTopicImage	主题图片另存为	Save Image As	Pro		界面:ctx-*.tsv 右键菜单(ctx-image)；包内:套餐门槛表(main.js)
+导出	export.saveEquation	方程另存为图片	Save Equation As	Pro		包内:套餐门槛表(main.js)(editor.saveAsEquation)
+导出	export.saveAudio	语音备注另存为	Save Audio Note As	Free		包内:命令ID(editor.saveAsAudioNote)
+导出	export.saveAttachment	附件另存为	Save Attachment As	Free		包内:命令ID(editor.saveAsAttachment)
+导出	export.copyAsImage	复制导图为图片 / Map Shot 拷贝	Copy & Save	Free（受限试用）		包内:Map Shot 字符串
+打印	print.map	打印（当前画布/当前文件）	Print	Free	⌘P	界面:m-*.tsv 菜单栏；包内:打印对话框
+打印	print.printer	选择打印机、份数	Printer / Copies	Free		包内:打印对话框
+打印	print.pageSize	页面尺寸与方向	Page Size / Layout	Free		包内:打印对话框
+打印	print.scale	缩放：适应页面 / 实际大小 / 自定义	Fit Page / Actual Size / Custom	Free		包内:打印对话框
+打印	print.split	拆分为多页（列数×行数）	Split map as Columns × Rows	Free		包内:打印对话框
+打印	print.background	打印背景色	Background Color	Free		包内:打印对话框
+打印	print.monochrome	黑白打印模式	Monochrome Mode	Free		包内:打印对话框
+打印	print.branch	打印分支	Print Branch	Free		界面:ctx-*.tsv 右键菜单(ctx-branch)
+打印	print.zone	打印专区	Print Zone	Free		包内:右键菜单脚本(5293)
+打印	print.gantt	打印甘特图（同样有缩放与分页）	Gantt Print	Pro+		包内:甘特图打印对话框；包内:套餐门槛表(main.js)
+打印	print.watermark	免费版打印/导出水印（按尺寸选大中小、深浅色）	Print Watermark	Free（Pro 可去除）		包内:editor.js 水印逻辑；static 水印资源
+分享与协作	share.collaborate	协作（上传到云端并邀请协作者）	Collaboration	Free（编辑协作需 Pro+）		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+分享与协作	share.email	通过 E-mail 分享	E-mail	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+分享与协作	share.customizeMenu	自定义分享菜单（显示/隐藏分享项）	Customize	Free		界面:m-*.tsv 菜单栏；包内:设置窗口脚本(preferences.js)
+分享与协作	share.gallery	投稿至图库	Submit to Gallery	Free（需登录）		包内:命令标签表(main.js)
+分享与协作	share.social	分享到 Facebook / X / Pinterest / Evernote / Biggerplate / 博客	Share to ...	Free		包内:命令标签表(main.js)（当前菜单默认隐藏，推断由「自定义」控制）
+分享与协作	share.publicLink	公开链接 / 私密链接	Public / Private Link	Free（需登录）		包内:命令标签表(main.js)
+分享与协作	share.embedLink	嵌入分享链接（复制嵌入代码）	Embed share links	Free		包内:语言文件；官网:web-official.md
+分享与协作	share.publish	发布到网络 / 取消发布 / 允许编辑	Publish / Unpublish / Allow editing	Free（允许编辑需 Pro+）		包内:语言文件；包内:套餐门槛表(main.js)(sharedAllowEditingByPublish)
+分享与协作	share.invite	邀请协作者（邮箱、角色：可编辑/可查看）	Invite Collaborators	Free（可编辑需 Pro+）		包内:语言文件；包内:套餐门槛表(main.js)
+分享与协作	share.manageAccess	管理访问权限（所有者/编辑者/查看者/移除）	Manage Access	Free		包内:语言文件
+分享与协作	share.realtime	实时协作	Real-time Collaboration	Pro+		界面:upgrade-table.md；包内:套餐门槛表(main.js)(sharedAllowRealtime)
+分享与协作	share.followView	跟随协作者视角	Follow collaborator's view	Pro+		界面:upgrade-table.md
+分享与协作	share.report	举报（云端内容）	Report	Free		包内:命令标签表(main.js)
+分享与协作	cloud.saveToCloud	保存到云端（我的导图 / 团队空间）	Save to Cloud	Free（10/50/无限张）		包内:另存为对话框；界面:upgrade-table.md
+分享与协作	cloud.uploadLocal	上传本地文件到团队	Upload File	Free		包内:语言文件
+分享与协作	cloud.myWorks	我的导图（云端文件列表、文件夹、搜索、排序）	My Works	Free（需登录）		包内:语言文件
+分享与协作	cloud.starred	收藏导图	Starred	Free		包内:语言文件
+分享与协作	cloud.trash	回收站	Trash	Free		包内:语言文件
+分享与协作	cloud.sharedWithMe	与我分享	Shared Maps	Free		包内:语言文件
+分享与协作	cloud.team	团队与空间（新建团队/空间、邀请成员）	Team / Space	Free（团队档位另计）		包内:语言文件
+分享与协作	cloud.moveFile	移动/重命名云端文件与文件夹	Move / Rename	Free		包内:语言文件
+分享与协作	cloud.multiSheetUpload	上传多画布导图（超过 3 张）	Upload multiple sheets	Pro+		包内:套餐门槛表(main.js)(action.uploadMultipleSheet)
+分享与协作	cloud.comments	评论（修改评论）	Comments	Free		包内:命令标签表(main.js)(editor.changeCommentsInfo)；包内:mutateEditor:addComment（推断仅云端）
+分享与协作	cloud.syncStatus	连接状态/重新连接/离线提示	Reconnect	Free		包内:语言文件
+编辑	edit.undo	撤销	Undo	Free	⌘Z	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.redo	重做	Redo	Free	⇧⌘Z	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.cut	剪切	Cut	Free	⌘X	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.copy	拷贝	Copy	Free	⌘C	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.paste	粘贴	Paste	Free	⌘V	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.duplicate	复制（原地复制主题）	Duplicate	Free	⌘D	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+编辑	edit.delete	删除（连同子树）	Delete	Free	Delete/⌫	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.deleteSingleTopic	删除单个主题（保留子主题上提）	Delete Single Topic	Free	⌘Delete	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+编辑	edit.clearText	清空文本	Clear Text	Free		界面:ctx-*.tsv 右键菜单
+编辑	edit.copyStyle	拷贝样式	Copy Style	Free	⌥⌘C	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.pasteStyle	粘贴样式	Paste Style	Free	⌥⌘V	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.resetStyle	重设样式	Reset Style	Free	⌥⌘0	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.findReplace	查找与替换（区分大小写、精确匹配、替换、全部替换）	Find And Replace	Free	⌘F	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:语言文件
+编辑	edit.goToCentral	前往中心主题	Go to Central Topic	Free	⌘R	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+编辑	edit.editTitle	编辑主题文本	Edit Topic Text	Free	Space	包内:快捷键表(main.js)/快捷键助手
+编辑	edit.lineBreak	主题文本换行	Enter Line Break	Free	⌘↩（编辑中）	包内:快捷键表(main.js)/快捷键助手（固定键）
+编辑	edit.moveCaretStart	光标移到文本起始	Move to Beginning of Text	Free	⌘←（编辑中）	包内:快捷键表(main.js)/快捷键助手（固定键）
+编辑	edit.moveCaretEnd	光标移到文本末尾	Move to End of Text	Free	⌘→（编辑中）	包内:快捷键表(main.js)/快捷键助手（固定键）
+编辑	edit.keepTextOnly	只保留文本（清除主题上的标记/标签/链接等）	Keep Text Only	Free	⇧⌘-	包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+编辑	edit.removeMarker	移除标记	Remove Marker	Free		包内:快捷键表(main.js)/快捷键助手
+编辑	edit.removeStickerImage	移除贴纸/图片/方程	Remove Sticker/Image/Equation	Free		包内:快捷键表(main.js)/快捷键助手
+编辑	edit.removeLabel	移除标签	Remove Label	Free		包内:快捷键表(main.js)/快捷键助手
+编辑	edit.removeLink	移除链接	Remove Link	Free		包内:快捷键表(main.js)/快捷键助手
+编辑	edit.removeNote	移除笔记	Remove Note	Free		包内:快捷键表(main.js)/快捷键助手
+编辑	edit.spellCheck	拼写检查（建议、学习拼写、忽略）	Check Spelling	Free		界面:ctx-*.tsv 右键菜单(ctx-noteeditor)；包内:设置窗口脚本(preferences.js)
+编辑	edit.dictation	开始听写 / 表情与符号（系统）	Start Dictation / Emoji & Symbols	不适用	fn E	界面:m-*.tsv 菜单栏（系统菜单项）
+编辑	edit.writingTools	写作工具（校对、改写、更友好、更正式、更简洁、摘要、要点、列表、表格、创作）	Writing Tools	不适用		界面:m-*.tsv 菜单栏（macOS 系统提供，推断非 Xmind 自有）
+编辑	edit.autofill	自动填充（联系人/密码/信用卡，系统）	AutoFill	不适用		界面:m-*.tsv 菜单栏（系统菜单项）
+选择	select.all	全选	Select All	Free	⌘A	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+选择	select.descendants	选择所有细分主题	All Subtopics	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.siblings	选择所有并列主题	All Siblings	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.sameLevel	选择所有同级主题	All Same Level Topics	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.floating	选择所有自由主题	All Floating Topics	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.relationships	选择所有联系	All Relationships	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.summaries	选择所有概要	All Summaries	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.boundaries	选择所有外框	All Boundaries	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.images	选择所有图片	All Images	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.equations	选择所有方程	All Equations	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.callouts	选择所有标注	All Callouts	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+选择	select.navigate	移动选择框（上下左右）	Move Selection	Free	←↑↓→	包内:快捷键表(main.js)/快捷键助手
+选择	select.extend	多选主题（Shift+方向）	Select Multiple Topics	Free	⇧+方向键	包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+选择	select.boxSelect	框选主题	Box Selection	Free		包内:交互来源表(topic-box-selection)；推断
+主题	topic.addChild	插入细分主题（子主题）	Subtopic	Free	Tab	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.addSiblingAfter	插入主题（之后）	Topic After	Free	↩	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.addSiblingBefore	插入主题（之前）	Topic Before	Free	⇧↩	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.addParent	插入上级主题	Parent Topic	Free	⌘↩	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.addFloating	插入自由主题（画布空白处双击或菜单）	Floating Topic	Free		界面:m-*.tsv 菜单栏；界面:ctx-*.tsv 右键菜单(ctx-none)
+主题	topic.addCallout	插入标注	Callout	Free		界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.addSummary	插入概要	Summary	Free		界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.moveUp	主题上移（与兄弟交换）	Move Topic Up	Free	⌥↑	包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+主题	topic.moveDown	主题下移	Move Topic Down	Free	⌥↓	包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+主题	topic.moveLeft	主题左移（与兄弟交换，横向结构）	Exchange Sibling Left	Free	⌥←	包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+主题	topic.moveRight	主题右移	Exchange Sibling Right	Free	⌥→	包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+主题	topic.moveToFirst	移至最前（同级第一）	Move to First	Free	⌥⌘↑	包内:快捷键表(main.js)/快捷键助手
+主题	topic.moveToLast	移至最后	Move to Last	Free	⌥⌘↓	包内:快捷键表(main.js)/快捷键助手
+主题	topic.dragMove	拖动主题改变父级/顺序/成为自由主题	Drag Topic	Free		包内:拖拽相关提示文字；推断
+主题	topic.resetPosition	重设位置（取消手动拖动的偏移）	Reset Position	Free		界面:ctx-*.tsv 右键菜单；包内:编辑器动作表(editor.js)
+主题	topic.width	调整主题宽度（自定义宽度/适应文本）	Change Topic Width / Fit	Free		包内:命令标签表(main.js)；包内:格式面板脚本
+主题	topic.newSheetFromTopic	从主题新建画布	New Sheet From Topic	Free（云端受 3 画布限制）		界面:m-*.tsv 菜单栏；界面:ctx-*.tsv 右键菜单；包内:套餐门槛表(main.js)
+主题	topic.richText	主题标题富文本（局部加粗、斜体、颜色等）	Rich Text Styles	Free		界面:upgrade-table.md；包内:快速样式工具条
+主题	topic.arrangeFront	置于顶层（自由主题/图片层级）	Bring to Front	Free	⌥⌘↑	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.arrangeBack	置于底层	Send to Back	Free	⌥⌘↓	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题	topic.arrangeForward	上移一层	Move Forward	Free		界面:m-*.tsv 菜单栏
+主题	topic.arrangeBackward	下移一层	Move Backward	Free		界面:m-*.tsv 菜单栏
+主题	topic.alignLeft	自由主题对齐：居左	Align Left	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.alignCenter	自由主题对齐：垂直居中	Align Center	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.alignRight	自由主题对齐：居右	Align Right	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.alignTop	自由主题对齐：居上	Align Top	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.alignMiddle	自由主题对齐：水平居中	Align Middle	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.alignBottom	自由主题对齐：居下	Align Bottom	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.distributeH	横向等距分布	Distribute Horizontally	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.distributeV	纵向等距分布	Distribute Vertically	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题	topic.smartGuideline	智能辅助线（拖动时对齐提示，可开关）	Smart Guideline	Free		包内:命令标签表(main.js)(editor.toggleShowGuideline)；包内:设置窗口脚本(preferences.js)
+主题	topic.addByButton	选中主题时的「+」添加主题按钮	Add Topic Button	Free		包内:设置窗口脚本(preferences.js)；包内:语言文件
+主题	topic.floatingToolbar	浮动工具栏（样式、图标、笔记等快捷入口）	Floating Toolbar	Free		包内:设置窗口脚本(preferences.js)；包内:快速样式工具条(9953)
+关系与区域	rel.add	插入联系（关系线）	Relationship	Free	⇧⌘R	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+关系与区域	rel.editTitle	编辑联系文字	Edit relationship title	Free	Space	界面:ctx-*.tsv 右键菜单(ctx-rel)
+关系与区域	rel.resetPoints	重设端点位置（控制点复位）	Reset Point Position	Free		界面:ctx-*.tsv 右键菜单(ctx-rel)；包内:编辑器动作表(editor.js)
+关系与区域	rel.dragControlPoint	拖动联系控制点/端点	Relationship control point	Free		包内:交互来源表(relationship-control-point)
+关系与区域	boundary.add	插入外框	Boundary	Free	⇧⌘B	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+关系与区域	boundary.editTitle	编辑外框标题	Boundary title	Free	Space	界面:ctx-*.tsv 右键菜单(ctx-boundary)；包内:交互来源表(boundary-title)
+关系与区域	boundary.resize	调整外框范围（拖动手柄）	Boundary resize	Free		包内:交互来源表(boundary-resize-handle)
+关系与区域	summary.resize	调整概要范围（拖动手柄）	Summary resize	Free		包内:交互来源表(summary-resize-handle)
+关系与区域	zone.create	创建专区	Create Zone	Free	⌥⌘Z	界面:ctx-*.tsv 右键菜单(ctx-none)；包内:快捷键表(main.js)/快捷键助手
+关系与区域	zone.createByDrag	拖拽创建专区	Insert Zone by Dragging	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.fromSelection	从选中主题创建专区	Create a zone from the selected topics	Free		包内:快速样式工具条(9953)
+关系与区域	zone.editTitle	编辑专区标题	Zone title	Free		包内:交互来源表(zone-title)
+关系与区域	zone.resize	调整专区大小（手柄/宽高数值/锁定比例）	Resize a zone	Free		包内:交互来源表；包内:格式面板脚本
+关系与区域	zone.resizeToFit	调整专区至合适大小	Resize to Fit	Free		包内:编辑器动作表(editor.js)；包内:格式面板脚本
+关系与区域	zone.autoFit	自动调整专区大小	Auto Resize Zone	Free		包内:格式面板脚本
+关系与区域	zone.fold	折叠专区	Fold (Zone)	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.unfold	展开专区	Unfold (Zone)	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.duplicate	复制专区	Duplicate Zones	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.deleteOnly	移除专区（保留内容）	Remove Zone	Free		包内:编辑器动作表(editor.js)；包内:语言文件
+关系与区域	zone.clearContent	清空专区内容	Clear Content	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.arrangeFront	专区置于顶层	Bring to Front	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.arrangeBack	专区置于底层	Send to Back	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.arrangeForward	专区上移一层	Bring Forward	Free		包内:编辑器动作表(editor.js)
+关系与区域	zone.arrangeBackward	专区下移一层	Send Backward	Free		包内:编辑器动作表(editor.js)
+主题元素	insert.note	插入笔记（富文本）	Note	Free	⇧⌘N	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题元素	note.edit	编辑笔记 / 删除笔记 / 在画布上显示笔记	Edit / Delete / Display note	Free		界面:ctx-*.tsv 右键菜单(ctx-noteicon)
+主题元素	note.richText	笔记富文本：粗体/斜体/下划线/无序列表/有序列表/链接	Note rich text	Free		包内:语言文件；包内:笔记编辑器
+主题元素	note.displayAll	显示当前画布上所有笔记	Display All Notes	Free		包内:格式面板脚本；包内:命令标签表(main.js)(editor.toggleTopicNotesDisplay)
+主题元素	insert.label	插入标签	Label	Free	⇧⌘L	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题元素	label.highlight	突出相关的主题（按标签）	Highlight Relevant Topics	Pro		界面:ctx-*.tsv 右键菜单(ctx-label)；包内:套餐门槛表(main.js)(highlightCurrentLabel)
+主题元素	label.delete	删除标签	Delete label	Free		界面:ctx-*.tsv 右键菜单(ctx-label)
+主题元素	insert.todo	插入待办事项	To-Do	Pro	⌥⌘T	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+主题元素	todo.check	标记为完成	Mark as Completed	Pro		包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+主题元素	todo.uncheck	标记为未完成	Mark as Uncompleted	Pro		包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+主题元素	todo.cancel	标记为取消	Mark as Canceled	Pro		包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+主题元素	todo.remove	移除待办事项	Remove To-do	Pro		包内:快捷键表(main.js)/快捷键助手
+主题元素	insert.task	插入任务（任务面板）	Task	Pro+		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题元素	task.remove	移除任务	Remove Task	Pro+		包内:命令标签表(main.js)
+主题元素	task.progress	任务进度（0–100%）	Progress	Pro+		包内:格式面板脚本(8763)
+主题元素	task.priority	任务优先级	Priority	Pro+		包内:格式面板脚本(8763)
+主题元素	task.dates	开始日期 / 截止日期	Start Date / Due Date	Pro+		包内:格式面板脚本(8763)
+主题元素	task.duration	时长（固定 / 自动计算）	Duration: Fixed / Auto	Pro+		包内:格式面板脚本(8763)
+主题元素	task.assignee	负责人（创建负责人、邀请协作）	Assignee	Pro+		包内:格式面板脚本(8763)
+主题元素	task.dependency	任务依赖（完成到开始/开始到开始/完成到完成/开始到完成；前置/后续）	Dependencies FS/SS/FF/SF	Pro+		包内:格式面板脚本(8763)
+主题元素	task.displayInTopic	在主题中显示任务信息	Display in Topic	Pro+		包内:格式面板脚本(8763)
+主题元素	task.globalSettings	全局任务设置（跳过非工作日、项目工作日、在导图中隐藏创建者）	Global Task Settings	Pro+		包内:格式面板脚本(8763)
+主题元素	task.workingDays	项目工作日日历（工作日、例外规则：每日/每周/每月/每年、导入日历、保存为日历）	Project Working Days	Pro+		包内:语言文件；包内:工作日对话框
+主题元素	task.highlight	突出已完成/未完成的任务或待办	Highlight Completed / Uncompleted	Pro		包内:语言文件；包内:套餐门槛表(main.js)(highlightCurrentTask)
+主题元素	insert.webLink	插入网页链接	Webpage	Free	⌘K	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题元素	link.webDisplayMode	网页链接显示方式（图标 / 链接预览 / 嵌入内容）	Display as Icon / Preview / Embed	Free		界面:ctx-*.tsv 右键菜单(ctx-sticker)；包内:右键菜单脚本(5293)
+主题元素	link.refresh	刷新链接内容	Refresh Content	Free		包内:右键菜单脚本(5293)
+主题元素	link.resetEmbedSize	重设嵌入尺寸	Reset Size (embed)	Free		包内:命令ID(editor.resetEmbedSize)
+主题元素	insert.embedLink	插入嵌入链接（视频等网页嵌入）	Embed Link	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+主题元素	insert.topicLink	插入主题链接（可选同时为目标添加返回链接）	Topic Link	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)；包内:语言文件
+主题元素	insert.fileLink	插入本地文件链接	Local File	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题元素	insert.folderLink	插入本地文件夹链接	Local Folder	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题元素	link.open	打开 / 复制 / 编辑 / 移除链接	Open / Copy / Edit / Remove Link	Free		包内:链接右键菜单(8763)
+主题元素	insert.attachment	插入附件	Attachment	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题元素	attachment.remove	移除附件	Remove Attachment	Pro		包内:编辑器动作表(editor.js)
+主题元素	insert.audioNote	插入语音备注（录音）	Audio Note	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题元素	audio.play	播放语音备注	Play	Free		包内:右键菜单脚本(5293)
+主题元素	audio.remove	删除语音备注	Delete Audio	Free		包内:命令标签表(main.js)；包内:编辑器动作表(editor.js)
+主题元素	insert.marker	插入标记（标记面板）	Marker	Free		界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题元素	marker.priorityByNumber	按数字标记优先级 1–7	Mark Priority (1~7)	Free	⌘1…⌘7	包内:快捷键表(main.js)/快捷键助手
+主题元素	marker.change	标记右键：换成同组其他标记	Edit marker	Free		界面:ctx-*.tsv 右键菜单(ctx-marker)
+主题元素	marker.copyCut	标记的剪切/拷贝/删除	Cut / Copy / Delete marker	Free		界面:ctx-*.tsv 右键菜单(ctx-marker)
+主题元素	marker.highlight	突出相关的主题（按标记）	Highlight Relevant Topics	Pro		界面:ctx-*.tsv 右键菜单(ctx-marker)；包内:套餐门槛表(main.js)(highlightCurrentMarker)
+主题元素	marker.removeFromAll	从所有主题上移除该标记	Remove From All Topics	Free		包内:语言文件
+主题元素	marker.custom	自定义标记（导入 png/jpg/svg/xrb、新建/重命名/删除分组、移动）	Custom Markers	Pro+		包内:套餐门槛表(main.js)(LIMITED_FEATURES_OF_CUSTOM_MARKER)；包内:格式面板脚本
+主题元素	marker.legend	图例（显示所用标记及说明，可显示/隐藏、移动）	Legend	Free		包内:格式面板脚本；包内:核心数据层(8420.js)
+主题元素	insert.sticker	插入贴纸（13 类 468 个）	Sticker	Free（部分 Pro）		界面:m-*.tsv 菜单栏；包内:贴纸清单(9834)；界面:upgrade-table.md
+主题元素	insert.illustration	插入插画（12 类，含搜索）	Illustration	Free（部分 Pro）		界面:m-*.tsv 菜单栏；static 插画目录；包内:套餐门槛表(main.js)(action.changeIllustration)
+主题元素	insert.localImage	插入本地图片	Local Image	Free	⇧⌘I	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+主题元素	image.change	修改图片	Change Image	Free		包内:命令标签表(main.js)
+主题元素	image.preview	预览图片	Preview	Free		界面:ctx-*.tsv 右键菜单(ctx-image)
+主题元素	image.rotateLeft	向左旋转图片	Rotate Left	Free		界面:ctx-*.tsv 右键菜单(ctx-image)
+主题元素	image.resetSize	重设图片尺寸	Reset Size	Free		界面:ctx-*.tsv 右键菜单(ctx-image)
+主题元素	image.size	图片宽 / 高 / 锁定纵横比	Width / Height / Keep aspect ratio	Free		包内:格式面板脚本
+主题元素	image.border	图片边框颜色/粗细	Image border	Free		包内:属性注册表(topicImageBorder*)
+主题元素	image.shadow	图片阴影	Shadow	Free		包内:格式面板脚本
+主题元素	image.opacity	图片不透明度	Opacity	Free		包内:格式面板脚本
+主题元素	insert.equation	插入方程（LaTeX，带预览）	Equation	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+主题元素	equation.resize	调整方程大小	Resize Equation	Pro		包内:命令ID(editor.resizeEquation)
+主题元素	insert.numbering	编号（见编号分组）	Numbering	Pro		界面:upgrade-table.md
+主题元素	insert.webVideo	网页视频嵌入（播放、缩略图）	Web video	Free		包内:核心(org.xmind.ui.webVideo)；static 视频播放按钮
+编号	numbering.none	移除编号	Set Numbering as None	Pro		包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+编号	numbering.arabic	编号 1.2.3.	Numeral Arabic	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+编号	numbering.alphaUpper	编号 A.B.C.	Alphabet Uppercase	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+编号	numbering.alphaLower	编号 a.b.c.	Alphabet Lowercase	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+编号	numbering.roman	编号 I.II.III.	Numeral Roman	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+编号	numbering.tiered	分级编号（如 1、1.1、1.2）	Tiered Numbers	Pro		包内:格式面板脚本；包内:快捷键表(main.js)/快捷键助手
+编号	numbering.restart	重新开始编号（从所选主题开始新序列）	Start From Begin	Pro		包内:格式面板脚本；包内:快捷键表(main.js)/快捷键助手
+编号	numbering.applyToSiblings	编号样式应用到并列主题	Apply to Siblings	Pro		包内:格式面板脚本；包内:编辑器动作表(editor.js)
+文本样式	text.fontFamily	字体	Font Family	Free		包内:格式面板脚本；包内:命令标签表(main.js)
+文本样式	text.fontSize	字号	Font Size	Free		包内:格式面板脚本
+文本样式	text.fontSizeUp	加大字体	Increase Font Size	Free	⇧⌘.	包内:快捷键表(main.js)/快捷键助手
+文本样式	text.fontSizeDown	减小字体	Decrease Font Size	Free	⇧⌘,	包内:快捷键表(main.js)/快捷键助手
+文本样式	text.fontWeight	字重/字体样式（常规、细、中等、半粗、粗、特粗及各斜体）	Font Style / Weight	Free		包内:格式面板脚本；包内:语言文件
+文本样式	text.bold	粗体	Bold	Free	⌘B	包内:快捷键表(main.js)/快捷键助手
+文本样式	text.italic	斜体	Italic	Free	⌘I	包内:快捷键表(main.js)/快捷键助手
+文本样式	text.underline	下划线	Underline	Free	⌘U	包内:快捷键表(main.js)/快捷键助手
+文本样式	text.strikethrough	删除线	Strikethrough	Free		包内:快捷键表(main.js)/快捷键助手
+文本样式	text.color	文字颜色（含「跟随分支」）	Text Color / Follow Branch	Free		包内:格式面板脚本
+文本样式	text.transform	大小写：无 / 全大写 / 全小写 / 首字母大写	Text Transform	Free		包内:格式面板脚本；包内:快捷键表(main.js)/快捷键助手
+文本样式	text.align	文字对齐：左 / 中 / 右	Text Align	Free		包内:格式面板脚本；包内:快捷键表(main.js)/快捷键助手
+文本样式	text.cjkFont	中日韩字体（画布级）	CJK Font	Free		包内:格式面板脚本
+主题样式	style.preset	快速样式：默认 / 极其重要 / 重要 / 删去	Preset Style	Free	⇧⌥0/1/2/3	包内:格式面板脚本；包内:快捷键表(main.js)/快捷键助手
+主题样式	style.shape	主题形状（基础 14 / 高级 13 / 标点 7 / 流程图 15）	Topic Shape	Free		包内:格式面板脚本(形状选择器)
+主题样式	style.fillColor	填充颜色（无填充、取色、透明度）	Fill Color	Free		包内:格式面板脚本
+主题样式	style.fillPattern	填充方式：实线 / 手绘实线 / 手绘斜线 / 手绘细斜线 / 手绘横线 / 手绘细横线 / 无	Fill Pattern	Free		包内:格式面板脚本
+主题样式	style.borderColor	边框颜色	Border Color	Free		包内:格式面板脚本
+主题样式	style.borderWidth	边框粗细	Border Width	Free		包内:格式面板脚本
+主题样式	style.borderPattern	边框样式（实线/虚线/点划线等，含手绘）	Border Style	Free		包内:格式面板脚本
+主题样式	style.branchShape	分支线形状（直角折线/圆角折线/直线/曲线/钝角折线/圆钝角折线/括号线）	Branch Line Shape	Free		包内:格式面板脚本
+主题样式	style.branchColor	分支线颜色	Line Color	Free		包内:格式面板脚本
+主题样式	style.branchWidth	分支线粗细（极细/细/中等/粗/极粗，各带渐细变体）	Line Width	Free		包内:格式面板脚本
+主题样式	style.branchPattern	分支线样式（实线/虚线/圆点/点划线/点点划线/手绘实线/手绘虚线）	Line Style	Free		包内:格式面板脚本
+主题样式	style.branchEndArrow	分支线终点样式（箭头 11 种）	End point	Free		包内:格式面板脚本
+主题样式	style.branchColored	该分支彩虹色	Colored Branch (branch)	Free（部分配色 Pro）		包内:格式面板脚本；包内:套餐门槛表(main.js)(action.switchColorBranch)
+主题样式	style.updateSameLevel	更新样式至所有同级主题	Update to All Level N Topics	Free		包内:格式面板脚本；包内:编辑器动作表(editor.js)
+主题样式	style.updateSameType	更新样式至所有同类主题	Update Style to Same-Type Topics	Free	⌥⌘U	包内:快捷键表(main.js)/快捷键助手
+主题样式	style.updateSubtopics	更新样式至所有细分主题	Update to All Subtopics	Free		包内:格式面板脚本
+主题样式	style.grid.columns	网格列数	Columns of Grid	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+主题样式	style.grid.cellAlign	网格单元格对齐（左上…右下 9 位）	Cell Alignment	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+主题样式	style.grid.cellFill	网格单元格填充	Grid cell fill	Pro		包内:属性注册表；包内:套餐门槛表(main.js)
+主题样式	style.grid.cellBorder	网格单元格边框（样式/颜色/粗细）	Grid cell border	Pro		包内:属性注册表；包内:套餐门槛表(main.js)
+主题样式	style.matrix.borders	矩阵边框：更少边框 / 更多边框（单元格合并）	Fewer / More Borders	Free		包内:格式面板脚本
+附属对象样式	style.rel.shape	联系形状（曲线/直线/折线/Z形线/灵活曲线/灵活折线/灵活Z形）	Relationship Shape	Free		包内:格式面板脚本
+附属对象样式	style.rel.line	联系线颜色/粗细/样式	Relationship Line	Free		包内:格式面板脚本
+附属对象样式	style.rel.arrows	联系起点/终点箭头	Begin / End Arrow	Free		包内:格式面板脚本
+附属对象样式	style.rel.text	联系文字样式	Relationship Text	Free		包内:格式面板脚本
+附属对象样式	style.boundary.shape	外框形状（9 种）	Boundary Shape	Free		包内:格式面板脚本
+附属对象样式	style.boundary.fill	外框填充色	Boundary Fill	Free		包内:格式面板脚本
+附属对象样式	style.boundary.border	外框边框颜色/粗细/样式	Boundary Border	Free		包内:格式面板脚本
+附属对象样式	style.boundary.text	外框标题文字样式	Boundary Text	Free		包内:属性注册表
+附属对象样式	style.summary.shape	概要形状（5 种）	Summary Shape	Free		包内:格式面板脚本
+附属对象样式	style.summary.line	概要线颜色/粗细/样式	Summary Line	Free		包内:格式面板脚本
+附属对象样式	style.callout.shape	标注形状（圆角矩形/矩形/椭圆）	Callout Shape	Free		包内:格式面板脚本
+附属对象样式	style.zone.fill	专区填充	Zone Fill	Free		包内:属性注册表；包内:格式面板脚本
+附属对象样式	style.zone.border	专区边框颜色/粗细/样式	Zone Border	Free		包内:属性注册表；包内:格式面板脚本
+结构	structure.set	设置主题结构（含方向/布局/样式子选项）	Change Structure	Free		包内:格式面板脚本；包内:命令标签表(main.js)
+结构	structure.followParent	继承上级节点结构	Follow Parent's Structure	Free		包内:格式面板脚本
+结构	structure.mindMap	思维导图（平衡/顺时针/逆时针/不平衡）	Mind Map	Free		包内:格式面板脚本；包内:核心数据层(8420.js)
+结构	structure.logic	逻辑图（向右/向左）	Logic Chart	Free		包内:格式面板脚本
+结构	structure.brace	括号图（向右/向左）	Brace Map	Free		包内:格式面板脚本
+结构	structure.org	组织结构图（向下/向上）	Org Chart	Free		包内:格式面板脚本
+结构	structure.tree	树形图（向右/向左/两侧平衡/分支左/右对齐，各有自下而上）	Tree Chart	Free		包内:格式面板脚本
+结构	structure.timeline	时间轴（水平/水平反向/水平离轴/垂直）	Timeline	Free		包内:格式面板脚本
+结构	structure.fishbone	鱼骨图（头向右/头向左）	Fishbone	Free		包内:格式面板脚本
+结构	structure.treeTable	树型表格（标题靠左/标题置顶）	Tree Table	Free		包内:格式面板脚本
+结构	structure.matrix	矩阵图（行/列）	Matrix	Free		包内:格式面板脚本
+结构	structure.grid	网格	Grid	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)(LIMITED_STRUCTURE_CLASS)
+结构	structure.unbalancedRightCount	不平衡导图右侧主分支数（拖动调整）	Unbalanced right-number	Free		包内:核心数据层(8420.js)；推断
+画布	sheet.new	新画布	New Sheet	Free（云端 3 张以上需 Pro+）	⌥⌘N	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+画布	sheet.rename	重命名画布	Rename	Free		界面:ctx-*.tsv 右键菜单(ctx-sheettab)
+画布	sheet.copy	拷贝画布	Copy sheet	Free		界面:ctx-*.tsv 右键菜单(ctx-sheettab)
+画布	sheet.paste	粘贴画布	Paste sheet	Free（云端受限）		界面:ctx-*.tsv 右键菜单(ctx-sheettab)；包内:套餐门槛表(main.js)
+画布	sheet.duplicate	复制画布	Duplicate sheet	Free（云端受限）		界面:ctx-*.tsv 右键菜单(ctx-sheettab)；包内:套餐门槛表(main.js)
+画布	sheet.delete	删除画布	Delete sheet	Free		界面:ctx-*.tsv 右键菜单(ctx-sheettab)
+画布	sheet.move	调整画布顺序（拖动标签）	Move Sheet	Free		包内:mutateEditor:moveSheetTo/Forward/Backward
+画布	sheet.prev	上一张画布	Previous Sheet	Free	⇧⌘[	包内:快捷键表(main.js)/快捷键助手
+画布	sheet.next	下一张画布	Next Sheet	Free	⇧⌘]	包内:快捷键表(main.js)/快捷键助手
+画布	map.background	画布背景颜色	Background Color	Free		包内:格式面板脚本；包内:命令标签表(main.js)
+画布	map.texture	背景纹理（点阵网格/网格，颜色、不透明度、疏密）	Dot Grid	Free		包内:格式面板脚本；包内:核心数据层(8420.js)
+画布	map.watermark	画布水印（文字/图片，字体、大小、颜色、不透明度、旋转、缩放、疏密）	Watermark	Pro+		包内:格式面板脚本；包内:套餐门槛表(main.js)(editor.changeMapWatermark)
+画布	map.globalFont	全局字体	Global Font	Free		包内:格式面板脚本
+画布	map.branchLineWidth	全局分支线粗细（含渐细）	Branch Line Width	Free		包内:格式面板脚本
+画布	map.coloredBranch	彩虹分支（开关与配色组）	Colored Branch	Free（部分配色 Pro）		包内:格式面板脚本；界面:upgrade-table.md
+画布	map.taperedLine	主分支线条渐细	Tapered Line	Free		包内:属性注册表(mainBranchTaperedLineEnabled)
+画布	map.compact	紧凑型布局	Compact Map	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+画布	map.balance	平衡导图（自动左右平衡）	Balance Map	Free		包内:格式面板脚本；包内:命令标签表(main.js)
+画布	map.uniformLength	统一同级主题长度	Uniform Topic Length	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)(changeJustifyTopicAlignmentEnabled)
+画布	map.freeBranch	分支自由布局	Free Branch Position	Free		包内:格式面板脚本
+画布	map.flexibleFloating	灵活自由主题	Flexible Floating Topic	Free		包内:格式面板脚本
+画布	map.topicOverlap	主题层叠（允许主题互相重叠）	Topic Overlap	Free		包内:格式面板脚本
+画布	map.autoColorFloating	自动着色自由主题	Auto-color Floating Topic	Free		包内:格式面板脚本
+画布	map.relLineFollowTopic	联系线颜色跟随主题	Line Color Follow Topic	Free		包内:格式面板脚本
+画布	map.handDrawn	手绘风格（骨架/线条/填充的手绘变体）	Hand-drawn Style	Free		界面:upgrade-table.md；包内:格式面板脚本
+画布	map.topicCount	显示主题数统计（主题数/字数/字符数）	Show Topic Count	Free		包内:快捷键表(main.js)/快捷键助手；包内:核心数据层(8420.js)
+画布	map.overview	画布概览（小地图）	Overview	Free		包内:语言文件；包内:mutateEditor:changeShowMapOverview
+画布	map.showBoundaryTitle	显示外框标题（风格设置）	Show Boundary Title	Free		包内:语言文件
+画布	map.showRelTitle	显示联系标题（风格设置）	Show Relationship Title	Free		包内:语言文件
+风格	theme.skeleton	骨架（10 类结构共 60 个，含手绘）	Skeleton	Free（部分 Pro）		包内:格式面板脚本；包内:骨架数据(1281)；包内:套餐门槛表(main.js)
+风格	theme.colorTheme	配色方案（经典/缤纷/收藏/我的颜色分组）	Color Theme	Free（部分 Pro）		包内:格式面板脚本；包内:配色数据(1281)；包内:套餐门槛表(main.js)
+风格	theme.smartColorTheme	智能配色方案	Smart Color Theme	Free		界面:upgrade-table.md；包内:核心数据层(8420.js)
+风格	theme.createColorTheme	新建/编辑/复制配色方案（选 6 色生成）	Create New Color Theme	Pro		包内:智能配色对话框；包内:套餐门槛表(main.js)
+风格	theme.favoriteColor	收藏配色方案	Favorite	Free		包内:格式面板脚本
+风格	theme.customTheme	创建/自定义风格（风格编辑器）	Create/Customize Theme	Pro		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+风格	theme.createFromCurrent	在现有风格基础上创建自定义风格	Create Theme	Pro		包内:格式面板脚本；包内:套餐门槛表(main.js)
+风格	theme.customList	查看/切换自定义风格	Custom Themes	Pro		包内:格式面板脚本
+风格	theme.themeEditor.preview	风格编辑器：预览设置、按类别编辑主题/外框/联系/概要样式	Theme Editor	Pro		包内:风格编辑器窗口
+风格	theme.defaultForNew	新建时使用上次的骨架与配色	Use last used skeleton & color theme	Free		包内:设置窗口脚本(preferences.js)
+视图	view.mindMap	思维导图视图	Mind Map	Free		界面:m-*.tsv 菜单栏
+视图	view.outliner	大纲视图	Outliner	Free		界面:m-*.tsv 菜单栏
+视图	view.switchMapOutliner	切换导图/大纲	Switch to Map/Outliner	Free	⇧⌘M	包内:快捷键表(main.js)/快捷键助手
+视图	view.zoomIn	放大	Zoom In	Free	⌘+	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+视图	view.zoomOut	缩小	Zoom Out	Free	⌘-	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+视图	view.actualSize	实际大小	Actual Size	Free	⌘0	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+视图	view.fitMap	适应画布	Fit Map	Free		界面:m-*.tsv 菜单栏
+视图	view.zoomScale	缩放比例输入/选择	Zoom	Free		包内:mutateEditor:zoomScale
+视图	view.showBranchOnly	仅显示该分支 / 显示全部内容	Show Branch Only	Pro	⌘;	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+视图	view.toggleFold	折叠/展开细分主题	Fold/Unfold Subtopics	Free	⌘/	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+视图	view.toggleFoldAll	折叠/展开所有次级分支	Fold/Unfold All Sub-Branches	Free	⌥⌘/	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+视图	view.foldToLevel	折叠/展开到第 1–9 级	Fold/Unfold Subtopics (Level 1~9)	Free	⌥⌘1…9	包内:快捷键表(main.js)/快捷键助手；包内:编辑器动作表(editor.js)
+视图	view.fullScreen	全屏	Enter Full Screen	Free	⌃⌘F	包内:快捷键表(main.js)/快捷键助手
+视图	view.navPanel.topic	导航面板 - 主题（大纲树导航）	Navigation Panel - Topic	Free		界面:m-*.tsv 菜单栏
+视图	view.navPanel.notes	导航面板 - 笔记（查看所有笔记、搜索笔记）	Navigation Panel - Note	Free		界面:m-*.tsv 菜单栏；包内:语言文件
+视图	view.navPanel.markers	导航面板 - 标记和标签（列出并定位）	Navigation Panel - Marker & Label	Free		界面:m-*.tsv 菜单栏
+视图	view.filter	主题过滤/高亮（按标签、标记、任务）	Topic Filter / Highlight	Pro		包内:套餐门槛表(main.js)(action.topicFilter 等)；界面:upgrade-table.md
+视图	view.formatPanel.style	格式面板 - 样式	Format Panel - Style	Free	⌘]	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+视图	view.formatPanel.pitch	格式面板 - 演说	Format Panel - Pitch	Free		界面:m-*.tsv 菜单栏
+视图	view.formatPanel.map	格式面板 - 画布	Format Panel - Map	Free		界面:m-*.tsv 菜单栏
+视图	view.formatPanel.skeleton	格式面板 - 骨架	Format Panel - Skeleton	Free		包内:快捷键表(main.js)/快捷键助手；包内:命令标签表(main.js)
+视图	view.formatPanel.colorTheme	格式面板 - 配色方案	Format Panel - Color Theme	Free		包内:快捷键表(main.js)/快捷键助手；包内:命令标签表(main.js)
+视图	view.markerPanel	标记面板	Marker panel	Free		包内:命令标签表(main.js)
+视图	view.stickerPanel	贴纸面板	Sticker panel	Free		包内:命令标签表(main.js)
+视图	view.illustrationPanel	插画面板	Illustration panel	Free		包内:命令标签表(main.js)
+视图	view.toolbarStyle	工具栏：仅显示图标 / 图标和文字	Icon Only / Icon and Text	Free		界面:m-*.tsv 菜单栏
+视图	view.tabBar	显示/隐藏标签页栏	Show Tab Bar	Free	⇧⌘T	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+视图	view.sheetBar	显示/隐藏画布栏	Hide Sheet Bar	Free		界面:m-*.tsv 菜单栏
+视图	view.statusBar	显示状态栏	Show Status Bar	Free		包内:命令标签表(main.js)
+视图	view.beginnerMode	快速入门（新手模式/提示）	Quick Start	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+大纲	outline.indent	缩进	Indent	Free	Tab	界面:m-*.tsv 菜单栏；界面:ctx-*.tsv 右键菜单(ctx-outline-item)
+大纲	outline.outdent	减少缩进	Outdent	Free	⇧Tab	界面:ctx-*.tsv 右键菜单(ctx-outline-item)
+大纲	outline.createTopic	创建新主题	Create Topic	Free	↩	包内:语言文件（快捷键条目）
+大纲	outline.quickDelete	快速删除主题	Quick-Delete Topic	Free		包内:语言文件
+大纲	outline.multiSelectUp	向上多选	Multi-Select Topics Above	Free	⇧↑	包内:语言文件
+大纲	outline.multiSelectDown	向下多选	Multi-Select Topics Below	Free	⇧↓	包内:语言文件
+大纲	outline.editText	编辑文本（大纲模式）	Edit Text (Outliner)	Free		包内:语言文件
+大纲	outline.moveToEnd	移动到当前主题末尾	Move to End of Current Topic	Free		包内:语言文件
+大纲	outline.moveToNextSameLevel	移动到下个同级主题	Move to Next Topic of Same Level	Free		包内:语言文件
+大纲	outline.fold	大纲中折叠/展开	Fold Subtopic	Free	⌘/	界面:ctx-*.tsv 右键菜单(ctx-outline-item)
+大纲	outline.insertElements	大纲中插入笔记/标签/待办/任务/网页与主题链接/附件/语音/标记/图片/方程	Insert in Outliner	同各元素		界面:ctx-*.tsv 右键菜单(ctx-outline-item)
+大纲	outline.exportPrint	导出/打印大纲（PDF 选「大纲」）	Export / Print Outline	Free		包内:导出PDF对话框；包内:语言文件
+演说	pitch.present	演示（全屏）	Present	Free（前 5 张）	⌥⌘P	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+演说	pitch.presentWindowed	在窗口中演示	Present in Window	Free（前 5 张）		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+演说	pitch.presenterView	演说者视图	Presenter View	Free（前 5 张）		界面:m-*.tsv 菜单栏；包内:套餐门槛表(main.js)
+演说	pitch.next	下一步	Next Step	Free	Space/→/↓	包内:快捷键表(main.js)/快捷键助手
+演说	pitch.prev	上一步	Previous Step	Free	←/↑	包内:快捷键表(main.js)/快捷键助手
+演说	pitch.skipBranch	跳过当前分支	Skip Current Branch	Free	⇧→	包内:快捷键表(main.js)/快捷键助手
+演说	pitch.backParent	返回上一级主题	Back to Parent Topic	Free	⇧←	包内:快捷键表(main.js)/快捷键助手
+演说	pitch.exit	退出演说模式	Exit Pitch Mode	Free	Esc/Q	包内:快捷键表(main.js)/快捷键助手
+演说	pitch.toggleAnimation	开启/关闭动效	Enable/Disable Animation	Free	A	包内:快捷键表(main.js)/快捷键助手
+演说	pitch.showShortcuts	显示快捷键	Show Keyboard Shortcuts	Free	?	包内:快捷键表(main.js)/快捷键助手
+演说	pitch.theme	演说风格（浅色/深色/缤纷童趣/雅致色块/午夜玫瑰/灵动气泡/手绘涂鸦）	Pitch Theme	Free（部分 Pro）		包内:演说面板(5109)；包内:套餐门槛表(main.js)(selectLimitedPitchTheme)
+演说	pitch.aspectRatio	幻灯片长宽比（自动/16:9/4:3/9:16/3:4）	Aspect Ratio	Free		包内:演说面板(5109)
+演说	pitch.topicSlide	主题幻灯片：显示/隐藏	Topic Slide	Free		包内:演说面板(5109)
+演说	pitch.imagePosition	主题幻灯片图片位置（左/右/上/下/置底）	Image Position	Free		包内:演说面板(5109)
+演说	pitch.listSlide	列表幻灯片：显示/隐藏	List Slide	Free		包内:演说面板(5109)
+演说	pitch.delivery	列表演说方式（逐一出现并钻入/逐一出现/一次性出现）	Delivery	Free		包内:演说面板(5109)
+演说	pitch.layout	列表幻灯片布局（括号式/要点式/歌词式/鱼骨图/时间轴）	Layout	Free		包内:演说面板(5109)
+演说	pitch.summarySlide	概要幻灯片：显示/隐藏	Summary Slide	Free		包内:演说面板(5109)
+演说	pitch.preview	演说模式预览	Display in Pitch Mode	Free		包内:演说面板(5109)
+演说	pitch.branding	显示「Presented with xmind」	Show Presented with xmind	Free		包内:语言文件
+演说	pitch.video	导出演说视频	Pitch Video	Pro+（官网）		官网:web-official.md（包内未找到入口）
+ZEN	zen.toggle	进入/退出 ZEN 模式	ZEN Mode	Free	⌥⌘F	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+ZEN	zen.appearance	ZEN 外观（原始/浅色/深色/极简白/极简黑）	Switch appearance	Free（仅默认外观）/Pro		包内:ZEN 外观弹层(4724)；包内:套餐门槛表(main.js)(action.switchZenModeColor)
+ZEN	zen.timer	显示/隐藏计时器（今日专注）	Timer / Today in ZEN	Free		包内:工作台(4724)
+ZEN	zen.markerPopover	ZEN 中的标记弹层	Marker (ZEN)	Free		包内:命令标签表(main.js)(editor.toggleMarkerPopoverInZenMode)
+ZEN	zen.stylePopover	ZEN 中的样式弹层	Style (ZEN)	Free		包内:命令标签表(main.js)(editor.toggleStylePopoverInZenMode)
+ZEN	zen.shortcuts	ZEN 中查看常用快捷键	View common shortcuts	Free		包内:工作台(4724)
+甘特图	gantt.open	打开甘特图（独立窗口）	Gantt Chart	Free（只读）	⌥⌘G	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+甘特图	gantt.edit	在甘特图中编辑任务	Edit Gantt	Pro+		包内:套餐门槛表(main.js)(action.editGantt)
+甘特图	gantt.quickEditDuration	拖动修改时长	Quick Edit Duration	Pro+		包内:套餐门槛表(main.js)
+甘特图	gantt.quickEditStart	拖动修改开始日期	Quick Edit Start Date	Pro+		包内:套餐门槛表(main.js)
+甘特图	gantt.editByPanel	通过面板编辑任务	Edit By Panel	Pro+		包内:套餐门槛表(main.js)
+甘特图	gantt.linkTasks	串联任务（建立依赖）	Link Tasks	Pro+		包内:语言文件；包内:甘特图脚本(6879)
+甘特图	gantt.navigate	单元格选择移动 / 全选 / 编辑单元格	Navigate / Select All / Edit Cell	Free	方向键/⌘A/↩	包内:快捷键表(main.js)/快捷键助手(gantt 组)
+甘特图	gantt.exportImage	导出甘特图为 PNG/JPEG	Export Gantt as Image	Pro+		包内:套餐门槛表(main.js)；包内:gantt.js 过滤器
+甘特图	gantt.exportPdf	导出甘特图为 PDF	Export Gantt as PDF	Pro+		包内:套餐门槛表(main.js)
+甘特图	gantt.columns	甘特表格列：任务名称/开始日期/时长/进度/负责人等	Task Name / Start Date / Duration	Free（只读）		包内:语言文件；包内:甘特图脚本(6879)
+甘特图	gantt.summaryTask	汇总任务（由子任务汇总日期，不能有依赖）	Summary Tasks	Pro+		包内:格式面板脚本(8763)
+工具	tools.mapShot	Map Shot 截图（画框、长宽比、阴影、拷贝并保存）	Map Shot	Free（受限试用）	⇧⌘P	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手；包内:套餐门槛表(main.js)
+工具	tools.mergeFiles	合并 Xmind 文件（合并为多张画布或到当前画布，可生成目录画布）	Merge Xmind Files	Pro		界面:m-*.tsv 菜单栏；包内:合并对话框；包内:套餐门槛表(main.js)
+工具	tools.keyAssist	快捷键助手（按导图/大纲/演说分页、搜索）	Key Assist	Free	⌃⇧/	界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+工具	tools.dataMasking	隐私打码（生成脱敏副本）	Data Masking	Free（消耗 AI 点数，推断）		包内:右键菜单脚本(5293)；包内:脱敏完成对话框
+工具	tools.quickEntry	快捷输入（全局小窗快速记录，可开机启动）	Quick Entry	Free		界面:m-*.tsv 菜单栏；包内:设置窗口脚本(preferences.js)
+AI	ai.agent	Xmind 智能体（对话面板，可读写导图）	Xmind Agent	Free（按点数）	⌘J	包内:快捷键表(main.js)/快捷键助手；包内:智能体脚本(7591)
+AI	ai.agent.discussion	智能体讨论模式（只对话不改内容）	Discussion mode	Free（按点数）		包内:语言文件
+AI	ai.agent.idea	智能体灵感模式/心情选择	Idea mode	Free（按点数）		包内:语言文件
+AI	ai.agent.depth	智能体快速/深度	Quick / Deep	Free（按点数）		包内:语言文件
+AI	ai.agent.attachments	智能体附件（最多 5 个）	Add files or photos	Free（按点数）		包内:套餐门槛表(main.js)(CHATBOT_ATTACHMENT_MAX_COUNT=5)
+AI	ai.agent.sessions	会话管理（新对话/删除会话，每文件最多 50 个）	Sessions	Free		包内:套餐门槛表(main.js)(CHATBOT_MAX_SESSIONS_PER_FILE=50)；包内:语言文件
+AI	ai.agent.connectors	连接器（Notion 读写、网页搜索/读取）	Connector	Free（按点数）		包内:语言文件
+AI	ai.agent.review	确认/撤回智能体改动、反馈	Confirm Edit / Revert / Feedback	Free		包内:语言文件
+AI	ai.createWithAI	一键生成导图（文本/文件/链接/YouTube；结构；语言）	Create with AI	Free（按点数）		包内:AI 生成对话框
+AI	ai.workBreakdown	AI 工作分解（自动/输入提示）	AI Work Breakdown	Free（按点数）		界面:ctx-*.tsv 右键菜单；包内:命令ID
+AI	ai.growIdeas	扩展想法（自动/输入提示）	Grow Ideas	Free（按点数）		界面:ctx-*.tsv 右键菜单；包内:命令ID
+AI	ai.todo	AI 生成待办清单	To-Do (AI)	Free（按点数）		包内:AI 生成对话框
+AI	ai.explain	解释（为主题生成解释）	Explain	Free（按点数）		界面:upgrade-table.md；包内:语言文件
+AI	ai.generateContent	使用 AI 生成内容	Generate Content with AI	Free（按点数）		包内:命令ID(ai.generateContent)；包内:语言文件
+AI	ai.illustration	生成配图 / 生成图片	Generate illustration	Free（按点数）		包内:语言文件；官网:web-official.md
+AI	ai.credits	AI 点数查看与购买	AI Credits	不适用		包内:AI 点数对话框
+AI	ai.mapRefine	导图精修（自动/输入提示）	Map Refine	Free（按点数）		官网:web-official.md 9H（桌面安装包内未找到入口，可能仅网页版或服务端下发）
+AI	ai.reorganize	重新组织（整图或选中主题）	Reorganize	Free（按点数）		官网:web-official.md 9H（桌面安装包内未找到入口，可能仅网页版或服务端下发）
+AI	ai.removeImageBackground	移除图片背景	Remove Image Background	Free（按点数）		官网:web-official.md 9H（桌面安装包内未找到入口，可能仅网页版或服务端下发）
+AI	ai.thinking	思考过程面板（复制/加入笔记）	Thinking	Free（按点数）		官网:web-official.md 9H（桌面安装包内未找到入口，可能仅网页版或服务端下发）；包内仅有「思考中」等状态文字
+AI	ai.mcp	Xmind MCP 服务器（给外部 AI 工具用）	Xmind MCP Server	Free		包内:设置窗口脚本(preferences.js)
+AI	ai.cli	Xmind Skill 与 CLI	Xmind Skill & CLI	Free		包内:设置窗口脚本(preferences.js)
+窗口	window.minimize	最小化	Minimize	Free	⌘M	界面:m-*.tsv 菜单栏（系统）
+窗口	window.minimizeAll	全部最小化	Minimize All	Free	⌥⌘M	界面:m-*.tsv 菜单栏（系统）
+窗口	window.zoom	缩放 / 全部缩放（窗口）	Zoom	Free		界面:m-*.tsv 菜单栏（系统）
+窗口	window.tile	填充 / 居中 / 移动与调整大小 / 全屏幕平铺（系统窗口管理）	Fill / Center / Move & Resize	不适用	⌃F/⌃C 等	界面:m-*.tsv 菜单栏（macOS 系统提供）
+窗口	window.bringAllFront	前置全部窗口	Bring All to Front	Free		界面:m-*.tsv 菜单栏
+窗口	window.mergeAll	合并所有窗口（成为标签页）	Merge All Windows	Free		界面:m-*.tsv 菜单栏；包内:快捷键表(main.js)/快捷键助手
+窗口	window.switch	切换 Xmind 窗口	Switch Between Xmind Windows	Free	⌘`	包内:快捷键表(main.js)/快捷键助手
+窗口	window.prevTab	上一个标签页	Previous Tab	Free	⌃⇧Tab	包内:快捷键表(main.js)/快捷键助手
+窗口	window.nextTab	下一个标签页	Next Tab	Free	⌃Tab	包内:快捷键表(main.js)/快捷键助手
+窗口	window.tabMenu	标签页：关闭/关闭其他/移到新窗口	Close Tab / Close Other Tab / Move Tab to New Window	Free		包内:语言文件
+窗口	window.list	窗口列表（切换到某个打开的文件）	Window list	Free		界面:m-*.tsv 菜单栏
+帮助与账号	account.signIn	登录（账号/邮箱/手机号/Google/Apple）	Sign In	Free		包内:命令标签表(main.js)；包内:登录对话框
+帮助与账号	account.signOut	登出账号	Sign Out	Free		界面:m-*.tsv 菜单栏
+帮助与账号	account.profile	账户资料（当前账号菜单项）	Profile	Free		界面:m-*.tsv 菜单栏；包内:命令标签表(main.js)
+帮助与账号	account.giftCard	兑换礼品卡	Redeem Gift Card	不适用		界面:m-*.tsv 菜单栏
+帮助与账号	account.coupon	优惠码	Coupon Code	不适用		包内:语言文件
+帮助与账号	help.news	资讯	News	Free		界面:m-*.tsv 菜单栏
+帮助与账号	help.userGuide	使用指南	User Guide	Free		界面:m-*.tsv 菜单栏
+帮助与账号	help.feedback	反馈（含诊断数据）	Feedback	Free		界面:m-*.tsv 菜单栏；包内:语言文件
+帮助与账号	help.whatsNew	最近更新介绍	What's New	Free		包内:语言文件
+帮助与账号	help.discord	Discord 社区	Discord	Free		包内:命令标签表(main.js)
+设置	pref.appearance	外观：跟随系统/浅色/深色	Appearance	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.toolbarEffect	工具栏按钮效果：玻璃/模糊	Toolbar buttons effect	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.language	语言（15 种）	Language	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.weekStart	一周开始于（跟随系统/周日…周六）	Week starts on	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.autoOpenAgent	打开文件时自动显示 Xmind 智能体	Automatically show Xmind Agent	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.spellCheck	键入时检查拼写	Check spelling while typing	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.quickEntryAtLogin	进入系统后启动快捷输入	Start Quick Entry at system login	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.autoUpdate	自动安装更新	Automatically install updates	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.usageStats	自动发送使用统计	Automatically send usage statistics	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.defaultZoom	默认缩放级别（50%/80%/100%/120%/150%/200%/300%）	Default zoom level	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.lastTheme	新建空白导图使用上次的骨架和配色	Use last used skeleton & color theme	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.guideline	始终显示智能辅助线	Always display Smart Guideline	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.cjkFont	默认中日韩字体	Default CJK font	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.floatingToolbar	显示浮动工具栏：始终/再次点击/从不	Show Floating Toolbar	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.addTopicButton	显示添加主题按钮	Show Add Topic button	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.shareItems	分享菜单项显示/隐藏、连接印象笔记	Share settings	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.calendars	日历管理（新建/复制/重命名/删除、工作日、例外）	Calendar	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.shortcuts	自定义快捷键（搜索、录入、冲突提示、全部重设）	Shortcuts	Free		包内:设置窗口脚本(preferences.js)
+设置	pref.watermark	在文件中显示水印（试用/免费）	Display Watermark in Files	不适用		包内:语言文件；包内:设置存储键(watermarkEnabled)
+设置	pref.themeChangeAction	修改风格时：覆盖/保留自定义设置/每次询问	When change map theme	Free		包内:语言文件；包内:设置存储键(mapThemeChangeAction)（推断：旧设置）
+主页	home.recent	主页：最近文件（列表/栅格视图）	Recents	Free		包内:语言文件
+主页	home.templates	主页：模板库（9 组本地模板 + 在线更多模板）	Templates	Free（部分 Pro）		static 模板目录；包内:语言文件
+主页	home.library	主页：图库	Library	Free		包内:语言文件
+主页	home.search	主页：搜索导图与文件夹	Search maps and folders	Free		包内:语言文件
+主页	home.openFolder	在访达中显示 / 打开文件所在位置	Show In Finder	Free		包内:语言文件

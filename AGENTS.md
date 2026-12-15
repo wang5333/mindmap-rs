@@ -25,7 +25,7 @@ cargo xtask gate
 | 层 | crate | 职责 |
 |---|---|---|
 | L0 | `model` | 文档、主题树、可逆的原子操作。不知道磁盘、窗口和文件格式 |
-| L0 | `catalog` | 功能清单：对标软件的每个功能对应哪条命令、哪个验收编号 |
+| L0 | `catalog` | 功能清单：读 `docs/inventory/功能清单.tsv`（对原版的盘点），并登记每一项由哪条命令实现 |
 | L1 | `format-xmind` | `.xmind` 文件包读写，不认识的数据原样保留 |
 | L1 | `layout` | 自动布局。通过 `TextMeasurer` 量字，不依赖显卡 |
 | L2 | `export` | 导出。只读布局结果，不自己排版 |
@@ -42,7 +42,8 @@ cargo xtask gate
 
 - 软件能做的每件事都是 `crates/session/src/commands.rs` 里登记的一条命令。界面的菜单和快捷键、命令行、Agent 调用同一条命令，不允许界面绕过命令直接改文档。
 - 每条命令都必须能在没有窗口的情况下执行和测试。只存在于窗口里的交互（缩放、拖动预览、输入法）除外，它们在清单里标为「待窗口」。
-- 新命令的 ID 要和 `crates/catalog` 里的清单项一致。清单里没有的功能，先加清单项。
+- 新命令的 ID 用清单项的 ID。确实需要不同的名字，或一条命令实现多个清单项时，在 `crates/catalog` 的 `VIA` 表里登记。只有完整实现了清单项的行为才能登记。
+- 清单的内容在 `docs/inventory/功能清单.tsv`，一行一项。发现原版有而清单没有的功能，先在 tsv 里加一行。
 
 ### 2. 文档只能通过原子操作修改
 
@@ -76,12 +77,12 @@ cargo xtask gate
 
 以「插入父主题」为例：
 
-1. 在 `docs/parity-checklist.md` 找到它：`topic.addParent`，验收编号 E08。
+1. 在 `docs/parity-checklist.md` 找到它：`topic.addParent`。行为细节看 `docs/inventory/`，涉及文件字段看 `docs/format/`。
 2. 需要新的原子操作就加到 `crates/model/src/ops.rs`，并加进随机操作测试。
 3. 在 `crates/session/src/commands.rs` 的注册表里登记命令，写实现。
 4. 在 `crates/session/tests/it/main.rs` 加行为测试，测试里要出现 `"topic.addParent"`。至少覆盖：正常结果、撤销后还原、被保护的结构上会拒绝。
 5. 运行 `cargo xtask parity` 重新生成清单，再运行 `cargo xtask gate`。
-6. 提交。提交信息用中文说明做了什么、验收编号是什么。
+6. 提交。提交信息用中文说明做了什么、对应哪个清单项。
 
 涉及文件字段的功能（关系线、概要、标记等），第 0 步是先在 `corpus/real/` 放一份原版生成的最小样本，见 [样本库说明](corpus/README.md)。没有样本就不要凭印象实现写入。
 
