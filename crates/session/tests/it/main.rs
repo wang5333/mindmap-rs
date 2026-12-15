@@ -4,6 +4,7 @@ use mm_session::{Access, CommandError, Session, commands};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+mod elements;
 mod structure;
 mod topic_edit;
 

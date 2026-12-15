@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 39 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 39 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 61 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 61 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,9 +21,9 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 359 | 33 | 33 | 111 |
+| Free | 359 | 46 | 46 | 111 |
 | Free（有限制） | 56 | 1 | 1 | 28 |
-| Pro | 78 | 1 | 1 | 12 |
+| Pro | 78 | 10 | 10 | 12 |
 | Pro+ | 28 | 0 | 0 | 4 |
 | 不适用 | 20 | 4 | 4 | 10 |
 
@@ -37,12 +37,12 @@
 | 导出 | 34 | 1 | 1 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
 | 分享与协作 | 24 | 0 | 0 | 24 |
-| 编辑 | 28 | 7 | 7 | 0 |
+| 编辑 | 28 | 11 | 11 | 0 |
 | 选择 | 14 | 0 | 0 | 14 |
 | 主题 | 33 | 11 | 11 | 0 |
 | 关系与区域 | 24 | 0 | 0 | 0 |
-| 主题元素 | 61 | 0 | 0 | 0 |
-| 编号 | 8 | 0 | 0 | 0 |
+| 主题元素 | 61 | 10 | 10 | 0 |
+| 编号 | 8 | 8 | 8 | 0 |
 | 文本样式 | 13 | 0 | 0 | 0 |
 | 主题样式 | 21 | 0 | 0 | 0 |
 | 附属对象样式 | 13 | 0 | 0 | 0 |
@@ -238,11 +238,11 @@
 | 未做 | 光标移到文本起始 | `edit.moveCaretStart` |  | Free | ⌘←（编辑中） |
 | 未做 | 光标移到文本末尾 | `edit.moveCaretEnd` |  | Free | ⌘→（编辑中） |
 | 未做 | 只保留文本（清除主题上的标记/标签/链接等） | `edit.keepTextOnly` |  | Free | ⇧⌘- |
-| 未做 | 移除标记 | `edit.removeMarker` |  | Free |  |
+| 有测试 | 移除标记 | `edit.removeMarker` |  | Free |  |
 | 未做 | 移除贴纸/图片/方程 | `edit.removeStickerImage` |  | Free |  |
-| 未做 | 移除标签 | `edit.removeLabel` |  | Free |  |
-| 未做 | 移除链接 | `edit.removeLink` |  | Free |  |
-| 未做 | 移除笔记 | `edit.removeNote` |  | Free |  |
+| 有测试 | 移除标签 | `edit.removeLabel` |  | Free |  |
+| 有测试 | 移除链接 | `edit.removeLink` |  | Free |  |
+| 有测试 | 移除笔记 | `edit.removeNote` |  | Free |  |
 | 未做 | 拼写检查（建议、学习拼写、忽略） | `edit.spellCheck` |  | Free |  |
 | 未做 | 开始听写 / 表情与符号（系统） | `edit.dictation` |  | 不适用 | fn E |
 | 未做 | 写作工具（校对、改写、更友好、更正式、更简洁、摘要、要点、列表、表格、创作） | `edit.writingTools` |  | 不适用 |  |
@@ -338,13 +338,13 @@
 
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
-| 未做 | 插入笔记（富文本） | `insert.note` |  | Free | ⇧⌘N |
-| 未做 | 编辑笔记 / 删除笔记 / 在画布上显示笔记 | `note.edit` |  | Free |  |
+| 有测试 | 插入笔记（富文本） | `insert.note` |  | Free | ⇧⌘N |
+| 有测试 | 编辑笔记 / 删除笔记 / 在画布上显示笔记 | `note.edit` |  | Free |  |
 | 未做 | 笔记富文本：粗体/斜体/下划线/无序列表/有序列表/链接 | `note.richText` |  | Free |  |
 | 未做 | 显示当前画布上所有笔记 | `note.displayAll` |  | Free |  |
-| 未做 | 插入标签 | `insert.label` |  | Free | ⇧⌘L |
+| 有测试 | 插入标签 | `insert.label` |  | Free | ⇧⌘L |
 | 未做 | 突出相关的主题（按标签） | `label.highlight` |  | Pro |  |
-| 未做 | 删除标签 | `label.delete` |  | Free |  |
+| 有测试 | 删除标签 | `label.delete` |  | Free |  |
 | 未做 | 插入待办事项 | `insert.todo` |  | Pro | ⌥⌘T |
 | 未做 | 标记为完成 | `todo.check` |  | Pro |  |
 | 未做 | 标记为未完成 | `todo.uncheck` |  | Pro |  |
@@ -362,7 +362,7 @@
 | 未做 | 全局任务设置（跳过非工作日、项目工作日、在导图中隐藏创建者） | `task.globalSettings` |  | Pro+ |  |
 | 未做 | 项目工作日日历（工作日、例外规则：每日/每周/每月/每年、导入日历、保存为日历） | `task.workingDays` |  | Pro+ |  |
 | 未做 | 突出已完成/未完成的任务或待办 | `task.highlight` |  | Pro |  |
-| 未做 | 插入网页链接 | `insert.webLink` |  | Free | ⌘K |
+| 有测试 | 插入网页链接 | `insert.webLink` |  | Free | ⌘K |
 | 未做 | 网页链接显示方式（图标 / 链接预览 / 嵌入内容） | `link.webDisplayMode` |  | Free |  |
 | 未做 | 刷新链接内容 | `link.refresh` |  | Free |  |
 | 未做 | 重设嵌入尺寸 | `link.resetEmbedSize` |  | Free |  |
@@ -376,12 +376,12 @@
 | 未做 | 插入语音备注（录音） | `insert.audioNote` |  | Pro |  |
 | 未做 | 播放语音备注 | `audio.play` |  | Free |  |
 | 未做 | 删除语音备注 | `audio.remove` |  | Free |  |
-| 未做 | 插入标记（标记面板） | `insert.marker` |  | Free |  |
-| 未做 | 按数字标记优先级 1–7 | `marker.priorityByNumber` |  | Free | ⌘1…⌘7 |
-| 未做 | 标记右键：换成同组其他标记 | `marker.change` |  | Free |  |
+| 有测试 | 插入标记（标记面板） | `insert.marker` |  | Free |  |
+| 有测试 | 按数字标记优先级 1–7 | `marker.priorityByNumber` |  | Free | ⌘1…⌘7 |
+| 有测试 | 标记右键：换成同组其他标记 | `marker.change` |  | Free |  |
 | 未做 | 标记的剪切/拷贝/删除 | `marker.copyCut` |  | Free |  |
 | 未做 | 突出相关的主题（按标记） | `marker.highlight` |  | Pro |  |
-| 未做 | 从所有主题上移除该标记 | `marker.removeFromAll` |  | Free |  |
+| 有测试 | 从所有主题上移除该标记 | `marker.removeFromAll` |  | Free |  |
 | 未做 | 自定义标记（导入 png/jpg/svg/xrb、新建/重命名/删除分组、移动） | `marker.custom` |  | Pro+ |  |
 | 未做 | 图例（显示所用标记及说明，可显示/隐藏、移动） | `marker.legend` |  | Free |  |
 | 未做 | 插入贴纸（13 类 468 个） | `insert.sticker` |  | Free（部分 Pro） |  |
@@ -397,21 +397,21 @@
 | 未做 | 图片不透明度 | `image.opacity` |  | Free |  |
 | 未做 | 插入方程（LaTeX，带预览） | `insert.equation` |  | Pro |  |
 | 未做 | 调整方程大小 | `equation.resize` |  | Pro |  |
-| 未做 | 编号（见编号分组） | `insert.numbering` |  | Pro |  |
+| 有测试 | 编号（见编号分组） | `insert.numbering` | `numbering.setPattern` | Pro |  |
 | 未做 | 网页视频嵌入（播放、缩略图） | `insert.webVideo` |  | Free |  |
 
 ### 编号
 
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
-| 未做 | 移除编号 | `numbering.none` |  | Pro |  |
-| 未做 | 编号 1.2.3. | `numbering.arabic` |  | Pro |  |
-| 未做 | 编号 A.B.C. | `numbering.alphaUpper` |  | Pro |  |
-| 未做 | 编号 a.b.c. | `numbering.alphaLower` |  | Pro |  |
-| 未做 | 编号 I.II.III. | `numbering.roman` |  | Pro |  |
-| 未做 | 分级编号（如 1、1.1、1.2） | `numbering.tiered` |  | Pro |  |
-| 未做 | 重新开始编号（从所选主题开始新序列） | `numbering.restart` |  | Pro |  |
-| 未做 | 编号样式应用到并列主题 | `numbering.applyToSiblings` |  | Pro |  |
+| 有测试 | 移除编号 | `numbering.none` |  | Pro |  |
+| 有测试 | 编号 1.2.3. | `numbering.arabic` | `numbering.setPattern` | Pro |  |
+| 有测试 | 编号 A.B.C. | `numbering.alphaUpper` | `numbering.setPattern` | Pro |  |
+| 有测试 | 编号 a.b.c. | `numbering.alphaLower` | `numbering.setPattern` | Pro |  |
+| 有测试 | 编号 I.II.III. | `numbering.roman` | `numbering.setPattern` | Pro |  |
+| 有测试 | 分级编号（如 1、1.1、1.2） | `numbering.tiered` |  | Pro |  |
+| 有测试 | 重新开始编号（从所选主题开始新序列） | `numbering.restart` |  | Pro |  |
+| 有测试 | 编号样式应用到并列主题 | `numbering.applyToSiblings` |  | Pro |  |
 
 ### 文本样式
 

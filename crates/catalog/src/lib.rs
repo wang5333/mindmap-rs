@@ -105,6 +105,11 @@ pub const VIA: &[(&str, &str)] = &[
     ("export.svg", "file.export.svg"),
     ("outline.fold", "topic.setFolded"),
     ("outline.editText", "topic.setTitle"),
+    ("insert.numbering", "numbering.setPattern"),
+    ("numbering.arabic", "numbering.setPattern"),
+    ("numbering.alphaUpper", "numbering.setPattern"),
+    ("numbering.alphaLower", "numbering.setPattern"),
+    ("numbering.roman", "numbering.setPattern"),
 ];
 
 const SCRIPTING: &str = "脚本与 Agent";

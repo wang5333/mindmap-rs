@@ -4,6 +4,7 @@
 //! 调用的都是同一条命令。`crates/catalog` 里的功能清单按命令 ID 对照这张表，
 //! 生成 `docs/parity-checklist.md`。
 
+mod elements;
 mod fields;
 mod structure;
 mod topic_edit;
@@ -158,6 +159,12 @@ const fn opt(name: &'static str, kind: ParamKind, doc: &'static str) -> ParamSpe
 const TOPIC: ParamSpec = req("topic", ParamKind::Topic, "主题 ID");
 const SHEET: ParamSpec = opt("sheet", ParamKind::Sheet, "画布 ID 或序号，默认第一张");
 const DISCARD: ParamSpec = opt("discardChanges", ParamKind::Bool, "放弃未保存的修改");
+const DISCARD_FORMAT: ParamSpec = opt(
+    "discardFormatting",
+    ParamKind::Bool,
+    "笔记带格式时，确认丢掉格式改为纯文本",
+);
+const ENABLED: ParamSpec = opt("enabled", ParamKind::Bool, "打开还是关闭，不填则切换");
 const OVERWRITE: ParamSpec = opt("overwrite", ParamKind::Bool, "目标已存在时覆盖");
 
 static REGISTRY: &[CommandSpec] = &[
@@ -412,6 +419,177 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[TOPIC],
         run: structure::follow_parent,
+    },
+    CommandSpec {
+        id: "insert.marker",
+        title: "插入标记",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "marker",
+                ParamKind::Text,
+                "标记 ID，如 priority-1、flag-red",
+            ),
+        ],
+        run: elements::insert_marker,
+    },
+    CommandSpec {
+        id: "marker.priorityByNumber",
+        title: "按数字标记优先级",
+        effect: Effect::Edit,
+        params: &[TOPIC, req("number", ParamKind::Index, "优先级 1–7")],
+        run: elements::priority_by_number,
+    },
+    CommandSpec {
+        id: "marker.change",
+        title: "换成同组其他标记",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("from", ParamKind::Text, "主题上现有的标记 ID"),
+            req("to", ParamKind::Text, "同组里要换成的标记 ID"),
+        ],
+        run: elements::change_marker,
+    },
+    CommandSpec {
+        id: "edit.removeMarker",
+        title: "移除标记",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("marker", ParamKind::Text, "只移除这个标记；不填则移除全部"),
+        ],
+        run: elements::remove_marker,
+    },
+    CommandSpec {
+        id: "marker.removeFromAll",
+        title: "从所有主题上移除该标记",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "marker",
+                ParamKind::Text,
+                "标记 ID，如 priority-1、flag-red",
+            ),
+            SHEET,
+        ],
+        run: elements::remove_marker_from_all,
+    },
+    CommandSpec {
+        id: "insert.label",
+        title: "插入标签",
+        effect: Effect::Edit,
+        params: &[TOPIC, req("label", ParamKind::Text, "标签文字")],
+        run: elements::insert_label,
+    },
+    CommandSpec {
+        id: "label.delete",
+        title: "删除标签",
+        effect: Effect::Edit,
+        params: &[TOPIC, req("label", ParamKind::Text, "要删除的标签文字")],
+        run: elements::delete_label,
+    },
+    CommandSpec {
+        id: "edit.removeLabel",
+        title: "移除标签",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: elements::remove_labels,
+    },
+    CommandSpec {
+        id: "insert.note",
+        title: "插入笔记",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("text", ParamKind::Text, "笔记内容（纯文本，可含换行）"),
+            DISCARD_FORMAT,
+        ],
+        run: elements::insert_note,
+    },
+    CommandSpec {
+        id: "note.edit",
+        title: "编辑笔记",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("text", ParamKind::Text, "新的笔记内容（纯文本）"),
+            opt("remove", ParamKind::Bool, "删除笔记"),
+            opt(
+                "display",
+                ParamKind::Text,
+                "在画布上显示：icon 只显示图标、block 显示内容、sheet 跟随画布设置",
+            ),
+            DISCARD_FORMAT,
+        ],
+        run: elements::edit_note,
+    },
+    CommandSpec {
+        id: "edit.removeNote",
+        title: "移除笔记",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: elements::remove_note,
+    },
+    CommandSpec {
+        id: "insert.webLink",
+        title: "插入网页链接",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("url", ParamKind::Text, "完整网址，如 https://example.com"),
+        ],
+        run: elements::insert_web_link,
+    },
+    CommandSpec {
+        id: "edit.removeLink",
+        title: "移除链接",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: elements::remove_link,
+    },
+    CommandSpec {
+        id: "numbering.setPattern",
+        title: "设置编号格式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "pattern",
+                ParamKind::Text,
+                "numeral-arabic（1.2.3.）、alphabet-uppercase（A.B.C.）、alphabet-lowercase（a.b.c.）、numeral-roman（I.II.III.）",
+            ),
+        ],
+        run: elements::set_pattern,
+    },
+    CommandSpec {
+        id: "numbering.none",
+        title: "移除编号",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: elements::remove_numbering,
+    },
+    CommandSpec {
+        id: "numbering.tiered",
+        title: "分级编号",
+        effect: Effect::Edit,
+        params: &[TOPIC, ENABLED],
+        run: elements::tiered,
+    },
+    CommandSpec {
+        id: "numbering.restart",
+        title: "重新开始编号",
+        effect: Effect::Edit,
+        params: &[TOPIC, ENABLED],
+        run: elements::restart,
+    },
+    CommandSpec {
+        id: "numbering.applyToSiblings",
+        title: "编号应用到并列主题",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: elements::apply_to_siblings,
     },
     CommandSpec {
         id: "sheet.add",
