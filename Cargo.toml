@@ -22,6 +22,7 @@ sha2 = "0.10"
 mm-model = { path = "crates/model" }
 mm-catalog = { path = "crates/catalog" }
 mm-format-xmind = { path = "crates/format-xmind" }
+mm-style = { path = "crates/style" }
 mm-layout = { path = "crates/layout" }
 mm-export = { path = "crates/export" }
 mm-session = { path = "crates/session" }
