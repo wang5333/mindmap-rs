@@ -189,6 +189,11 @@ impl Session {
         Ok((key, id))
     }
 
+    /// 生成一个文档里没用过的 ID，给样式对象这类不是主题的东西用。
+    pub(crate) fn fresh_id(&mut self) -> String {
+        self.ids.next(&self.doc)
+    }
+
     /// 把 `root` 这棵子树复制成一棵还没接入文档的新树，返回新树的根。之后用
     /// [`Op::Attach`] 接入。
     ///

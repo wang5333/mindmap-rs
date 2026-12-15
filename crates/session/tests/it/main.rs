@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 mod elements;
 mod structure;
+mod style;
 mod topic_edit;
 
 fn run(session: &mut Session, id: &str, args: Value) -> Result<Value, CommandError> {

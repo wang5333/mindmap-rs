@@ -7,6 +7,7 @@
 mod elements;
 mod fields;
 mod structure;
+mod style;
 mod topic_edit;
 
 use crate::{CommandError, Session, store};
@@ -590,6 +591,281 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[TOPIC],
         run: elements::apply_to_siblings,
+    },
+    CommandSpec {
+        id: "text.fontFamily",
+        title: "字体",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "字体名，可为逗号分隔的列表；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::font_family,
+    },
+    CommandSpec {
+        id: "text.fontSize",
+        title: "字号",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "字号，如 14 或 14pt；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::font_size,
+    },
+    CommandSpec {
+        id: "text.fontWeight",
+        title: "字重",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "normal、bold 或 1–1000 的数字；不填则清除主题自己的设置",
+            ),
+            opt("italic", ParamKind::Bool, "同时设为斜体或取消斜体"),
+        ],
+        run: style::font_weight,
+    },
+    CommandSpec {
+        id: "text.bold",
+        title: "粗体",
+        effect: Effect::Edit,
+        params: &[TOPIC, ENABLED],
+        run: style::bold,
+    },
+    CommandSpec {
+        id: "text.italic",
+        title: "斜体",
+        effect: Effect::Edit,
+        params: &[TOPIC, ENABLED],
+        run: style::italic,
+    },
+    CommandSpec {
+        id: "text.underline",
+        title: "下划线",
+        effect: Effect::Edit,
+        params: &[TOPIC, ENABLED],
+        run: style::underline,
+    },
+    CommandSpec {
+        id: "text.strikethrough",
+        title: "删除线",
+        effect: Effect::Edit,
+        params: &[TOPIC, ENABLED],
+        run: style::strikethrough,
+    },
+    CommandSpec {
+        id: "text.transform",
+        title: "大小写",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "manual（不变）、uppercase、lowercase、capitalize；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::text_transform_cmd,
+    },
+    CommandSpec {
+        id: "text.align",
+        title: "文字对齐",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "left、center、right；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::text_align_cmd,
+    },
+    CommandSpec {
+        id: "style.shape",
+        title: "主题形状",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "形状 ID，如 roundedRect，可带 org.xmind.topicShape. 前缀；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::shape,
+    },
+    CommandSpec {
+        id: "style.callout.shape",
+        title: "标注形状",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "roundedRect、rect、ellipse；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::callout_shape_cmd,
+    },
+    CommandSpec {
+        id: "style.fillColor",
+        title: "填充颜色",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA 或 none（无填充）；不填则清除主题自己的设置",
+            ),
+            opt("opacity", ParamKind::Text, "不透明度 0–1"),
+        ],
+        run: style::fill_color,
+    },
+    CommandSpec {
+        id: "style.fillPattern",
+        title: "填充方式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "none、solid、solid-hand-drawn、hachure、hachure-left-hand、hachure-thin、crossing、crossing-thin；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::fill_pattern_cmd,
+    },
+    CommandSpec {
+        id: "style.borderColor",
+        title: "边框颜色",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA 或 none；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::border_color,
+    },
+    CommandSpec {
+        id: "style.borderWidth",
+        title: "边框粗细",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "长度，如 2 或 2pt，0 为无边框；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::border_width,
+    },
+    CommandSpec {
+        id: "style.borderPattern",
+        title: "边框样式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "none、solid、dash、dot、dash-dot、dash-dot-dot、round-dot、handdrawn-solid、handdrawn-dash；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::border_pattern,
+    },
+    CommandSpec {
+        id: "style.branchShape",
+        title: "分支线形状",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "roundedElbow、elbow、straight、curve、bight、fold、roundedfold、brace，可带 org.xmind.branchConnection. 前缀；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::branch_shape_cmd,
+    },
+    CommandSpec {
+        id: "style.branchColor",
+        title: "分支线颜色",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA 或 none；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::branch_color,
+    },
+    CommandSpec {
+        id: "style.branchPattern",
+        title: "分支线样式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "none、solid、dash、dot、dash-dot、dash-dot-dot、round-dot、handdrawn-solid、handdrawn-dash；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::branch_pattern,
+    },
+    CommandSpec {
+        id: "style.branchEndArrow",
+        title: "分支线终点样式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "箭头 ID，如 spearhead、triangle、none，可带 org.xmind.arrowShape. 前缀；不填则清除主题自己的设置",
+            ),
+        ],
+        run: style::branch_end_arrow,
+    },
+    CommandSpec {
+        id: "style.preset",
+        title: "快速样式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "value",
+                ParamKind::Text,
+                "default（默认）、important（极其重要）、minor（重要）、expired（删去）",
+            ),
+        ],
+        run: style::preset,
+    },
+    CommandSpec {
+        id: "edit.resetStyle",
+        title: "重设样式",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: style::reset_style,
     },
     CommandSpec {
         id: "sheet.add",

@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 61 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 61 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 83 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 83 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,7 +21,7 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 359 | 46 | 46 | 111 |
+| Free | 359 | 68 | 68 | 111 |
 | Free（有限制） | 56 | 1 | 1 | 28 |
 | Pro | 78 | 10 | 10 | 12 |
 | Pro+ | 28 | 0 | 0 | 4 |
@@ -37,15 +37,15 @@
 | 导出 | 34 | 1 | 1 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
 | 分享与协作 | 24 | 0 | 0 | 24 |
-| 编辑 | 28 | 11 | 11 | 0 |
+| 编辑 | 28 | 12 | 12 | 0 |
 | 选择 | 14 | 0 | 0 | 14 |
 | 主题 | 33 | 11 | 11 | 0 |
 | 关系与区域 | 24 | 0 | 0 | 0 |
 | 主题元素 | 61 | 10 | 10 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
-| 文本样式 | 13 | 0 | 0 | 0 |
-| 主题样式 | 21 | 0 | 0 | 0 |
-| 附属对象样式 | 13 | 0 | 0 | 0 |
+| 文本样式 | 13 | 9 | 9 | 0 |
+| 主题样式 | 21 | 11 | 11 | 0 |
+| 附属对象样式 | 13 | 1 | 1 | 0 |
 | 结构 | 13 | 2 | 2 | 0 |
 | 画布 | 29 | 3 | 3 | 0 |
 | 风格 | 10 | 0 | 0 | 0 |
@@ -230,7 +230,7 @@
 | 有测试 | 清空文本 | `edit.clearText` |  | Free |  |
 | 未做 | 拷贝样式 | `edit.copyStyle` |  | Free | ⌥⌘C |
 | 未做 | 粘贴样式 | `edit.pasteStyle` |  | Free | ⌥⌘V |
-| 未做 | 重设样式 | `edit.resetStyle` |  | Free | ⌥⌘0 |
+| 有测试 | 重设样式 | `edit.resetStyle` |  | Free | ⌥⌘0 |
 | 未做 | 查找与替换（区分大小写、精确匹配、替换、全部替换） | `edit.findReplace` |  | Free | ⌘F |
 | 未做 | 前往中心主题 | `edit.goToCentral` |  | Free | ⌘R |
 | 有测试 | 编辑主题文本 | `edit.editTitle` | `topic.setTitle` | Free | Space |
@@ -417,36 +417,36 @@
 
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
-| 未做 | 字体 | `text.fontFamily` |  | Free |  |
-| 未做 | 字号 | `text.fontSize` |  | Free |  |
+| 有测试 | 字体 | `text.fontFamily` |  | Free |  |
+| 有测试 | 字号 | `text.fontSize` |  | Free |  |
 | 未做 | 加大字体 | `text.fontSizeUp` |  | Free | ⇧⌘. |
 | 未做 | 减小字体 | `text.fontSizeDown` |  | Free | ⇧⌘, |
-| 未做 | 字重/字体样式（常规、细、中等、半粗、粗、特粗及各斜体） | `text.fontWeight` |  | Free |  |
-| 未做 | 粗体 | `text.bold` |  | Free | ⌘B |
-| 未做 | 斜体 | `text.italic` |  | Free | ⌘I |
-| 未做 | 下划线 | `text.underline` |  | Free | ⌘U |
-| 未做 | 删除线 | `text.strikethrough` |  | Free |  |
+| 有测试 | 字重/字体样式（常规、细、中等、半粗、粗、特粗及各斜体） | `text.fontWeight` |  | Free |  |
+| 有测试 | 粗体 | `text.bold` |  | Free | ⌘B |
+| 有测试 | 斜体 | `text.italic` |  | Free | ⌘I |
+| 有测试 | 下划线 | `text.underline` |  | Free | ⌘U |
+| 有测试 | 删除线 | `text.strikethrough` |  | Free |  |
 | 未做 | 文字颜色（含「跟随分支」） | `text.color` |  | Free |  |
-| 未做 | 大小写：无 / 全大写 / 全小写 / 首字母大写 | `text.transform` |  | Free |  |
-| 未做 | 文字对齐：左 / 中 / 右 | `text.align` |  | Free |  |
+| 有测试 | 大小写：无 / 全大写 / 全小写 / 首字母大写 | `text.transform` |  | Free |  |
+| 有测试 | 文字对齐：左 / 中 / 右 | `text.align` |  | Free |  |
 | 未做 | 中日韩字体（画布级） | `text.cjkFont` |  | Free |  |
 
 ### 主题样式
 
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
-| 未做 | 快速样式：默认 / 极其重要 / 重要 / 删去 | `style.preset` |  | Free | ⇧⌥0/1/2/3 |
-| 未做 | 主题形状（基础 14 / 高级 13 / 标点 7 / 流程图 15） | `style.shape` |  | Free |  |
-| 未做 | 填充颜色（无填充、取色、透明度） | `style.fillColor` |  | Free |  |
-| 未做 | 填充方式：实线 / 手绘实线 / 手绘斜线 / 手绘细斜线 / 手绘横线 / 手绘细横线 / 无 | `style.fillPattern` |  | Free |  |
-| 未做 | 边框颜色 | `style.borderColor` |  | Free |  |
-| 未做 | 边框粗细 | `style.borderWidth` |  | Free |  |
-| 未做 | 边框样式（实线/虚线/点划线等，含手绘） | `style.borderPattern` |  | Free |  |
-| 未做 | 分支线形状（直角折线/圆角折线/直线/曲线/钝角折线/圆钝角折线/括号线） | `style.branchShape` |  | Free |  |
-| 未做 | 分支线颜色 | `style.branchColor` |  | Free |  |
+| 有测试 | 快速样式：默认 / 极其重要 / 重要 / 删去 | `style.preset` |  | Free | ⇧⌥0/1/2/3 |
+| 有测试 | 主题形状（基础 14 / 高级 13 / 标点 7 / 流程图 15） | `style.shape` |  | Free |  |
+| 有测试 | 填充颜色（无填充、取色、透明度） | `style.fillColor` |  | Free |  |
+| 有测试 | 填充方式：实线 / 手绘实线 / 手绘斜线 / 手绘细斜线 / 手绘横线 / 手绘细横线 / 无 | `style.fillPattern` |  | Free |  |
+| 有测试 | 边框颜色 | `style.borderColor` |  | Free |  |
+| 有测试 | 边框粗细 | `style.borderWidth` |  | Free |  |
+| 有测试 | 边框样式（实线/虚线/点划线等，含手绘） | `style.borderPattern` |  | Free |  |
+| 有测试 | 分支线形状（直角折线/圆角折线/直线/曲线/钝角折线/圆钝角折线/括号线） | `style.branchShape` |  | Free |  |
+| 有测试 | 分支线颜色 | `style.branchColor` |  | Free |  |
 | 未做 | 分支线粗细（极细/细/中等/粗/极粗，各带渐细变体） | `style.branchWidth` |  | Free |  |
-| 未做 | 分支线样式（实线/虚线/圆点/点划线/点点划线/手绘实线/手绘虚线） | `style.branchPattern` |  | Free |  |
-| 未做 | 分支线终点样式（箭头 11 种） | `style.branchEndArrow` |  | Free |  |
+| 有测试 | 分支线样式（实线/虚线/圆点/点划线/点点划线/手绘实线/手绘虚线） | `style.branchPattern` |  | Free |  |
+| 有测试 | 分支线终点样式（箭头 11 种） | `style.branchEndArrow` |  | Free |  |
 | 未做 | 该分支彩虹色 | `style.branchColored` |  | Free（部分配色 Pro） |  |
 | 未做 | 更新样式至所有同级主题 | `style.updateSameLevel` |  | Free |  |
 | 未做 | 更新样式至所有同类主题 | `style.updateSameType` |  | Free | ⌥⌘U |
@@ -471,7 +471,7 @@
 | 未做 | 外框标题文字样式 | `style.boundary.text` |  | Free |  |
 | 未做 | 概要形状（5 种） | `style.summary.shape` |  | Free |  |
 | 未做 | 概要线颜色/粗细/样式 | `style.summary.line` |  | Free |  |
-| 未做 | 标注形状（圆角矩形/矩形/椭圆） | `style.callout.shape` |  | Free |  |
+| 有测试 | 标注形状（圆角矩形/矩形/椭圆） | `style.callout.shape` |  | Free |  |
 | 未做 | 专区填充 | `style.zone.fill` |  | Free |  |
 | 未做 | 专区边框颜色/粗细/样式 | `style.zone.border` |  | Free |  |
 

@@ -1,0 +1,503 @@
+//! 主题自身样式（style.properties）里的键：文本样式、形状、填充、边框、分支线，
+//! 以及快速样式和重设样式。键名和取值见 docs/format/03 §2、§3。
+//!
+//! 设置命令的 `value` 不填时清掉主题自己的设置，回到跟随画布风格。
+
+use super::fields::{
+    Owner, effective_style, field, primary_class, set_field, set_style, style_toward, unknown_shape,
+};
+use super::{Args, flag, required_topic, text};
+use crate::{CommandError, Session};
+use mm_model::TopicKey;
+use serde_json::{Value, json};
+
+type Check = fn(&str) -> Result<String, CommandError>;
+
+fn bad(what: &str, value: &str) -> CommandError {
+    CommandError::BadArgs(format!("{value} 不是有效的{what}"))
+}
+
+/// `#RRGGBB`、`#RRGGBBAA` 或 `none`（docs/format/03 §2.1）。
+fn color(value: &str) -> Result<String, CommandError> {
+    let hex = value.strip_prefix('#').unwrap_or("");
+    if value == "none"
+        || ((hex.len() == 6 || hex.len() == 8) && hex.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        Ok(value.to_string())
+    } else {
+        Err(bad("颜色（#RRGGBB、#RRGGBBAA 或 none）", value))
+    }
+}
+
+/// 长度：数字，可带 pt 单位，如 `2`、`1.5`、`14pt`。
+fn length_value(value: &str) -> Option<f64> {
+    let number = value.strip_suffix("pt").unwrap_or(value);
+    let well_formed = !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && number.matches('.').count() <= 1
+        && !number.starts_with('.')
+        && !number.ends_with('.');
+    well_formed.then(|| number.parse().ok()).flatten()
+}
+
+fn length(value: &str) -> Result<String, CommandError> {
+    length_value(value)
+        .map(|_| value.to_string())
+        .ok_or_else(|| bad("长度（如 2、1.5、14pt）", value))
+}
+
+fn positive_length(value: &str) -> Result<String, CommandError> {
+    match length_value(value) {
+        Some(n) if n > 0.0 => Ok(value.to_string()),
+        _ => Err(bad("大于 0 的长度（如 14、14pt）", value)),
+    }
+}
+
+fn not_empty(value: &str) -> Result<String, CommandError> {
+    if value.trim().is_empty() {
+        Err(bad("字体名", value))
+    } else {
+        Ok(value.to_string())
+    }
+}
+
+/// `normal`、`bold` 或 1–1000 的数字。
+fn weight(value: &str) -> Result<String, CommandError> {
+    let numeric = value.parse::<u32>().is_ok_and(|n| (1..=1000).contains(&n));
+    if value == "normal" || value == "bold" || numeric {
+        Ok(value.to_string())
+    } else {
+        Err(bad("字重（normal、bold 或 1–1000）", value))
+    }
+}
+
+fn opacity(value: &str) -> Result<String, CommandError> {
+    match value.parse::<f64>() {
+        Ok(n) if (0.0..=1.0).contains(&n) => Ok(value.to_string()),
+        _ => Err(bad("不透明度（0 到 1）", value)),
+    }
+}
+
+fn one_of(value: &str, choices: &[&str], what: &str) -> Result<String, CommandError> {
+    if choices.contains(&value) {
+        Ok(value.to_string())
+    } else {
+        Err(CommandError::BadArgs(format!(
+            "{value} 不是有效的{what}，可用：{}",
+            choices.join("、")
+        )))
+    }
+}
+
+/// 带前缀的形状类 ID：接受短名或完整 ID，写完整 ID。
+fn prefixed(value: &str, prefix: &str, names: &[&str], what: &str) -> Result<String, CommandError> {
+    let short = value.strip_prefix(prefix).unwrap_or(value);
+    one_of(short, names, what).map(|short| format!("{prefix}{short}"))
+}
+
+const LINE_PATTERNS: &[&str] = &[
+    "none",
+    "solid",
+    "dash",
+    "dot",
+    "dash-dot",
+    "dash-dot-dot",
+    "round-dot",
+    "handdrawn-solid",
+    "handdrawn-dash",
+];
+
+fn line_pattern(value: &str) -> Result<String, CommandError> {
+    one_of(value, LINE_PATTERNS, "线型")
+}
+
+fn fill_pattern(value: &str) -> Result<String, CommandError> {
+    one_of(
+        value,
+        &[
+            "none",
+            "solid",
+            "solid-hand-drawn",
+            "hachure",
+            "hachure-left-hand",
+            "hachure-thin",
+            "crossing",
+            "crossing-thin",
+        ],
+        "填充方式",
+    )
+}
+
+fn text_transform(value: &str) -> Result<String, CommandError> {
+    one_of(
+        value,
+        &["manual", "uppercase", "lowercase", "capitalize"],
+        "大小写（manual 为不变）",
+    )
+}
+
+fn text_align(value: &str) -> Result<String, CommandError> {
+    one_of(value, &["left", "center", "right"], "对齐方式")
+}
+
+/// 已注册的主题形状（docs/format/03 §3.1）。只在字符串里见到的旧值不接受。
+const TOPIC_SHAPES: &[&str] = &[
+    "rect",
+    "roundedRect",
+    "underline",
+    "circle",
+    "ellipse",
+    "ellipserect",
+    "diamond",
+    "parallelogram",
+    "hexagon",
+    "roundedhexagon",
+    "ellipticrectangle",
+    "singlebreakangle",
+    "doubleunderline",
+    "stack",
+    "card",
+    "shadowCard",
+    "squareBracket",
+    "roundBracket",
+    "curlyBracket",
+    "squareQuote",
+    "singleBookQuote",
+    "doubleBookQuote",
+    "doubleQuote",
+    "waterdrop",
+    "star",
+    "cutdiamond",
+    "cutdiamond.compact",
+    "shield",
+    "fatLeftArrow",
+    "fatRightArrow",
+    "label",
+    "bookmark",
+    "simpleCloud",
+    "heart",
+    "decision",
+    "manualInput",
+    "predefinedProcess",
+    "manualOperation",
+    "database",
+    "document",
+    "multiDocument",
+    "delay",
+    "data",
+    "onPageReference",
+    "offPageReference",
+    "circle.compact",
+    "waterdrop.compact",
+    "ellipserect.compact",
+    "bookmark.compact",
+    "star.compact",
+    "simpleCloud.compact",
+    "label.compact",
+    "heart.compact",
+    "fatLeftArrow.compact",
+    "fatRightArrow.compact",
+    "decision.compact",
+    "shield.compact",
+    "circle.double",
+    "flag",
+    "trapezoid",
+    "trapezoid.inverse",
+];
+
+fn topic_shape(value: &str) -> Result<String, CommandError> {
+    prefixed(value, "org.xmind.topicShape.", TOPIC_SHAPES, "主题形状")
+}
+
+/// 已注册的分支连线（docs/format/03 §3.3），不含由结构自动使用的内部值。
+fn branch_shape(value: &str) -> Result<String, CommandError> {
+    prefixed(
+        value,
+        "org.xmind.branchConnection.",
+        &[
+            "roundedElbow",
+            "elbow",
+            "straight",
+            "curve",
+            "bight",
+            "fold",
+            "roundedfold",
+            "brace",
+        ],
+        "分支线形状",
+    )
+}
+
+/// 已注册的箭头（docs/format/03 §3.2）。
+fn arrow(value: &str) -> Result<String, CommandError> {
+    prefixed(
+        value,
+        "org.xmind.arrowShape.",
+        &[
+            "none",
+            "spearhead",
+            "dot",
+            "triangle",
+            "square",
+            "diamond",
+            "antiTriangle",
+            "attached",
+            "doublearrow",
+            "herringbone",
+            "hook",
+        ],
+        "箭头",
+    )
+}
+
+/// 标注的形状写在 callout-shape-class 里，取值换成标注专用 ID（docs/format/02 §8）。
+fn callout_shape(value: &str) -> Result<String, CommandError> {
+    let name = match value {
+        "roundedRect" => "roundedRect",
+        "rect" => "rectangle",
+        "ellipse" => "ellipse",
+        other => {
+            return Err(CommandError::BadArgs(format!(
+                "{other} 不是标注形状，可用：roundedRect、rect、ellipse"
+            )));
+        }
+    };
+    Ok(format!("org.xmind.calloutTopicShape.balloon.{name}"))
+}
+
+fn is_callout(session: &Session, key: TopicKey) -> bool {
+    primary_class(session, key) == Some("calloutTopic")
+}
+
+/// 按 `value` 参数设置或清除一个样式键。
+fn set_value(
+    session: &mut Session,
+    args: &Args,
+    prop: &str,
+    check: Check,
+) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let value = text(args, "value").map(check).transpose()?;
+    set_style(session, Owner::Topic(key), prop, value.clone())?;
+    Ok(json!({ "value": value }))
+}
+
+macro_rules! setter {
+    ($($name:ident => $prop:literal, $check:path;)*) => {$(
+        pub(super) fn $name(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+            set_value(session, args, $prop, $check)
+        }
+    )*};
+}
+
+setter! {
+    font_family => "fo:font-family", not_empty;
+    font_size => "fo:font-size", positive_length;
+    text_transform_cmd => "fo:text-transform", text_transform;
+    text_align_cmd => "fo:text-align", text_align;
+    fill_pattern_cmd => "fill-pattern", fill_pattern;
+    border_color => "border-line-color", color;
+    border_width => "border-line-width", length;
+    border_pattern => "border-line-pattern", line_pattern;
+    branch_shape_cmd => "line-class", branch_shape;
+    branch_color => "line-color", color;
+    branch_pattern => "line-pattern", line_pattern;
+    branch_end_arrow => "arrow-end-class", arrow;
+}
+
+/// 字重；`italic` 同时决定是否斜体（面板里「粗体斜体」这类选项是两者组合）。
+pub(super) fn font_weight(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let result = set_value(session, args, "fo:font-weight", weight)?;
+    if let Some(on) = flag(args, "italic") {
+        let key = required_topic(session, args, "topic")?;
+        set_italic(session, key, on)?;
+    }
+    Ok(result)
+}
+
+/// 主题形状。标注主题的形状另有一套，请用 style.callout.shape。
+pub(super) fn shape(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    if is_callout(session, key) {
+        return Err(CommandError::BadArgs(
+            "标注主题的形状请用 style.callout.shape".into(),
+        ));
+    }
+    set_value(session, args, "shape-class", topic_shape)
+}
+
+pub(super) fn callout_shape_cmd(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    if !is_callout(session, key) {
+        return Err(CommandError::BadArgs("只有标注主题能用标注形状".into()));
+    }
+    set_value(session, args, "callout-shape-class", callout_shape)
+}
+
+/// 填充颜色，可同时设不透明度。
+pub(super) fn fill_color(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let result = set_value(session, args, "svg:fill", color)?;
+    if let Some(value) = text(args, "opacity") {
+        let key = required_topic(session, args, "topic")?;
+        set_style(
+            session,
+            Owner::Topic(key),
+            "svg:opacity",
+            Some(opacity(value)?),
+        )?;
+    }
+    Ok(result)
+}
+
+// ---- 开关类：粗体、斜体、下划线、删除线 ----
+//
+// 不填 enabled 时按主题当前的有效样式（自身样式，其次画布风格）切换。
+// 关闭时写 normal / none；如果画布风格本来就满足，只去掉主题自己的设置。
+// 写 bold 还是数字字重未经原版确认。
+
+fn is_bold(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v == "bold" || v.parse::<u32>().is_ok_and(|n| n >= 600))
+}
+
+fn is_italic(value: Option<&str>) -> bool {
+    value == Some("italic")
+}
+
+fn set_italic(session: &mut Session, key: TopicKey, on: bool) -> Result<bool, CommandError> {
+    let value = if on { "italic" } else { "normal" };
+    style_toward(session, key, "fo:font-style", value.into(), move |v| {
+        is_italic(v) == on
+    })
+}
+
+fn toggle(
+    session: &mut Session,
+    args: &Args,
+    prop: &str,
+    is_on: fn(Option<&str>) -> bool,
+    on_value: &str,
+    off_value: &str,
+) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let current = is_on(effective_style(session, key, prop)?.as_deref());
+    let enabled = flag(args, "enabled").unwrap_or(!current);
+    let value = if enabled { on_value } else { off_value };
+    style_toward(session, key, prop, value.into(), move |v| {
+        is_on(v) == enabled
+    })?;
+    Ok(json!({ "enabled": enabled }))
+}
+
+pub(super) fn bold(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    toggle(session, args, "fo:font-weight", is_bold, "bold", "normal")
+}
+
+pub(super) fn italic(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    toggle(
+        session,
+        args,
+        "fo:font-style",
+        is_italic,
+        "italic",
+        "normal",
+    )
+}
+
+const UNDERLINE: &str = "underline";
+const STRIKE: &str = "line-through";
+
+fn decorations(value: Option<&str>) -> (bool, bool) {
+    let words: Vec<&str> = value.unwrap_or("none").split_whitespace().collect();
+    (words.contains(&UNDERLINE), words.contains(&STRIKE))
+}
+
+fn decoration_text(underline: bool, strike: bool) -> &'static str {
+    match (underline, strike) {
+        (false, false) => "none",
+        (true, false) => "underline",
+        (false, true) => "line-through",
+        (true, true) => "line-through underline",
+    }
+}
+
+/// 下划线和删除线共用 fo:text-decoration，改一个保留另一个。
+fn toggle_decoration(
+    session: &mut Session,
+    args: &Args,
+    underline_part: bool,
+) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let prop = "fo:text-decoration";
+    let (underline, strike) = decorations(effective_style(session, key, prop)?.as_deref());
+    let current = if underline_part { underline } else { strike };
+    let enabled = flag(args, "enabled").unwrap_or(!current);
+    let wanted = if underline_part {
+        (enabled, strike)
+    } else {
+        (underline, enabled)
+    };
+    let value = decoration_text(wanted.0, wanted.1);
+    style_toward(session, key, prop, value.into(), move |v| {
+        decorations(v) == wanted
+    })?;
+    Ok(json!({ "enabled": enabled }))
+}
+
+pub(super) fn underline(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    toggle_decoration(session, args, true)
+}
+
+pub(super) fn strikethrough(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    toggle_decoration(session, args, false)
+}
+
+// ---- 快速样式、重设样式 ----
+
+/// 快速样式对应的用户类别（docs/inventory/04 §2）：极其重要、重要、删去。
+const PRESETS: [(&str, &str); 3] = [
+    ("important", "importantTopic"),
+    ("minor", "minorTopic"),
+    ("expired", "expiredTopic"),
+];
+
+/// 快速样式：在 `class` 里换上对应的类别，其他类别保留。外观由画布风格决定。
+/// 没有 class 字段的主题写成只有这个类别（是否要带 `topic` 未经原版确认）。
+pub(super) fn preset(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let chosen = text(args, "value").unwrap_or_default();
+    let class = match chosen {
+        "default" => None,
+        other => Some(
+            PRESETS
+                .iter()
+                .find(|(name, _)| *name == other)
+                .map(|(_, class)| *class)
+                .ok_or_else(|| {
+                    CommandError::BadArgs(
+                        "快速样式取 default、important（极其重要）、minor（重要）、expired（删去）"
+                            .into(),
+                    )
+                })?,
+        ),
+    };
+    let owner = Owner::Topic(key);
+    let mut words: Vec<String> = match field(session, owner, "class") {
+        None => Vec::new(),
+        Some(Value::String(s)) => s.split_whitespace().map(str::to_string).collect(),
+        Some(_) => return Err(unknown_shape("class")),
+    };
+    words.retain(|w| !PRESETS.iter().any(|(_, c)| c == w));
+    if let Some(class) = class {
+        words.push(class.into());
+    }
+    let value = (!words.is_empty()).then(|| Value::String(words.join(" ")));
+    set_field(session, owner, "class", value)?;
+    Ok(Value::Null)
+}
+
+/// 重设样式：去掉主题自己的全部样式，回到画布风格。快速样式类别不动。
+pub(super) fn reset_style(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let changed = set_field(session, Owner::Topic(key), "style", None)?;
+    Ok(json!({ "changed": changed }))
+}
