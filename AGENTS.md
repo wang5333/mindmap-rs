@@ -27,11 +27,12 @@ cargo xtask gate
 | L0 | `model` | 文档、主题树、可逆的原子操作。不知道磁盘、窗口和文件格式 |
 | L0 | `catalog` | 功能清单：读 `docs/inventory/功能清单.tsv`（对原版的盘点），并登记每一项由哪条命令实现 |
 | L1 | `format-xmind` | `.xmind` 文件包读写，不认识的数据原样保留 |
-| L1 | `layout` | 自动布局。通过 `TextMeasurer` 量字，不依赖显卡 |
-| L2 | `export` | 导出。只读布局结果，不自己排版 |
-| L3 | `session` | 引擎：命令注册表、事务、撤销重做、安全保存 |
-| L4 | `cli` | 无界面入口 `mm`。将来的 MCP 也在这一层 |
-| L4 | `desktop` | 桌面窗口 `mindmap`。只画布局结果、把键盘鼠标翻译成命令，不直接改文档 |
+| L1 | `style` | 样式计算：从画布主题、类别和主题自身样式算出最终外观 |
+| L2 | `layout` | 自动布局。通过 `TextMeasurer` 量字，不依赖显卡 |
+| L3 | `export` | 导出。只读布局结果，不自己排版 |
+| L4 | `session` | 引擎：命令注册表、事务、撤销重做、安全保存 |
+| L5 | `cli` | 无界面入口 `mm`。将来的 MCP 也在这一层 |
+| L5 | `desktop` | 桌面窗口 `mindmap`。只画布局结果、把键盘鼠标翻译成命令，不直接改文档 |
 | 工具 | `xtask` | 上面这些检查 |
 
 新建 crate 或新增第三方依赖，都要改 `xtask/src/layers.rs`。新增依赖前核对许可证和它带进来的原生库；禁止 Electron、Tauri、WebView、Qt 以及任何内嵌浏览器。

@@ -3,21 +3,11 @@
 use crate::{Action, App};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use mm_format_xmind::Access;
-use mm_layout::{Metrics, Placed, SheetLayout, Side};
+use mm_layout::{Placed, SheetLayout, Side};
 use serde_json::json;
 
-const BACKGROUND: Color32 = Color32::from_rgb(0xfb, 0xfb, 0xfa);
-const INK: Color32 = Color32::from_rgb(0x1f, 0x2a, 0x44);
 const SELECTION: Color32 = Color32::from_rgb(0x2f, 0x7b, 0xf6);
 /// 一级分支及其子树的配色，按分支轮换。和 SVG 导出用的是同一组。
-const BRANCH_COLORS: [Color32; 6] = [
-    Color32::from_rgb(0x3b, 0x6f, 0xd4),
-    Color32::from_rgb(0x2f, 0x9e, 0x7a),
-    Color32::from_rgb(0xd9, 0x82, 0x2b),
-    Color32::from_rgb(0xb0, 0x54, 0x9e),
-    Color32::from_rgb(0xc9, 0x48, 0x3f),
-    Color32::from_rgb(0x5b, 0x6b, 0xbf),
-];
 const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 4.0;
 const BADGE_RADIUS: f32 = 7.0;
@@ -110,12 +100,8 @@ pub(crate) fn neighbour(layout: &SheetLayout, index: usize, direction: Direction
     }
 }
 
-/// 连线接在节点的哪个高度：带框的节点接在中线，下划线式的节点接在下划线上。
-fn anchor_y(node: &Placed) -> f32 {
-    match node.depth {
-        0 | 1 => node.rect.center_y(),
-        _ => node.rect.bottom(),
-    }
+fn color32(color: mm_layout::Color) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
 }
 
 /// 折叠标记的圆心（文档坐标）。
@@ -124,24 +110,7 @@ fn badge_center(node: &Placed) -> (f32, f32) {
         Side::Left => node.rect.x - BADGE_GAP,
         _ => node.rect.right() + BADGE_GAP,
     };
-    (x, anchor_y(node))
-}
-
-fn branch_colors(layout: &SheetLayout) -> Vec<Color32> {
-    let mut colors: Vec<Color32> = Vec::with_capacity(layout.nodes.len());
-    let mut branch = 0usize;
-    for node in &layout.nodes {
-        let color = match (node.depth, node.parent.and_then(|p| colors.get(p))) {
-            (0, _) | (_, None) => INK,
-            (1, _) => {
-                branch += 1;
-                BRANCH_COLORS[(branch - 1) % BRANCH_COLORS.len()]
-            }
-            (_, Some(parent)) => *parent,
-        };
-        colors.push(color);
-    }
-    colors
+    (x, node.anchor_y())
 }
 
 impl App {
@@ -150,8 +119,8 @@ impl App {
         self.canvas_area = area;
         let response = ui.allocate_rect(area, Sense::click_and_drag());
         let painter = ui.painter_at(area);
-        painter.rect_filled(area, 0.0, BACKGROUND);
         let Some(layout) = self.layout.take() else {
+            painter.rect_filled(area, 0.0, Color32::WHITE);
             return;
         };
         let center = area.center();
@@ -352,65 +321,91 @@ impl App {
         let view = self.view;
         let center = area.center();
         let doc = self.session.doc();
-        let colors = branch_colors(layout);
         let point = |x: f32, y: f32| center + view.pan + Vec2::new(x, y) * view.zoom;
         let line = (1.5 * view.zoom).clamp(0.6, 3.0);
         let selected = self.selected_key();
         let editing = self.editing.as_ref().and_then(|edit| doc.find(&edit.topic));
-        let metrics = Metrics::default();
 
-        for (index, node) in layout.nodes.iter().enumerate() {
+        painter.rect_filled(area, 0.0, color32(layout.background));
+        let to_pos = |p: (f32, f32)| point(p.0, p.1);
+
+        for node in &layout.nodes {
             let Some(parent) = node.parent.and_then(|p| layout.nodes.get(p)) else {
                 continue;
             };
-            let (x1, x2) = match node.side {
-                Side::Left => (parent.rect.x, node.rect.right()),
-                _ => (parent.rect.right(), node.rect.x),
-            };
-            let (from, to) = (point(x1, anchor_y(parent)), point(x2, anchor_y(node)));
-            // 两端都在画面外同一侧的连线不用画。
-            if !area.intersects(Rect::from_two_pos(from, to).expand(2.0)) {
-                continue;
+            let stroke = Stroke::new(
+                (node.style.line_width * view.zoom).clamp(0.6, 12.0),
+                color32(node.style.line_color),
+            );
+            match mm_layout::connector(parent, node) {
+                mm_layout::Connector::Curve(points) => {
+                    let points = points.map(to_pos);
+                    // 两端都在画面外同一侧的连线不用画。
+                    if !area.intersects(Rect::from_two_pos(points[0], points[3]).expand(2.0)) {
+                        continue;
+                    }
+                    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                        points,
+                        false,
+                        Color32::TRANSPARENT,
+                        stroke,
+                    ));
+                }
+                mm_layout::Connector::Polyline { points, .. } => {
+                    let points: Vec<Pos2> = points.into_iter().map(to_pos).collect();
+                    if !area.intersects(Rect::from_points(&points).expand(2.0)) {
+                        continue;
+                    }
+                    painter.add(egui::Shape::line(points, stroke));
+                }
             }
-            let mid = (from.x + to.x) / 2.0;
-            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
-                [from, Pos2::new(mid, from.y), Pos2::new(mid, to.y), to],
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(line, colors[index]),
-            ));
         }
 
-        for (index, node) in layout.nodes.iter().enumerate() {
+        for node in &layout.nodes {
             let rect = view.to_screen(center, node.rect);
             if !area.intersects(rect.expand(24.0 * view.zoom)) {
                 continue;
             }
-            let color = colors[index];
-            let radius = 8.0 * view.zoom;
-            let text_color = match node.depth {
-                0 => {
-                    painter.rect_filled(rect, radius, INK);
-                    Color32::WHITE
+            let style = &node.style;
+            let color = color32(style.line_color);
+            let fill = style.fill.map_or(Color32::TRANSPARENT, color32);
+            let border = match style.border_color {
+                Some(border) if style.border_width > 0.0 => Stroke::new(
+                    (style.border_width * view.zoom).clamp(0.6, 12.0),
+                    color32(border),
+                ),
+                _ => Stroke::NONE,
+            };
+            let mut radius = 8.0 * view.zoom;
+            match mm_layout::outline(style.shape, node.rect) {
+                mm_layout::Outline::RoundRect { radius: r } => {
+                    radius = r * view.zoom;
+                    painter.rect(rect, radius, fill, border, StrokeKind::Inside);
                 }
-                1 => {
-                    painter.rect(
-                        rect,
-                        radius,
-                        Color32::WHITE,
-                        Stroke::new(line, color),
-                        StrokeKind::Inside,
-                    );
-                    INK
+                mm_layout::Outline::Ellipse => {
+                    painter.add(egui::epaint::EllipseShape {
+                        center: rect.center(),
+                        radius: rect.size() / 2.0,
+                        fill,
+                        stroke: border,
+                        angle: 0.0,
+                    });
                 }
-                _ => {
+                mm_layout::Outline::Polygon(points) => {
+                    painter.add(egui::Shape::convex_polygon(
+                        points.into_iter().map(to_pos).collect(),
+                        fill,
+                        border,
+                    ));
+                }
+                mm_layout::Outline::Underline => {
                     painter.line_segment(
                         [rect.left_bottom(), rect.right_bottom()],
-                        Stroke::new(line, color),
+                        Stroke::new((style.line_width * view.zoom).clamp(0.6, 12.0), color),
                     );
-                    INK
                 }
-            };
+            }
+            let text_color = color32(style.text_color);
 
             let font = node.font_size * view.zoom;
             if font >= 3.0
@@ -418,8 +413,8 @@ impl App {
                 && let Some(topic) = doc.topic(node.topic)
             {
                 painter.text(
-                    rect.min + Vec2::new(metrics.pad_x, metrics.pad_y) * view.zoom,
-                    egui::Align2::LEFT_TOP,
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
                     topic.title_str(),
                     egui::FontId::proportional(font),
                     text_color,
@@ -508,7 +503,6 @@ impl App {
         use egui::{Key, KeyboardShortcut, Modifiers};
         let view = self.view;
         let rect = view.to_screen(center, node.rect);
-        let metrics = Metrics::default();
 
         // 这几个键要赶在输入框之前拿走。Shift+Enter 留给输入框换行。
         let (enter, escape, tab) = ui.input_mut(|i| {
@@ -524,7 +518,8 @@ impl App {
             .font(egui::FontId::proportional(node.font_size * view.zoom))
             .desired_rows(1)
             .desired_width(width)
-            .margin(Vec2::new(metrics.pad_x, metrics.pad_y) * view.zoom)
+            .margin(Vec2::new(node.pad_x, node.pad_y) * view.zoom)
+            .text_color(color32(node.style.text_color))
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
             .lock_focus(true);
         let place = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));

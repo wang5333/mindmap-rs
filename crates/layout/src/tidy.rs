@@ -5,6 +5,7 @@
 
 use crate::{Metrics, Placed, Rect, Side, TextMeasurer};
 use mm_model::{Document, TopicKey};
+use mm_style::SheetStyles;
 
 pub(crate) struct Tree {
     /// 先序排列。子主题的下标一定大于父主题。
@@ -19,6 +20,7 @@ pub(crate) fn measure(
     root: TopicKey,
     measurer: &dyn TextMeasurer,
     metrics: &Metrics,
+    styles: &SheetStyles,
 ) -> Tree {
     let mut tree = Tree {
         nodes: Vec::new(),
@@ -30,8 +32,19 @@ pub(crate) fn measure(
         let Some(topic) = doc.topic(key) else {
             continue;
         };
-        let font_size = metrics.font_size(depth);
+        let Some(style) = styles.topic(key).cloned() else {
+            continue;
+        };
+        let font_size = style.font_size;
+        let (pad_x, pad_y) = crate::padding(&style, styles.builtin_theme, metrics);
         let text = measurer.measure(topic.title_str(), font_size);
+        // 外形有斜边或弧线时盒子要更大，文字居中，内边距按最终的盒子重算。
+        let (w, h) = crate::draw::grow(
+            style.shape,
+            (text.w + pad_x * 2.0).max(metrics.min_width),
+            text.h + pad_y * 2.0,
+        );
+        let (pad_x, pad_y) = ((w - text.w) / 2.0, (h - text.h) / 2.0);
         let index = tree.nodes.len();
         let hidden = if topic.folded {
             doc.walk(key).count() - 1
@@ -49,12 +62,15 @@ pub(crate) fn measure(
             rect: Rect {
                 x: 0.0,
                 y: 0.0,
-                w: (text.w + metrics.pad_x * 2.0).max(metrics.min_width),
-                h: text.h + metrics.pad_y * 2.0,
+                w,
+                h,
             },
             depth,
             side: Side::Center,
             font_size,
+            pad_x,
+            pad_y,
+            style,
             parent,
             hidden,
         });

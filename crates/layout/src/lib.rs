@@ -6,9 +6,12 @@
 //! 每种结构是 [`Structure`] 的一个取值，对应一个独立的排布函数。
 //! 新增结构只需要加一个取值、一个函数，并在 [`Structure::from_class`] 里登记名称。
 
+mod draw;
 mod tidy;
 
+pub use draw::{Connector, Outline, connector, outline};
 use mm_model::{Document, TopicKey};
+pub use mm_style::{Align, Color, Kind, LineClass, Shape, TopicStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Size {
@@ -170,6 +173,11 @@ pub struct Placed {
     pub depth: usize,
     pub side: Side,
     pub font_size: f32,
+    /// 文字到边框的距离。
+    pub pad_x: f32,
+    pub pad_y: f32,
+    /// 算好的外观：填充、边框、文字、分支线。
+    pub style: TopicStyle,
     /// 父主题在 `nodes` 里的下标。
     pub parent: Option<usize>,
     /// 因为折叠而没有显示的后代数量。
@@ -184,6 +192,10 @@ pub struct SheetLayout {
     /// 先序排列，中心主题在第一个。
     pub nodes: Vec<Placed>,
     pub bounds: Rect,
+    /// 画布背景色。
+    pub background: Color,
+    /// 文件没有带主题配色，用的是本软件自己的默认外观。
+    pub builtin_theme: bool,
     /// 概要、标注、自由主题目前不参与布局，这里是被跳过的数量。
     pub skipped_aux: usize,
 }
@@ -199,7 +211,8 @@ pub fn layout_sheet(
     let class = doc.topic(root)?.structure.as_deref();
     let (structure, supported) = Structure::from_class(class);
 
-    let mut tree = tidy::measure(doc, root, measurer, metrics);
+    let styles = mm_style::resolve(doc, sheet)?;
+    let mut tree = tidy::measure(doc, root, measurer, metrics, &styles);
     match structure {
         Structure::MindMap => tidy::arrange_mind_map(&mut tree, metrics),
         Structure::LogicRight => tidy::arrange_logic_right(&mut tree, metrics),
@@ -216,6 +229,33 @@ pub fn layout_sheet(
         unsupported_structure: (!supported).then(|| class.unwrap_or_default().to_string()),
         nodes: tree.nodes,
         bounds,
+        background: styles.background,
+        builtin_theme: styles.builtin_theme,
         skipped_aux: tree.skipped_aux,
     })
+}
+
+impl Placed {
+    /// 分支线接在主题的哪个高度：下划线式的主题接在下划线上，其余接在中线。
+    pub fn anchor_y(&self) -> f32 {
+        match self.style.shape {
+            Shape::Underline => self.rect.bottom(),
+            _ => self.rect.center_y(),
+        }
+    }
+}
+
+/// 文字到边框的距离。文件带主题配色时用原版各类主题的内边距，
+/// 否则用本软件默认外观的间距。数值来自 docs/format/05，未经原版样本核对。
+pub(crate) fn padding(style: &TopicStyle, builtin_theme: bool, metrics: &Metrics) -> (f32, f32) {
+    if builtin_theme {
+        return (metrics.pad_x, metrics.pad_y);
+    }
+    match style.kind {
+        Kind::Central => (29.0, 15.0),
+        Kind::Main => (18.0, 10.0),
+        Kind::Sub | Kind::Callout => (6.0, 6.0),
+        Kind::Floating => (11.0, 11.0),
+        Kind::Summary => (12.0, 6.0),
+    }
 }

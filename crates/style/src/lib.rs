@@ -150,7 +150,7 @@ impl SheetStyles {
     }
 }
 
-fn properties<'a>(holder: Option<&'a Value>) -> Option<&'a serde_json::Map<String, Value>> {
+fn properties(holder: Option<&Value>) -> Option<&serde_json::Map<String, Value>> {
     holder?.get("properties")?.as_object()
 }
 

@@ -29,38 +29,43 @@ pub const LAYERS: &[Layer] = &[
         level: 0,
         external: &[],
     },
-    // L1：文件格式、布局
+    // L1：文件格式、样式计算；L2：布局
     Layer {
         package: "mm-format-xmind",
         level: 1,
         external: &["serde", "serde_json", "zip"],
     },
     Layer {
-        package: "mm-layout",
+        package: "mm-style",
         level: 1,
-        external: &[],
+        external: &["serde_json"],
     },
-    // L2：导出
     Layer {
-        package: "mm-export",
+        package: "mm-layout",
         level: 2,
         external: &[],
     },
-    // L3：引擎（命令注册表、事务、保存）
+    // L3：导出
+    Layer {
+        package: "mm-export",
+        level: 3,
+        external: &[],
+    },
+    // L4：引擎（命令注册表、事务、保存）
     Layer {
         package: "mm-session",
-        level: 3,
+        level: 4,
         external: &["serde_json"],
     },
-    // L4：入口（命令行；将来的桌面端和 MCP 也在这一层）
+    // L5：入口（命令行、桌面端；将来的 MCP 也在这一层）
     Layer {
         package: "mm-cli",
-        level: 4,
+        level: 5,
         external: &["serde_json"],
     },
     Layer {
         package: "mm-desktop",
-        level: 4,
+        level: 5,
         // eframe：窗口、显卡和界面（winit + wgpu + egui）；rfd：系统文件对话框。
         // 其余三个只在测试里用。
         external: &[

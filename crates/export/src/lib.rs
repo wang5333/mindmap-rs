@@ -3,23 +3,18 @@
 //! 目前只有 SVG。它同时是画面的参照实现：将来 GPU 画布画出来的位置
 //! 应该和这里一致，因为两者读的是同一份布局结果。
 
-use mm_layout::{Placed, SheetLayout, Side};
+use mm_layout::{Connector, Outline, Placed, SheetLayout, Side, connector, outline};
 use mm_model::Document;
 use std::fmt::Write;
 
 const MARGIN: f32 = 32.0;
 const FONT: &str = "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif";
-/// 一级分支及其子树的配色，按分支轮换。
-const BRANCH_COLORS: [&str; 6] = [
-    "#3b6fd4", "#2f9e7a", "#d9822b", "#b0549e", "#c9483f", "#5b6bbf",
-];
 
 /// 把一张画布的布局画成 SVG。
 pub fn svg(doc: &Document, layout: &SheetLayout) -> String {
     let bounds = layout.bounds;
     let (width, height) = (bounds.w + MARGIN * 2.0, bounds.h + MARGIN * 2.0);
     let (dx, dy) = (MARGIN - bounds.x, MARGIN - bounds.y);
-    let colors = branch_colors(layout);
 
     let mut out = String::new();
     // 写入 String 不会失败，忽略返回值。
@@ -29,62 +24,97 @@ pub fn svg(doc: &Document, layout: &SheetLayout) -> String {
     );
     let _ = write!(
         out,
-        r##"<rect width="100%" height="100%" fill="#fbfbfa"/>"##
+        r#"<rect width="100%" height="100%" fill="{}"/>"#,
+        layout.background.to_hex()
     );
     let _ = write!(out, r#"<g transform="translate({dx:.1} {dy:.1})">"#);
 
-    for (index, node) in layout.nodes.iter().enumerate() {
+    for node in &layout.nodes {
         let Some(parent) = node.parent.and_then(|p| layout.nodes.get(p)) else {
             continue;
         };
-        let (x1, x2) = match node.side {
-            Side::Left => (parent.rect.x, node.rect.right()),
-            _ => (parent.rect.right(), node.rect.x),
-        };
-        let (y1, y2) = (anchor_y(parent), anchor_y(node));
-        let mid = (x1 + x2) / 2.0;
+        let mut d = String::new();
+        let mut join = "miter";
+        match connector(parent, node) {
+            Connector::Curve([a, b, c, e]) => {
+                let _ = write!(
+                    d,
+                    "M{:.1} {:.1} C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                    a.0, a.1, b.0, b.1, c.0, c.1, e.0, e.1
+                );
+            }
+            Connector::Polyline { points, rounded } => {
+                if rounded {
+                    join = "round";
+                }
+                for (i, (x, y)) in points.iter().enumerate() {
+                    let _ = write!(d, "{}{x:.1} {y:.1}", if i == 0 { "M" } else { " L" });
+                }
+            }
+        }
         let _ = write!(
             out,
-            r#"<path d="M{x1:.1} {y1:.1} C{mid:.1} {y1:.1} {mid:.1} {y2:.1} {x2:.1} {y2:.1}" fill="none" stroke="{}" stroke-width="1.5"/>"#,
-            colors[index]
+            r#"<path d="{d}" fill="none" stroke="{}" stroke-width="{:.1}" stroke-linejoin="{join}"/>"#,
+            node.style.line_color.to_hex(),
+            node.style.line_width
         );
     }
 
-    for (index, node) in layout.nodes.iter().enumerate() {
-        draw_node(&mut out, doc, node, colors[index]);
+    for node in &layout.nodes {
+        draw_node(&mut out, doc, node);
     }
     out.push_str("</g></svg>\n");
     out
 }
 
-/// 连线接在节点的哪个高度：带框的节点接在中线，下划线式的节点接在下划线上。
-fn anchor_y(node: &Placed) -> f32 {
-    match node.depth {
-        0 | 1 => node.rect.center_y(),
-        _ => node.rect.bottom(),
-    }
-}
-
-fn draw_node(out: &mut String, doc: &Document, node: &Placed, color: &str) {
+fn draw_node(out: &mut String, doc: &Document, node: &Placed) {
     let rect = node.rect;
-    let (fill, stroke, text_color) = match node.depth {
-        0 => ("#1f2a44", "#1f2a44", "#ffffff"),
-        1 => ("#ffffff", color, "#1f2a44"),
-        _ => ("none", "none", "#1f2a44"),
+    let style = &node.style;
+    let fill = style.fill.map_or("none".to_string(), |c| c.to_hex());
+    let stroke = match style.border_color {
+        Some(color) if style.border_width > 0.0 => color.to_hex(),
+        _ => "none".to_string(),
     };
-    let _ = write!(
-        out,
-        r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="8" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>"#,
-        rect.x, rect.y, rect.w, rect.h
+    let paint = format!(
+        r#"fill="{fill}" stroke="{stroke}" stroke-width="{:.1}""#,
+        style.border_width
     );
-    if node.depth >= 2 {
-        let y = rect.bottom();
-        let _ = write!(
-            out,
-            r#"<path d="M{:.1} {y:.1} H{:.1}" stroke="{color}" stroke-width="1.5"/>"#,
-            rect.x,
-            rect.right()
-        );
+    match outline(style.shape, rect) {
+        Outline::RoundRect { radius } => {
+            let _ = write!(
+                out,
+                r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{radius:.1}" {paint}/>"#,
+                rect.x, rect.y, rect.w, rect.h
+            );
+        }
+        Outline::Ellipse => {
+            let _ = write!(
+                out,
+                r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" {paint}/>"#,
+                rect.x + rect.w / 2.0,
+                rect.center_y(),
+                rect.w / 2.0,
+                rect.h / 2.0
+            );
+        }
+        Outline::Polygon(points) => {
+            let list: Vec<String> = points
+                .iter()
+                .map(|(x, y)| format!("{x:.1},{y:.1}"))
+                .collect();
+            let _ = write!(out, r#"<polygon points="{}" {paint}/>"#, list.join(" "));
+        }
+        Outline::Underline => {
+            let y = rect.bottom();
+            let _ = write!(
+                out,
+                r#"<line x1="{:.1}" y1="{y:.1}" x2="{:.1}" y2="{y:.1}" stroke="{}" stroke-width="{:.1}"/>"#,
+                rect.x,
+                rect.right(),
+                style.line_color.to_hex(),
+                style.line_width
+            );
+        }
     }
 
     let title = doc.topic(node.topic).map(|t| t.title_str()).unwrap_or("");
@@ -93,10 +123,27 @@ fn draw_node(out: &mut String, doc: &Document, node: &Placed, color: &str) {
     // 基线大约在字高中线下方 0.35 个字号处。
     let first =
         rect.center_y() - line_height * (lines.len() as f32 - 1.0) / 2.0 + node.font_size * 0.35;
+    let mut attrs = String::new();
+    if style.bold {
+        attrs.push_str(r#" font-weight="bold""#);
+    }
+    if style.italic {
+        attrs.push_str(r#" font-style="italic""#);
+    }
+    let decoration = match (style.underline, style.strike) {
+        (true, true) => "underline line-through",
+        (true, false) => "underline",
+        (false, true) => "line-through",
+        (false, false) => "",
+    };
+    if !decoration.is_empty() {
+        let _ = write!(attrs, r#" text-decoration="{decoration}""#);
+    }
     let _ = write!(
         out,
-        r#"<text text-anchor="middle" font-size="{:.0}" fill="{text_color}">"#,
-        node.font_size
+        r#"<text text-anchor="middle" font-size="{:.0}" fill="{}"{attrs}>"#,
+        node.font_size,
+        style.text_color.to_hex()
     );
     for (i, line) in lines.iter().enumerate() {
         let _ = write!(
@@ -114,31 +161,15 @@ fn draw_node(out: &mut String, doc: &Document, node: &Placed, color: &str) {
             Side::Left => rect.x - 12.0,
             _ => rect.right() + 12.0,
         };
-        let y = rect.center_y();
+        let y = node.anchor_y();
         let _ = write!(
             out,
-            r##"<circle cx="{x:.1}" cy="{y:.1}" r="9" fill="#ffffff" stroke="{color}" stroke-width="1.5"/><text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9" fill="#1f2a44">{}</text>"##,
+            r##"<circle cx="{x:.1}" cy="{y:.1}" r="9" fill="#ffffff" stroke="{}" stroke-width="1.5"/><text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9" fill="#1f2a44">{}</text>"##,
+            style.line_color.to_hex(),
             y + 3.2,
             node.hidden
         );
     }
-}
-
-/// 每个节点沿用它所属一级分支的颜色。节点是先序排列的，父节点一定先算好。
-fn branch_colors(layout: &SheetLayout) -> Vec<&'static str> {
-    let mut colors: Vec<&'static str> = Vec::with_capacity(layout.nodes.len());
-    let mut next = 0;
-    for node in &layout.nodes {
-        let color = match (node.depth, node.parent.and_then(|p| colors.get(p))) {
-            (1, _) | (_, None) => {
-                next += 1;
-                BRANCH_COLORS[(next - 1) % BRANCH_COLORS.len()]
-            }
-            (_, Some(&inherited)) => inherited,
-        };
-        colors.push(color);
-    }
-    colors
 }
 
 fn escape(text: &str) -> String {
@@ -187,5 +218,9 @@ mod tests {
         assert!(!image.contains("<tag>"));
         assert_eq!(image.matches("<tspan").count(), 3, "根 1 行 + 子主题 2 行");
         assert_eq!(image.matches("<path d=\"M").count(), 1, "一条连线");
+        assert!(
+            image.contains(&format!("fill=\"{}\"", layout.background.to_hex())),
+            "背景用算出来的画布颜色"
+        );
     }
 }
