@@ -189,6 +189,22 @@ impl Session {
         Ok((key, id))
     }
 
+    /// 分配一个还没接入文档的主题，ID 由本会话生成（`topic.id` 会被覆盖）。
+    /// 之后用 [`Session::link_detached`] 搭成树，再用操作接入文档。导入时使用。
+    pub(crate) fn new_detached(&mut self, mut topic: Topic) -> Result<TopicKey, CommandError> {
+        topic.id = self.ids.next(&self.doc);
+        Ok(self.doc.create(topic)?)
+    }
+
+    /// 把一个还没接入的主题挂到另一个还没接入的主题下，排在最后。
+    pub(crate) fn link_detached(
+        &mut self,
+        parent: TopicKey,
+        child: TopicKey,
+    ) -> Result<(), CommandError> {
+        Ok(self.doc.link(parent, mm_model::Slot::Attached, child)?)
+    }
+
     /// 生成一个文档里没用过的 ID，给样式对象这类不是主题的东西用。
     pub(crate) fn fresh_id(&mut self) -> String {
         self.ids.next(&self.doc)

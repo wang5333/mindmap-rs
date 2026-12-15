@@ -1754,6 +1754,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mm-import"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+]
+
+[[package]]
 name = "mm-layout"
 version = "0.1.0"
 dependencies = [
@@ -1774,6 +1781,7 @@ version = "0.1.0"
 dependencies = [
  "mm-export",
  "mm-format-xmind",
+ "mm-import",
  "mm-layout",
  "mm-model",
  "serde_json",

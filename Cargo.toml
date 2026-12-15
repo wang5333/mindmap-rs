@@ -18,6 +18,8 @@ serde = "1"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"] }
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "0.10"
+# 只读 XML 解析（OPML、FreeMind 导入）。MIT OR Apache-2.0，纯 Rust，只依赖 memchr。
+roxmltree = "0.21"
 
 mm-model = { path = "crates/model" }
 mm-catalog = { path = "crates/catalog" }
@@ -25,6 +27,7 @@ mm-format-xmind = { path = "crates/format-xmind" }
 mm-style = { path = "crates/style" }
 mm-layout = { path = "crates/layout" }
 mm-export = { path = "crates/export" }
+mm-import = { path = "crates/import" }
 mm-session = { path = "crates/session" }
 
 [workspace.lints.rust]

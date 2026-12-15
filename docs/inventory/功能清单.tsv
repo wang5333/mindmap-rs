@@ -38,6 +38,7 @@
 文件	file.openAttachment	打开附件（保存并打开/仅保存）	Save and Open Attachment	Free		包内:语言文件
 文件	file.securityPrompt	打开本地文件/外部链接前的安全提醒	Security Alert	Free		包内:语言文件；界面:ctx-*.tsv 右键菜单
 导入	import.otherMindMap	导入其他思维导图格式（MindManager .mmap / FreeMind .mm / Lighten / MindNode / MindMaster .emmx / iThoughts .itmz / MindMeister .mind）	Other Mind Map Format	Free		界面:m-*.tsv 菜单栏；包内:导入插件表(main.js)
+导入	import.freeMind	导入 FreeMind（.mm）	Import FreeMind	Free		从 import.otherMindMap 拆出：06 §2 的导入来源表里单列一种（.mm）
 导入	import.markdown	导入 Markdown	Import Markdown	Free		界面:m-*.tsv 菜单栏
 导入	import.opml	导入 OPML	Import OPML	Free		界面:m-*.tsv 菜单栏
 导入	import.textBundle	导入 TextBundle（.textbundle/.textpack）	Import TextBundle	Free		界面:m-*.tsv 菜单栏；包内:导入插件表

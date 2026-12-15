@@ -18,6 +18,8 @@ pub enum CommandError {
     NothingToRedo,
     /// 写出的内容重新读回后和当前文档不一致，没有写入磁盘。
     VerifyFailed,
+    /// 外部文件无法导入（格式不对、超过上限等）。
+    Import(String),
     /// 程序缺陷。
     Internal(String),
 }
@@ -37,6 +39,7 @@ impl CommandError {
             Self::NothingToUndo => "nothing-to-undo",
             Self::NothingToRedo => "nothing-to-redo",
             Self::VerifyFailed => "verify-failed",
+            Self::Import(_) => "import-failed",
             Self::Internal(_) => "internal",
         }
     }
@@ -61,6 +64,7 @@ impl fmt::Display for CommandError {
             Self::NothingToUndo => write!(f, "没有可以撤销的操作"),
             Self::NothingToRedo => write!(f, "没有可以重做的操作"),
             Self::VerifyFailed => write!(f, "写出的内容读回后与当前文档不一致，已放弃保存"),
+            Self::Import(e) => write!(f, "无法导入：{e}"),
             Self::Internal(e) => write!(f, "内部错误：{e}"),
         }
     }
@@ -80,6 +84,12 @@ impl From<FormatError> for CommandError {
             FormatError::ReadOnly(reason) => Self::ReadOnly(reason),
             other => Self::Format(other),
         }
+    }
+}
+
+impl From<mm_import::ImportError> for CommandError {
+    fn from(e: mm_import::ImportError) -> Self {
+        Self::Import(e.to_string())
     }
 }
 

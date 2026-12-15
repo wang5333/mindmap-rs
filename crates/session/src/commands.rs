@@ -10,6 +10,7 @@ mod sheet_fields;
 mod structure;
 mod style;
 mod topic_edit;
+mod transfer;
 
 use crate::{CommandError, Session, store};
 use mm_export::svg;
@@ -168,6 +169,16 @@ const DISCARD_FORMAT: ParamSpec = opt(
 );
 const ENABLED: ParamSpec = opt("enabled", ParamKind::Bool, "打开还是关闭，不填则切换");
 const OVERWRITE: ParamSpec = opt("overwrite", ParamKind::Bool, "目标已存在时覆盖");
+/// 导入命令：文件和内容二选一，结果是文档末尾的一张新画布。
+const IMPORT_PARAMS: &[ParamSpec] = &[
+    opt("path", ParamKind::Path, "要导入的文件，和 text 二选一"),
+    opt("text", ParamKind::Text, "要导入的内容本身，和 path 二选一"),
+    opt(
+        "title",
+        ParamKind::Text,
+        "新画布的名称，默认取文件自带的标题或文件名",
+    ),
+];
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
@@ -204,6 +215,41 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::File,
         params: &[req("path", ParamKind::Path, "保存位置"), SHEET, OVERWRITE],
         run: file_export_svg,
+    },
+    CommandSpec {
+        id: "export.markdown",
+        title: "导出 Markdown",
+        effect: Effect::File,
+        params: &[req("path", ParamKind::Path, "保存位置"), SHEET, OVERWRITE],
+        run: transfer::export_markdown,
+    },
+    CommandSpec {
+        id: "export.opml",
+        title: "导出 OPML",
+        effect: Effect::File,
+        params: &[req("path", ParamKind::Path, "保存位置"), SHEET, OVERWRITE],
+        run: transfer::export_opml,
+    },
+    CommandSpec {
+        id: "import.markdown",
+        title: "导入 Markdown",
+        effect: Effect::Edit,
+        params: IMPORT_PARAMS,
+        run: transfer::import_markdown,
+    },
+    CommandSpec {
+        id: "import.opml",
+        title: "导入 OPML",
+        effect: Effect::Edit,
+        params: IMPORT_PARAMS,
+        run: transfer::import_opml,
+    },
+    CommandSpec {
+        id: "import.freeMind",
+        title: "导入 FreeMind",
+        effect: Effect::Edit,
+        params: IMPORT_PARAMS,
+        run: transfer::import_freemind,
     },
     CommandSpec {
         id: "edit.undo",

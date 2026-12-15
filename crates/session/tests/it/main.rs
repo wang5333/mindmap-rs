@@ -9,6 +9,7 @@ mod sheet_fields;
 mod structure;
 mod style;
 mod topic_edit;
+mod transfer;
 
 fn run(session: &mut Session, id: &str, args: Value) -> Result<Value, CommandError> {
     let Value::Object(map) = args else {

@@ -1,0 +1,17 @@
+[package]
+name = "mm-import"
+description = "导入：把 Markdown、OPML、FreeMind 等外部格式解析成主题树"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+roxmltree.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

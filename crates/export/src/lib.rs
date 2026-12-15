@@ -1,7 +1,16 @@
-//! 导出。各种格式都只读布局结果，不自己排版。
+//! 导出。画图的格式只读布局结果，不自己排版；文本类格式（Markdown、OPML）
+//! 只遍历主题树，不需要布局。
 //!
-//! 目前只有 SVG。它同时是画面的参照实现：将来 GPU 画布画出来的位置
-//! 应该和这里一致，因为两者读的是同一份布局结果。
+//! SVG 同时是画面的参照实现：将来 GPU 画布画出来的位置应该和这里一致，
+//! 因为两者读的是同一份布局结果。
+
+mod markdown;
+mod opml;
+mod tree;
+
+pub use markdown::markdown;
+pub use opml::opml;
+pub use tree::TextExport;
 
 use mm_layout::{Connector, Outline, Placed, SheetLayout, Side, connector, outline};
 use mm_model::Document;

@@ -35,6 +35,12 @@ pub const LAYERS: &[Layer] = &[
         level: 1,
         external: &["serde", "serde_json", "zip"],
     },
+    // roxmltree：OPML、FreeMind 导入用的只读 XML 解析，MIT OR Apache-2.0，纯 Rust。
+    Layer {
+        package: "mm-import",
+        level: 1,
+        external: &["roxmltree"],
+    },
     Layer {
         package: "mm-style",
         level: 1,

@@ -2,12 +2,12 @@
 
 > 本文件由 `cargo xtask parity` 生成，不要手改。数字只随代码、测试和真机验收变化。
 
-清单共 **541** 项，来自对原版 Xmind 27.01.05089 的[盘点](inventory/README.md)：一项是一个用户能单独触发的操作，或一个能单独调整的属性。其中 165 项要等桌面窗口、系统集成或联网服务，其余可以先做成引擎命令。
+清单共 **542** 项，来自对原版 Xmind 27.01.05089 的[盘点](inventory/README.md)：一项是一个用户能单独触发的操作，或一个能单独调整的属性。其中 165 项要等桌面窗口、系统集成或联网服务，其余可以先做成引擎命令。
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 92 / 541 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 92 / 541 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 97 / 542 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 97 / 542 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,9 +21,9 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 359 | 77 | 77 | 111 |
+| Free | 360 | 80 | 80 | 111 |
 | Free（有限制） | 56 | 1 | 1 | 28 |
-| Pro | 78 | 10 | 10 | 12 |
+| Pro | 78 | 12 | 12 | 12 |
 | Pro+ | 28 | 0 | 0 | 4 |
 | 不适用 | 20 | 4 | 4 | 10 |
 
@@ -33,8 +33,8 @@
 |---|---:|---:|---:|---:|
 | 应用 | 15 | 0 | 0 | 15 |
 | 文件 | 23 | 4 | 4 | 0 |
-| 导入 | 10 | 0 | 0 | 0 |
-| 导出 | 34 | 1 | 1 | 0 |
+| 导入 | 11 | 3 | 3 | 0 |
+| 导出 | 34 | 3 | 3 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
 | 分享与协作 | 24 | 0 | 0 | 24 |
 | 编辑 | 28 | 12 | 12 | 0 |
@@ -121,8 +121,9 @@
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
 | 未做 | 导入其他思维导图格式（MindManager .mmap / FreeMind .mm / Lighten / MindNode / MindMaster .emmx / iThoughts .itmz / MindMeister .mind） | `import.otherMindMap` |  | Free |  |
-| 未做 | 导入 Markdown | `import.markdown` |  | Free |  |
-| 未做 | 导入 OPML | `import.opml` |  | Free |  |
+| 有测试 | 导入 FreeMind（.mm） | `import.freeMind` |  | Free |  |
+| 有测试 | 导入 Markdown | `import.markdown` |  | Free |  |
+| 有测试 | 导入 OPML | `import.opml` |  | Free |  |
 | 未做 | 导入 TextBundle（.textbundle/.textpack） | `import.textBundle` |  | Free |  |
 | 未做 | 导入 Word（仅 DOCX） | `import.word` |  | Free |  |
 | 未做 | 导入自定义风格（.xtheme） | `import.customTheme` |  | Pro |  |
@@ -139,11 +140,11 @@
 | 未做 | 导出为 JPEG | `export.jpeg` |  | Free（单画布、带水印） |  |
 | 有测试 | 导出为 SVG | `export.svg` | `file.export.svg` | Pro |  |
 | 未做 | 导出为 PDF（当前画布/当前文件；导图/大纲/演说三种内容） | `export.pdf` |  | Free（单画布） |  |
-| 未做 | 导出为 Markdown | `export.markdown` |  | Pro |  |
+| 有测试 | 导出为 Markdown | `export.markdown` |  | Pro |  |
 | 未做 | 导出为 Word | `export.word` |  | Pro |  |
 | 未做 | 导出为 Excel | `export.excel` |  | Pro |  |
 | 未做 | 导出演说为 PowerPoint | `export.powerpoint` |  | Pro |  |
-| 未做 | 导出为 OPML | `export.opml` |  | Pro |  |
+| 有测试 | 导出为 OPML | `export.opml` |  | Pro |  |
 | 未做 | 导出为 TextBundle | `export.textBundle` |  | Pro |  |
 | 未做 | 导出任务到 Excel | `export.taskExcel` |  | Pro+ |  |
 | 未做 | 导出任务到日历（.ics） | `export.taskCalendar` |  | Pro+ |  |
