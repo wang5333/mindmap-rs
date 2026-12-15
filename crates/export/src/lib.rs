@@ -12,7 +12,7 @@ pub use markdown::markdown;
 pub use opml::opml;
 pub use tree::TextExport;
 
-use mm_layout::{Connector, Outline, Placed, SheetLayout, Side, connector, outline};
+use mm_layout::{Connector, Outline, Placed, Seg, SheetLayout, outline};
 use mm_model::Document;
 use std::fmt::Write;
 
@@ -38,13 +38,10 @@ pub fn svg(doc: &Document, layout: &SheetLayout) -> String {
     );
     let _ = write!(out, r#"<g transform="translate({dx:.1} {dy:.1})">"#);
 
-    for node in &layout.nodes {
-        let Some(parent) = node.parent.and_then(|p| layout.nodes.get(p)) else {
-            continue;
-        };
+    for link in &layout.links {
         let mut d = String::new();
         let mut join = "miter";
-        match connector(parent, node) {
+        match &link.shape {
             Connector::Curve([a, b, c, e]) => {
                 let _ = write!(
                     d,
@@ -53,19 +50,30 @@ pub fn svg(doc: &Document, layout: &SheetLayout) -> String {
                 );
             }
             Connector::Polyline { points, rounded } => {
-                if rounded {
+                if *rounded {
                     join = "round";
                 }
                 for (i, (x, y)) in points.iter().enumerate() {
                     let _ = write!(d, "{}{x:.1} {y:.1}", if i == 0 { "M" } else { " L" });
                 }
             }
+            Connector::Path(segments) => {
+                for segment in segments {
+                    let _ = match segment {
+                        Seg::Move((x, y)) => write!(d, "M{x:.1} {y:.1} "),
+                        Seg::Line((x, y)) => write!(d, "L{x:.1} {y:.1} "),
+                        Seg::Quad((cx, cy), (x, y)) => {
+                            write!(d, "Q{cx:.1} {cy:.1} {x:.1} {y:.1} ")
+                        }
+                    };
+                }
+            }
         }
         let _ = write!(
             out,
             r#"<path d="{d}" fill="none" stroke="{}" stroke-width="{:.1}" stroke-linejoin="{join}"/>"#,
-            node.style.line_color.to_hex(),
-            node.style.line_width
+            link.color.to_hex(),
+            link.width
         );
     }
 
@@ -166,11 +174,7 @@ fn draw_node(out: &mut String, doc: &Document, node: &Placed) {
     out.push_str("</text>");
 
     if node.hidden > 0 {
-        let x = match node.side {
-            Side::Left => rect.x - 12.0,
-            _ => rect.right() + 12.0,
-        };
-        let y = node.anchor_y();
+        let (x, y) = node.badge_center(12.0);
         let _ = write!(
             out,
             r##"<circle cx="{x:.1}" cy="{y:.1}" r="9" fill="#ffffff" stroke="{}" stroke-width="1.5"/><text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9" fill="#1f2a44">{}</text>"##,

@@ -1,7 +1,7 @@
 //! 画主题外形和分支线要用的几何。导出和窗口都从这里取，画出来才一致。
 
-use crate::{Placed, Rect, Side};
-use mm_style::{LineClass, Shape};
+use crate::Rect;
+use mm_style::Shape;
 
 /// 主题的轮廓。
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +67,16 @@ pub(crate) fn grow(shape: Shape, w: f32, h: f32) -> (f32, f32) {
     }
 }
 
-/// 一条分支线。
+/// 路径的一段。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seg {
+    Move((f32, f32)),
+    Line((f32, f32)),
+    /// 二次曲线：控制点、终点。
+    Quad((f32, f32), (f32, f32)),
+}
+
+/// 一条分支线的形状。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Connector {
     /// 三次贝塞尔曲线的四个控制点。
@@ -77,27 +86,6 @@ pub enum Connector {
         points: Vec<(f32, f32)>,
         rounded: bool,
     },
-}
-
-/// 从父主题连到子主题的线。走法取父主题的样式。
-pub fn connector(parent: &Placed, node: &Placed) -> Connector {
-    let (x1, x2) = match node.side {
-        Side::Left => (parent.rect.x, node.rect.right()),
-        _ => (parent.rect.right(), node.rect.x),
-    };
-    let (y1, y2) = (parent.anchor_y(), node.anchor_y());
-    let mid = (x1 + x2) / 2.0;
-    match parent.style.line_class {
-        LineClass::Curve | LineClass::Other => {
-            Connector::Curve([(x1, y1), (mid, y1), (mid, y2), (x2, y2)])
-        }
-        LineClass::Straight => Connector::Polyline {
-            points: vec![(x1, y1), (x2, y2)],
-            rounded: false,
-        },
-        class => Connector::Polyline {
-            points: vec![(x1, y1), (mid, y1), (mid, y2), (x2, y2)],
-            rounded: class == LineClass::RoundedElbow,
-        },
-    }
+    /// 任意路径，括号图的括号用它。
+    Path(Vec<Seg>),
 }

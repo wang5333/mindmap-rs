@@ -3,13 +3,13 @@
 //! 输入是文档和一个量字接口，输出是每个主题的矩形和连线，不依赖窗口和显卡。
 //! 桌面端接入真实字体排版时只需要换掉 [`TextMeasurer`] 的实现。
 //!
-//! 每种结构是 [`Structure`] 的一个取值，对应一个独立的排布函数。
-//! 新增结构只需要加一个取值、一个函数，并在 [`Structure::from_class`] 里登记名称。
+//! 每个主题按自己所属的结构给子主题排位，不同结构可以混用，做法见 `engine` 模块。
 
 mod draw;
+mod engine;
 mod tidy;
 
-pub use draw::{Connector, Outline, connector, outline};
+pub use draw::{Connector, Outline, Seg, outline};
 use mm_model::{Document, TopicKey};
 pub use mm_style::{Align, Color, Kind, LineClass, Shape, TopicStyle};
 
@@ -94,10 +94,6 @@ pub struct Metrics {
     pub font_sizes: Vec<f32>,
     pub pad_x: f32,
     pub pad_y: f32,
-    /// 父主题和子主题之间的水平距离。
-    pub level_gap: f32,
-    /// 相邻兄弟子树之间的垂直距离。
-    pub sibling_gap: f32,
     pub min_width: f32,
 }
 
@@ -107,8 +103,6 @@ impl Default for Metrics {
             font_sizes: vec![22.0, 16.0, 14.0],
             pad_x: 14.0,
             pad_y: 8.0,
-            level_gap: 48.0,
-            sibling_gap: 12.0,
             min_width: 36.0,
         }
     }
@@ -124,46 +118,132 @@ impl Metrics {
     }
 }
 
+/// 中心主题用的结构。子主题可以各自用别的结构，见 `engine`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Structure {
     /// 中心主题居中，分支分列左右。
     MindMap,
-    /// 全部分支向右展开。
+    /// 同上，右侧放几个主分支由文件指定。
+    MindMapUnbalanced,
     LogicRight,
+    LogicLeft,
+    BraceRight,
+    BraceLeft,
+    OrgDown,
+    OrgUp,
+    TreeRight,
+    TreeLeft,
+    TreeRightUp,
+    TreeLeftUp,
+    TreeAlignedLeft,
+    TreeAlignedRight,
+    TreeAlignedLeftUp,
+    TreeAlignedRightUp,
+    /// 竖直时间轴，子主题在主干两侧交替。
+    TimelineVertical,
+    TimelineVerticalUp,
+    /// 水平时间轴，子主题挂在轴上主题的上下。
+    TimelineHorizontal,
+    TimelineHorizontalRtl,
+    /// 竖直时间轴，轴线穿过各个主题。
+    TimelineThrough,
+    TimelineThroughUp,
+    /// 同上，轴上主题的子主题左右对称展开。
+    TimelineSymmetric,
+    TimelineSymmetricUp,
+    /// 水平时间轴，主题在轴线上下交替。
+    TimelineSided,
+    TimelineSidedRtl,
+    FishboneLeftHeaded,
+    FishboneRightHeaded,
 }
 
 impl Structure {
     /// 已经实现的全部结构。
-    pub const ALL: [Structure; 2] = [Structure::MindMap, Structure::LogicRight];
+    pub const ALL: [Structure; 28] = [
+        Structure::MindMap,
+        Structure::MindMapUnbalanced,
+        Structure::LogicRight,
+        Structure::LogicLeft,
+        Structure::BraceRight,
+        Structure::BraceLeft,
+        Structure::OrgDown,
+        Structure::OrgUp,
+        Structure::TreeRight,
+        Structure::TreeLeft,
+        Structure::TreeRightUp,
+        Structure::TreeLeftUp,
+        Structure::TreeAlignedLeft,
+        Structure::TreeAlignedRight,
+        Structure::TreeAlignedLeftUp,
+        Structure::TreeAlignedRightUp,
+        Structure::TimelineVertical,
+        Structure::TimelineVerticalUp,
+        Structure::TimelineHorizontal,
+        Structure::TimelineHorizontalRtl,
+        Structure::TimelineThrough,
+        Structure::TimelineThroughUp,
+        Structure::TimelineSymmetric,
+        Structure::TimelineSymmetricUp,
+        Structure::TimelineSided,
+        Structure::TimelineSidedRtl,
+        Structure::FishboneLeftHeaded,
+        Structure::FishboneRightHeaded,
+    ];
 
     /// 功能清单里的名称，对应清单项 `structure.<名称>`。
     pub fn name(self) -> &'static str {
         match self {
             Structure::MindMap => "mindMap",
+            Structure::MindMapUnbalanced => "mindMap.unbalanced",
             Structure::LogicRight => "logic.right",
-        }
-    }
-
-    /// 按文件里的结构名称选择算法。第二个返回值为 `false` 表示这个结构还没实现，
-    /// 暂时按思维导图显示。名称取自公开资料，尚未用原版样本逐个确认。
-    pub fn from_class(class: Option<&str>) -> (Structure, bool) {
-        match class {
-            None
-            | Some("org.xmind.ui.map")
-            | Some("org.xmind.ui.map.unbalanced")
-            | Some("org.xmind.ui.map.clockwise")
-            | Some("org.xmind.ui.map.anticlockwise") => (Structure::MindMap, true),
-            Some("org.xmind.ui.logic.right") => (Structure::LogicRight, true),
-            Some(_) => (Structure::MindMap, false),
+            Structure::LogicLeft => "logic.left",
+            Structure::BraceRight => "brace.right",
+            Structure::BraceLeft => "brace.left",
+            Structure::OrgDown => "org.down",
+            Structure::OrgUp => "org.up",
+            Structure::TreeRight => "tree.right",
+            Structure::TreeLeft => "tree.left",
+            Structure::TreeRightUp => "tree.right.up",
+            Structure::TreeLeftUp => "tree.left.up",
+            Structure::TreeAlignedLeft => "tree.alignedLeft",
+            Structure::TreeAlignedRight => "tree.alignedRight",
+            Structure::TreeAlignedLeftUp => "tree.alignedLeft.up",
+            Structure::TreeAlignedRightUp => "tree.alignedRight.up",
+            Structure::TimelineVertical => "timeline.vertical",
+            Structure::TimelineVerticalUp => "timeline.vertical.up",
+            Structure::TimelineHorizontal => "timeline.horizontal",
+            Structure::TimelineHorizontalRtl => "timeline.horizontal.rtl",
+            Structure::TimelineThrough => "timeline.through",
+            Structure::TimelineThroughUp => "timeline.through.up",
+            Structure::TimelineSymmetric => "timeline.symmetric",
+            Structure::TimelineSymmetricUp => "timeline.symmetric.up",
+            Structure::TimelineSided => "timeline.sided",
+            Structure::TimelineSidedRtl => "timeline.sided.rtl",
+            Structure::FishboneLeftHeaded => "fishbone.leftHeaded",
+            Structure::FishboneRightHeaded => "fishbone.rightHeaded",
         }
     }
 }
 
+/// 方向。用在两处：子主题在父主题的哪一边，以及主题自己的子主题往哪边长。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Center,
     Left,
     Right,
+    Down,
+    Up,
+}
+
+/// 一条分支线。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    /// 线连到的子主题在 `nodes` 里的下标。
+    pub node: usize,
+    pub color: Color,
+    pub width: f32,
+    pub shape: Connector,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -171,7 +251,10 @@ pub struct Placed {
     pub topic: TopicKey,
     pub rect: Rect,
     pub depth: usize,
+    /// 在父主题的哪一边。树形图的子主题在父主题下方，这里记的是它向哪一侧伸出。
     pub side: Side,
+    /// 自己的子主题往哪边长，折叠标记画在这一边。
+    pub grow: Side,
     pub font_size: f32,
     /// 文字到边框的距离。
     pub pad_x: f32,
@@ -191,6 +274,8 @@ pub struct SheetLayout {
     pub unsupported_structure: Option<String>,
     /// 先序排列，中心主题在第一个。
     pub nodes: Vec<Placed>,
+    /// 分支线。括号图里一个括号算两条，中间的子主题没有线。
+    pub links: Vec<Link>,
     pub bounds: Rect,
     /// 画布背景色。
     pub background: Color,
@@ -208,15 +293,9 @@ pub fn layout_sheet(
     metrics: &Metrics,
 ) -> Option<SheetLayout> {
     let root = doc.sheets().get(sheet)?.root;
-    let class = doc.topic(root)?.structure.as_deref();
-    let (structure, supported) = Structure::from_class(class);
-
     let styles = mm_style::resolve(doc, sheet)?;
     let mut tree = tidy::measure(doc, root, measurer, metrics, &styles);
-    match structure {
-        Structure::MindMap => tidy::arrange_mind_map(&mut tree, metrics),
-        Structure::LogicRight => tidy::arrange_logic_right(&mut tree, metrics),
-    }
+    let arranged = engine::arrange(doc, &mut tree);
 
     let bounds = tree
         .nodes
@@ -225,8 +304,9 @@ pub fn layout_sheet(
         .reduce(|a, b| a.union(&b))
         .unwrap_or_default();
     Some(SheetLayout {
-        structure,
-        unsupported_structure: (!supported).then(|| class.unwrap_or_default().to_string()),
+        structure: arranged.structure,
+        unsupported_structure: arranged.unsupported,
+        links: arranged.links,
         nodes: tree.nodes,
         bounds,
         background: styles.background,
@@ -236,6 +316,17 @@ pub fn layout_sheet(
 }
 
 impl Placed {
+    /// 折叠标记的圆心，`gap` 是它离主题边框多远。
+    pub fn badge_center(&self, gap: f32) -> (f32, f32) {
+        let center_x = self.rect.x + self.rect.w / 2.0;
+        match self.grow {
+            Side::Left => (self.rect.x - gap, self.anchor_y()),
+            Side::Down => (center_x, self.rect.bottom() + gap),
+            Side::Up => (center_x, self.rect.y - gap),
+            _ => (self.rect.right() + gap, self.anchor_y()),
+        }
+    }
+
     /// 分支线接在主题的哪个高度：下划线式的主题接在下划线上，其余接在中线。
     pub fn anchor_y(&self) -> f32 {
         match self.style.shape {

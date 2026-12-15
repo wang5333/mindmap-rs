@@ -3,7 +3,7 @@
 use crate::{Action, App};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use mm_format_xmind::Access;
-use mm_layout::{Placed, SheetLayout, Side};
+use mm_layout::{Placed, SheetLayout};
 use serde_json::json;
 
 const SELECTION: Color32 = Color32::from_rgb(0x2f, 0x7b, 0xf6);
@@ -69,48 +69,44 @@ pub(crate) enum Drag {
     Topic { node: usize, moved: bool },
 }
 
-/// 方向键移动选中项：左右沿父子关系走，上下在同一层、同一侧的主题之间走。
+/// 方向键移动选中项。先在同一层、同一侧的主题里找那个方向上最近的，
+/// 找不到再看父主题和子主题里有没有在那个方向上的。按画面位置判断，所以各种结构通用。
 pub(crate) fn neighbour(layout: &SheetLayout, index: usize, direction: Direction) -> Option<usize> {
     let node = layout.nodes.get(index)?;
-    let child_on = |side: Option<Side>| {
-        layout
-            .nodes
-            .iter()
-            .enumerate()
-            .position(|(_, n)| n.parent == Some(index) && side.is_none_or(|s| n.side == s))
+    // 对方整个在本主题的那个方向之外时，返回隔了多远。
+    let beyond = |other: &Placed| {
+        let gap = match direction {
+            Direction::Right => other.rect.x - node.rect.right(),
+            Direction::Left => node.rect.x - other.rect.right(),
+            Direction::Down => other.rect.y - node.rect.bottom(),
+            Direction::Up => node.rect.y - other.rect.bottom(),
+        };
+        (gap >= 0.0).then_some(gap)
     };
-    match direction {
-        Direction::Right => match node.side {
-            Side::Left => node.parent,
-            Side::Right => child_on(None),
-            Side::Center => child_on(Some(Side::Right)),
-        },
-        Direction::Left => match node.side {
-            Side::Right => node.parent,
-            Side::Left => child_on(None),
-            Side::Center => child_on(Some(Side::Left)),
-        },
-        Direction::Up => layout.nodes[..index]
-            .iter()
-            .rposition(|n| n.depth == node.depth && n.side == node.side),
-        Direction::Down => layout.nodes[index + 1..]
-            .iter()
-            .position(|n| n.depth == node.depth && n.side == node.side)
-            .map(|offset| index + 1 + offset),
+    let same_level = layout
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| *i != index && n.depth == node.depth && n.side == node.side)
+        .filter_map(|(i, n)| beyond(n).map(|gap| (i, gap)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i);
+    if same_level.is_some() {
+        return same_level;
     }
+    if let Some(parent) = node.parent
+        && layout.nodes.get(parent).and_then(beyond).is_some()
+    {
+        return Some(parent);
+    }
+    layout
+        .nodes
+        .iter()
+        .position(|n| n.parent == Some(index) && beyond(n).is_some())
 }
 
 fn color32(color: mm_layout::Color) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
-}
-
-/// 折叠标记的圆心（文档坐标）。
-fn badge_center(node: &Placed) -> (f32, f32) {
-    let x = match node.side {
-        Side::Left => node.rect.x - BADGE_GAP,
-        _ => node.rect.right() + BADGE_GAP,
-    };
-    (x, node.anchor_y())
 }
 
 impl App {
@@ -274,7 +270,7 @@ impl App {
     ) -> Option<usize> {
         let world = (pos - center - view.pan) / view.zoom;
         layout.nodes.iter().position(|node| {
-            let (x, y) = badge_center(node);
+            let (x, y) = node.badge_center(BADGE_GAP);
             (world.x - x).abs() <= BADGE_RADIUS + 2.0
                 && (world.y - y).abs() <= BADGE_RADIUS + 2.0
                 && self.has_children(node)
@@ -329,15 +325,12 @@ impl App {
         painter.rect_filled(area, 0.0, color32(layout.background));
         let to_pos = |p: (f32, f32)| point(p.0, p.1);
 
-        for node in &layout.nodes {
-            let Some(parent) = node.parent.and_then(|p| layout.nodes.get(p)) else {
-                continue;
-            };
+        for link in &layout.links {
             let stroke = Stroke::new(
-                (node.style.line_width * view.zoom).clamp(0.6, 12.0),
-                color32(node.style.line_color),
+                (link.width * view.zoom).clamp(0.6, 12.0),
+                color32(link.color),
             );
-            match mm_layout::connector(parent, node) {
+            match &link.shape {
                 mm_layout::Connector::Curve(points) => {
                     let points = points.map(to_pos);
                     // 两端都在画面外同一侧的连线不用画。
@@ -352,11 +345,36 @@ impl App {
                     ));
                 }
                 mm_layout::Connector::Polyline { points, .. } => {
-                    let points: Vec<Pos2> = points.into_iter().map(to_pos).collect();
+                    let points: Vec<Pos2> = points.iter().copied().map(to_pos).collect();
                     if !area.intersects(Rect::from_points(&points).expand(2.0)) {
                         continue;
                     }
                     painter.add(egui::Shape::line(points, stroke));
+                }
+                mm_layout::Connector::Path(segments) => {
+                    let mut at = Pos2::ZERO;
+                    for segment in segments {
+                        match *segment {
+                            mm_layout::Seg::Move(p) => at = to_pos(p),
+                            mm_layout::Seg::Line(p) => {
+                                let to = to_pos(p);
+                                painter.line_segment([at, to], stroke);
+                                at = to;
+                            }
+                            mm_layout::Seg::Quad(control, p) => {
+                                let to = to_pos(p);
+                                painter.add(
+                                    egui::epaint::QuadraticBezierShape::from_points_stroke(
+                                        [at, to_pos(control), to],
+                                        false,
+                                        Color32::TRANSPARENT,
+                                        stroke,
+                                    ),
+                                );
+                                at = to;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -433,7 +451,7 @@ impl App {
             // 折叠标记：折叠时显示藏起来的数量，展开时只在选中的主题上显示。
             let folded = node.hidden > 0;
             if folded || (selected == Some(node.topic) && self.has_children(node)) {
-                let (x, y) = badge_center(node);
+                let (x, y) = node.badge_center(BADGE_GAP);
                 let at = point(x, y);
                 let r = BADGE_RADIUS * view.zoom;
                 painter.circle(at, r, Color32::WHITE, Stroke::new(line.min(1.5), color));
