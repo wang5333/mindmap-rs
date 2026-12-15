@@ -104,7 +104,7 @@ fn mind_map_splits_branches_to_both_sides() {
                 right += 1;
                 assert!(node.rect.x >= root.rect.right());
             }
-            Side::Center => panic!("只有中心主题居中"),
+            other => panic!("导图的分支只在左右两侧：{other:?}"),
         }
     }
     assert!(left > 0 && right > 0);
@@ -187,4 +187,197 @@ fn deep_chain_does_not_overflow_the_stack() {
     .unwrap();
     let layout = layout_sheet(&doc, 0, &EstimateMeasurer, &Metrics::default()).unwrap();
     assert_eq!(layout.nodes.len(), 50_000);
+}
+
+fn layout_of(structure: &str) -> (Document, mm_layout::SheetLayout) {
+    let (doc, _) = build(Some(structure), BRANCHES);
+    let layout = layout_sheet(&doc, 0, &EstimateMeasurer, &Metrics::default()).unwrap();
+    assert_eq!(
+        layout.unsupported_structure, None,
+        "{structure} 应该已经实现"
+    );
+    assert_eq!(layout.nodes.len(), doc.live_count());
+    assert_no_overlap(&doc, &layout);
+    (doc, layout)
+}
+
+#[test]
+fn every_implemented_structure_is_reachable_from_a_file_name() {
+    let names = [
+        ("org.xmind.ui.map.clockwise", Structure::MindMap),
+        ("org.xmind.ui.map.unbalanced", Structure::MindMapUnbalanced),
+        ("org.xmind.ui.logic.right", Structure::LogicRight),
+        ("org.xmind.ui.logic.left", Structure::LogicLeft),
+        ("org.xmind.ui.brace.right", Structure::BraceRight),
+        ("org.xmind.ui.brace.left", Structure::BraceLeft),
+        ("org.xmind.ui.org-chart.down", Structure::OrgDown),
+        ("org.xmind.ui.org-chart.up", Structure::OrgUp),
+        ("org.xmind.ui.tree.right", Structure::TreeRight),
+        ("org.xmind.ui.tree.left", Structure::TreeLeft),
+        ("org.xmind.ui.tree.right.btt", Structure::TreeRightUp),
+        ("org.xmind.ui.tree.left.btt", Structure::TreeLeftUp),
+        (
+            "org.xmind.ui.tree.branch-aligned.left",
+            Structure::TreeAlignedLeft,
+        ),
+        (
+            "org.xmind.ui.tree.branch-aligned.right",
+            Structure::TreeAlignedRight,
+        ),
+        (
+            "org.xmind.ui.tree.branch-aligned.left.btt",
+            Structure::TreeAlignedLeftUp,
+        ),
+        (
+            "org.xmind.ui.tree.branch-aligned.right.btt",
+            Structure::TreeAlignedRightUp,
+        ),
+        (
+            "org.xmind.ui.timeline.vertical",
+            Structure::TimelineVertical,
+        ),
+        (
+            "org.xmind.ui.timeline.vertical.btt",
+            Structure::TimelineVerticalUp,
+        ),
+    ];
+    let mut seen = Vec::new();
+    for (class, expected) in names {
+        let (_, layout) = layout_of(class);
+        assert_eq!(layout.structure, expected, "{class}");
+        seen.push(expected);
+    }
+    for structure in Structure::ALL {
+        assert!(
+            seen.contains(&structure),
+            "{structure:?} 没有对应的文件名称"
+        );
+    }
+}
+
+#[test]
+fn logic_left_mirrors_logic_right() {
+    let (_, right) = layout_of("org.xmind.ui.logic.right");
+    let (_, left) = layout_of("org.xmind.ui.logic.left");
+    for (a, b) in right.nodes.iter().zip(&left.nodes) {
+        assert!((a.rect.x + b.rect.right()).abs() < 0.01, "左右应当镜像");
+        assert_eq!(a.rect.y, b.rect.y);
+    }
+    assert!(left.nodes[1..].iter().all(|n| n.side == Side::Left));
+}
+
+#[test]
+fn org_chart_puts_children_in_a_row_below_or_above() {
+    for (class, below) in [
+        ("org.xmind.ui.org-chart.down", true),
+        ("org.xmind.ui.org-chart.up", false),
+    ] {
+        let (doc, layout) = layout_of(class);
+        let root = &layout.nodes[0];
+        let mains: Vec<_> = layout.nodes.iter().filter(|n| n.depth == 1).collect();
+        assert_eq!(mains.len(), doc.topic(root.topic).unwrap().children().len());
+        for pair in mains.windows(2) {
+            assert!(pair[0].rect.right() <= pair[1].rect.x, "主分支从左到右排");
+        }
+        for node in &layout.nodes[1..] {
+            let parent = &layout.nodes[node.parent.unwrap()];
+            if below {
+                assert!(node.rect.y >= parent.rect.bottom());
+            } else {
+                assert!(node.rect.bottom() <= parent.rect.y);
+            }
+        }
+    }
+}
+
+#[test]
+fn tree_chart_stacks_children_downwards_with_an_indent() {
+    let (_, layout) = layout_of("org.xmind.ui.tree.right");
+    let root = &layout.nodes[0];
+    let mains: Vec<_> = layout.nodes.iter().filter(|n| n.depth == 1).collect();
+    for node in &mains {
+        assert!(node.rect.y >= root.rect.bottom(), "子主题在父主题下方");
+        assert!(
+            node.rect.x > root.rect.x + root.rect.w / 2.0,
+            "子主题在主干右侧"
+        );
+        assert_eq!(node.rect.x, mains[0].rect.x, "子主题靠主干的一边对齐");
+    }
+    for pair in mains.windows(2) {
+        assert!(pair[0].rect.bottom() <= pair[1].rect.y);
+    }
+
+    let (_, up) = layout_of("org.xmind.ui.tree.left.btt");
+    let root = &up.nodes[0];
+    for node in up.nodes.iter().filter(|n| n.depth == 1) {
+        assert!(node.rect.bottom() <= root.rect.y, "自下而上时子主题在上方");
+        assert!(node.rect.right() < root.rect.x + root.rect.w / 2.0);
+    }
+}
+
+#[test]
+fn vertical_timeline_alternates_sides() {
+    let (_, layout) = layout_of("org.xmind.ui.timeline.vertical");
+    let sides: Vec<Side> = layout
+        .nodes
+        .iter()
+        .filter(|n| n.depth == 1)
+        .map(|n| n.side)
+        .collect();
+    assert_eq!(
+        sides,
+        [Side::Right, Side::Left, Side::Right, Side::Left],
+        "第一个在右，之后左右交替"
+    );
+}
+
+#[test]
+fn brace_map_draws_one_brace_per_parent() {
+    let (doc, layout) = layout_of("org.xmind.ui.brace.right");
+    // 每个有子主题的父主题画上下两段括号，中间的子主题没有自己的线。
+    let parents = layout
+        .nodes
+        .iter()
+        .filter(|n| !doc.topic(n.topic).unwrap().children().is_empty())
+        .count();
+    let halves: usize = layout
+        .links
+        .iter()
+        .map(|link| match &link.shape {
+            mm_layout::Connector::Path(segments) => segments
+                .iter()
+                .filter(|s| matches!(s, mm_layout::Seg::Move(_)))
+                .count(),
+            other => panic!("括号图的线应该是路径：{other:?}"),
+        })
+        .sum();
+    assert_eq!(halves, parents * 2);
+}
+
+#[test]
+fn a_branch_can_use_its_own_structure() {
+    let (mut doc, _) = build(None, BRANCHES);
+    let branch = doc.find("市场调研").unwrap();
+    doc.apply(Op::SetStructure {
+        topic: branch,
+        structure: Some("org.xmind.ui.org-chart.down".into()),
+    })
+    .unwrap();
+    let layout = layout_sheet(&doc, 0, &EstimateMeasurer, &Metrics::default()).unwrap();
+    assert_eq!(layout.structure, Structure::MindMap);
+    assert_no_overlap(&doc, &layout);
+    let parent = layout.nodes.iter().find(|n| n.topic == branch).unwrap();
+    assert_eq!(parent.grow, Side::Down);
+    for &child in doc.topic(branch).unwrap().children() {
+        let node = layout.nodes.iter().find(|n| n.topic == child).unwrap();
+        assert!(node.rect.y >= parent.rect.bottom(), "这一支按组织结构图排");
+    }
+}
+
+#[test]
+fn every_visible_child_is_connected() {
+    let (_, layout) = layout_of("org.xmind.ui.tree.right");
+    assert_eq!(layout.links.len(), layout.nodes.len() - 1);
+    let (_, layout) = layout_of("org.xmind.ui.map");
+    assert_eq!(layout.links.len(), layout.nodes.len() - 1);
 }

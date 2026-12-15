@@ -11,7 +11,7 @@
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
-结构按方向逐个实现，已有：`structure.mindMap`、`structure.logic.right`。清单里一类结构只算一项，没做全的标「部分」，不计入已接通。
+结构按方向逐个实现，已有：`structure.mindMap`、`structure.mindMap.unbalanced`、`structure.logic.right`、`structure.logic.left`、`structure.brace.right`、`structure.brace.left`、`structure.org.down`、`structure.org.up`、`structure.tree.right`、`structure.tree.left`、`structure.tree.right.up`、`structure.tree.left.up`、`structure.tree.alignedLeft`、`structure.tree.alignedRight`、`structure.tree.alignedLeft.up`、`structure.tree.alignedRight.up`、`structure.timeline.vertical`、`structure.timeline.vertical.up`。清单里一类结构只算一项，没做全的标「部分」，不计入已接通。
 
 桌面窗口里已经能用的交互（选中、缩放、平移、大纲等）还没有登记成命令，在这里仍然显示「待窗口」。
 
@@ -483,10 +483,10 @@
 | 有测试 | 继承上级节点结构 | `structure.followParent` |  | Free |  |
 | 部分 | 思维导图（平衡/顺时针/逆时针/不平衡） | `structure.mindMap` |  | Free |  |
 | 部分 | 逻辑图（向右/向左） | `structure.logic` |  | Free |  |
-| 未做 | 括号图（向右/向左） | `structure.brace` |  | Free |  |
-| 未做 | 组织结构图（向下/向上） | `structure.org` |  | Free |  |
-| 未做 | 树形图（向右/向左/两侧平衡/分支左/右对齐，各有自下而上） | `structure.tree` |  | Free |  |
-| 未做 | 时间轴（水平/水平反向/水平离轴/垂直） | `structure.timeline` |  | Free |  |
+| 部分 | 括号图（向右/向左） | `structure.brace` |  | Free |  |
+| 部分 | 组织结构图（向下/向上） | `structure.org` |  | Free |  |
+| 部分 | 树形图（向右/向左/两侧平衡/分支左/右对齐，各有自下而上） | `structure.tree` |  | Free |  |
+| 部分 | 时间轴（水平/水平反向/水平离轴/垂直） | `structure.timeline` |  | Free |  |
 | 未做 | 鱼骨图（头向右/头向左） | `structure.fishbone` |  | Free |  |
 | 未做 | 树型表格（标题靠左/标题置顶） | `structure.treeTable` |  | Free |  |
 | 未做 | 矩阵图（行/列） | `structure.matrix` |  | Free |  |
