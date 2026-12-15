@@ -14,6 +14,7 @@ path = "src/main.rs"
 serde_json.workspace = true
 mm-format-xmind.workspace = true
 mm-session.workspace = true
+mm-agent.workspace = true
 
 [lints]
 workspace = true

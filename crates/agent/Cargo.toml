@@ -1,0 +1,22 @@
+[package]
+name = "mm-agent"
+description = "给 AI Agent 用的接口：MCP 服务，以及连到正在运行的窗口的通道"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+getrandom = "0.4"
+mm-session.workspace = true
+
+[dev-dependencies]
+getrandom = "0.4"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[lints]
+workspace = true

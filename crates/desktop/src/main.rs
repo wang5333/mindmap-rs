@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
+use mm_agent::bridge::{Bridge, endpoint_file};
 use mm_desktop::{Action, App};
 
 struct Shell {
@@ -46,8 +47,17 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "导图",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
+            let mut app = app;
             cc.egui_ctx.set_theme(egui::Theme::Light);
+            // 给 AI Agent 开一个本机通道。开不起来不影响正常使用。
+            let wake = cc.egui_ctx.clone();
+            if let Ok(mut bridge) = Bridge::listen(move || wake.request_repaint())
+                && let Some(path) = endpoint_file()
+                && bridge.publish(&path).is_ok()
+            {
+                app.attach_agent(bridge);
+            }
             Ok(Box::new(Shell {
                 app,
                 title: String::new(),

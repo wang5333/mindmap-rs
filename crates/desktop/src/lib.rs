@@ -127,6 +127,8 @@ pub struct App {
     /// 画布上一帧在窗口里的位置。
     canvas_area: egui::Rect,
     quit: bool,
+    /// AI Agent 连进来的通道。
+    agent: Option<mm_agent::bridge::Bridge>,
 }
 
 impl Default for App {
@@ -158,6 +160,7 @@ impl App {
             drag: None,
             canvas_area: egui::Rect::NOTHING,
             quit: false,
+            agent: None,
         }
     }
 
@@ -605,8 +608,39 @@ impl App {
     }
 
     /// 画出整个界面并处理输入。每帧调用一次。
+    /// 让 AI Agent 能通过这个通道控制窗口。
+    pub fn attach_agent(&mut self, bridge: mm_agent::bridge::Bridge) {
+        self.agent = Some(bridge);
+    }
+
+    /// 执行 Agent 发来的命令。和菜单、快捷键走的是同一个引擎，能撤销。
+    pub fn run_for_agent(&mut self, id: &str, args: &Args) -> Result<Value, mm_agent::Failure> {
+        let result = self.session.run(id, args)?;
+        if mm_session::commands::find(id).is_some_and(|c| c.effect == mm_session::Effect::File)
+            && matches!(id, "file.new" | "file.open")
+        {
+            // 换了文档：之前的选中项、编辑框、视图都不再适用。
+            self.epoch += 1;
+            self.layout_stamp = None;
+            self.selected = None;
+            self.editing = None;
+            self.sheet = 0;
+            self.center_root = true;
+        }
+        self.status = Some(format!("AI Agent 执行了：{id}"));
+        Ok(result)
+    }
+
+    fn serve_agent(&mut self) {
+        while let Some(request) = self.agent.as_ref().and_then(|bridge| bridge.try_next()) {
+            let result = self.run_for_agent(&request.id, &request.args);
+            request.respond(result);
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.frames += 1;
+        self.serve_agent();
         let ctx = ui.ctx().clone();
         if self.sheet >= self.session.doc().sheets().len() {
             self.sheet = 0;

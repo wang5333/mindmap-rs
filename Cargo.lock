@@ -1707,6 +1707,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mm-agent"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "mm-session",
+ "serde_json",
+]
+
+[[package]]
 name = "mm-catalog"
 version = "0.1.0"
 
@@ -1714,6 +1723,7 @@ version = "0.1.0"
 name = "mm-cli"
 version = "0.1.0"
 dependencies = [
+ "mm-agent",
  "mm-format-xmind",
  "mm-session",
  "serde_json",
@@ -1727,6 +1737,7 @@ dependencies = [
  "egui_kittest",
  "egui_system_font_provider",
  "image",
+ "mm-agent",
  "mm-format-xmind",
  "mm-layout",
  "mm-model",

@@ -31,8 +31,9 @@ cargo xtask gate
 | L2 | `layout` | 自动布局。通过 `TextMeasurer` 量字，不依赖显卡 |
 | L3 | `export` | 导出。只读布局结果，不自己排版 |
 | L4 | `session` | 引擎：命令注册表、事务、撤销重做、安全保存 |
-| L5 | `cli` | 无界面入口 `mm`。将来的 MCP 也在这一层 |
-| L5 | `desktop` | 桌面窗口 `mindmap`。只画布局结果、把键盘鼠标翻译成命令，不直接改文档 |
+| L5 | `agent` | 给 AI Agent 的接口：MCP 服务（`mm mcp`），以及连到正在运行的窗口的通道 |
+| L6 | `cli` | 无界面入口 `mm` |
+| L6 | `desktop` | 桌面窗口 `mindmap`。只画布局结果、把键盘鼠标翻译成命令，不直接改文档 |
 | 工具 | `xtask` | 上面这些检查 |
 
 新建 crate 或新增第三方依赖，都要改 `xtask/src/layers.rs`。新增依赖前核对许可证和它带进来的原生库；禁止 Electron、Tauri、WebView、Qt 以及任何内嵌浏览器。
@@ -42,6 +43,7 @@ cargo xtask gate
 ### 1. 所有功能都是命令
 
 - 软件能做的每件事都是 `crates/session/src/commands.rs` 里登记的一条命令。界面的菜单和快捷键、命令行、Agent 调用同一条命令，不允许界面绕过命令直接改文档。
+- 老板在 2026-12-15 要求「原生支持用各种 AI Agent 控制」。做法是不绑定某一家：`mm mcp` 提供标准的 MCP 服务，加 `--attach` 时命令在正在运行的窗口里执行。Agent 能做的事和界面完全一样，所以新功能只要登记成命令，Agent 就自动能用；不要给 Agent 单独开后门。命令的说明（`title`、参数的 `doc`）要写到 Agent 不看源码也能用对。
 - 每条命令都必须能在没有窗口的情况下执行和测试。只存在于窗口里的交互（缩放、拖动预览、输入法）除外，它们在清单里标为「待窗口」。
 - 新命令的 ID 用清单项的 ID。确实需要不同的名字，或一条命令实现多个清单项时，在 `crates/catalog` 的 `VIA` 表里登记。只有完整实现了清单项的行为才能登记。
 - 清单的内容在 `docs/inventory/功能清单.tsv`，一行一项。发现原版有而清单没有的功能，先在 tsv 里加一行。
@@ -114,6 +116,7 @@ cargo run -p mm-cli -- inspect <文件>             # 看文件里有什么、�
 cargo run -p mm-cli -- roundtrip <文件>           # 检查重写后内容是否完全保留
 cargo run -p mm-cli -- render <文件> <输出.svg>   # 画成图
 cargo run -p mm-cli -- commands                   # 列出全部命令
+cargo run -p mm-cli -- mcp                        # MCP 服务（给 AI Agent 用）；加 --attach 控制打开的窗口
 cargo check --workspace --target x86_64-pc-windows-msvc   # Windows 目标的静态检查
 cargo run -p mm-desktop -- <文件>                  # 打开桌面窗口
 cargo xtask bundle                                # 打成 macOS 应用包（仅供本机试用）

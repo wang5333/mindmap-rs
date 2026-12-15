@@ -419,3 +419,51 @@ fn renders_a_screenshot_for_review() {
         assert!(image.pixels().any(|pixel| *pixel != first));
     }
 }
+
+#[test]
+fn an_agent_edits_the_open_window_and_the_user_can_undo_it() {
+    use mm_agent::Host;
+    use mm_agent::bridge::{Bridge, RemoteHost};
+
+    let mut harness = harness();
+    let bridge = Bridge::listen(|| {}).unwrap();
+    let endpoint = bridge.endpoint().clone();
+    harness.state_mut().attach_agent(bridge);
+    let root = root_id(&harness);
+    let before = doc(&harness).live_count();
+
+    // Agent 在另一个线程里发命令，窗口在自己的帧里执行。
+    let agent = std::thread::spawn(move || {
+        let mut host = RemoteHost::connect(&endpoint).unwrap();
+        let args = serde_json::json!({"parent": root, "title": "Agent 加的主题"});
+        host.run("topic.addChild", args.as_object().unwrap())
+    });
+    while !agent.is_finished() {
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let added = agent.join().unwrap().expect("命令应该成功");
+    harness.run();
+
+    assert_eq!(doc(&harness).live_count(), before + 1);
+    let id = added["id"].as_str().expect("返回新主题的 ID");
+    assert!(
+        harness.state().topic_screen_rect(id).is_some(),
+        "新主题已经画在窗口里"
+    );
+    assert!(
+        harness
+            .state()
+            .status()
+            .unwrap_or_default()
+            .contains("topic.addChild")
+    );
+
+    harness.state_mut().perform(Action::Undo);
+    harness.run();
+    assert_eq!(
+        doc(&harness).live_count(),
+        before,
+        "用户能撤销 Agent 的修改"
+    );
+}

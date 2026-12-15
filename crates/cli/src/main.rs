@@ -28,6 +28,10 @@ mm：无界面的导图工具
       --overwrite          --out 的目标已存在时覆盖
       每条命令输出一行 JSON。任何一条失败就停止，不保存。
 
+  mm mcp [<文件>]                   MCP 服务，给 AI Agent 用（标准输入输出）
+      --attach             命令在正在运行的窗口里执行，改动立刻显示
+      接入方法见 docs/agents.md。
+
 示例：
   mm run 计划.xmind --out 新计划.xmind \\
      -c 'topic.setTitle {\"topic\":\"<ID>\",\"title\":\"第三版\"}' -c 'edit.undo' -c 'edit.redo'
@@ -42,6 +46,7 @@ fn main() -> ExitCode {
         Some("render") => render(&args[1..]),
         Some("commands") => list_commands(&args[1..]),
         Some("run") => run(&args[1..]),
+        Some("mcp") => mcp(&args[1..]),
         Some("help" | "--help" | "-h") | None => {
             print!("{USAGE}");
             Ok(true)
@@ -374,6 +379,29 @@ fn run(args: &[String]) -> Result<bool, String> {
             }
         }
     }
+    Ok(true)
+}
+
+/// MCP 服务：从标准输入读请求，往标准输出写回复，直到输入结束。
+fn mcp(args: &[String]) -> Result<bool, String> {
+    let (positional, options) = split_args(args, &[])?;
+    let input = std::io::stdin().lock();
+    let output = std::io::stdout().lock();
+    let served = if has(&options, "--attach") {
+        if !positional.is_empty() {
+            return Err("mm mcp --attach 控制的是窗口里打开的文件，不能再指定文件".into());
+        }
+        let host = mm_agent::bridge::RemoteHost::connect_running()?;
+        mm_agent::mcp::Server::attached(host).serve(input, output)
+    } else {
+        let session = match positional.as_slice() {
+            [] => Session::blank(),
+            [path] => open(path)?,
+            _ => return Err("mm mcp 最多接受一个文件".into()),
+        };
+        mm_agent::mcp::Server::new(session).serve(input, output)
+    };
+    served.map_err(|e| format!("MCP 服务中断：{e}"))?;
     Ok(true)
 }
 

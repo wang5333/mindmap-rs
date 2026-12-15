@@ -63,15 +63,22 @@ pub const LAYERS: &[Layer] = &[
         level: 4,
         external: &["serde_json"],
     },
-    // L5：入口（命令行、桌面端；将来的 MCP 也在这一层）
+    // L5：给 AI Agent 的接口（MCP 服务、连到窗口的通道）
+    // getrandom：生成连接口令，MIT OR Apache-2.0。
+    Layer {
+        package: "mm-agent",
+        level: 5,
+        external: &["serde_json", "getrandom"],
+    },
+    // L6：入口（命令行、桌面端）
     Layer {
         package: "mm-cli",
-        level: 5,
+        level: 6,
         external: &["serde_json"],
     },
     Layer {
         package: "mm-desktop",
-        level: 5,
+        level: 6,
         // eframe：窗口、显卡和界面（winit + wgpu + egui）；rfd：系统文件对话框。
         // 其余三个只在测试里用。
         external: &[
