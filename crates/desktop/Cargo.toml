@@ -1,0 +1,32 @@
+[package]
+name = "mm-desktop"
+description = "桌面端：窗口、画布和交互。所有修改都通过引擎的命令完成。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mindmap"
+path = "src/main.rs"
+
+[dependencies]
+mm-model.workspace = true
+mm-format-xmind.workspace = true
+mm-layout.workspace = true
+mm-session.workspace = true
+serde_json.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "accesskit", "system_fonts", "clipboard", "default_fonts"] }
+rfd = { version = "0.18", default-features = false }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+egui_system_font_provider = "0.38"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

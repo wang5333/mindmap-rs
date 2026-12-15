@@ -30,7 +30,8 @@ cargo xtask gate
 | L1 | `layout` | 自动布局。通过 `TextMeasurer` 量字，不依赖显卡 |
 | L2 | `export` | 导出。只读布局结果，不自己排版 |
 | L3 | `session` | 引擎：命令注册表、事务、撤销重做、安全保存 |
-| L4 | `cli` | 无界面入口 `mm`。将来的桌面端和 MCP 也在这一层 |
+| L4 | `cli` | 无界面入口 `mm`。将来的 MCP 也在这一层 |
+| L4 | `desktop` | 桌面窗口 `mindmap`。只画布局结果、把键盘鼠标翻译成命令，不直接改文档 |
 | 工具 | `xtask` | 上面这些检查 |
 
 新建 crate 或新增第三方依赖，都要改 `xtask/src/layers.rs`。新增依赖前核对许可证和它带进来的原生库；禁止 Electron、Tauri、WebView、Qt 以及任何内嵌浏览器。
@@ -112,6 +113,8 @@ cargo run -p mm-cli -- roundtrip <文件>           # 检查重写后内容是�
 cargo run -p mm-cli -- render <文件> <输出.svg>   # 画成图
 cargo run -p mm-cli -- commands                   # 列出全部命令
 cargo check --workspace --target x86_64-pc-windows-msvc   # Windows 目标的静态检查
+cargo run -p mm-desktop -- <文件>                  # 打开桌面窗口
+cargo xtask bundle                                # 打成 macOS 应用包（仅供本机试用）
 ```
 
 工具链版本由 `rust-toolchain.toml` 固定，进入本目录后 `cargo` 会自动使用它。

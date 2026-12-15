@@ -1,5 +1,6 @@
 //! 工程检查工具。用法：`cargo xtask <子命令>`。
 
+mod bundle;
 mod corpus;
 mod gate;
 mod layers;
@@ -17,6 +18,7 @@ cargo xtask <子命令>
   layers            检查 crate 之间的依赖方向和第三方依赖白名单
   parity [--check]  生成 docs/parity-checklist.md；--check 只检查它是否过期
   corpus            核对样本库清单里每个文件的摘要
+  bundle            把桌面端打成 macOS 应用包（仅供本机试用）
 ";
 
 fn main() -> ExitCode {
@@ -27,6 +29,7 @@ fn main() -> ExitCode {
         Some("layers") => layers::run(&root),
         Some("parity") => parity::run(&root, args.iter().any(|a| a == "--check")),
         Some("corpus") => corpus::run(&root),
+        Some("bundle") => bundle::run(&root),
         _ => {
             print!("{USAGE}");
             return ExitCode::from(2);

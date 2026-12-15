@@ -1,0 +1,1114 @@
+//! 桌面端。
+//!
+//! 这里只有界面：把布局结果画出来，把鼠标和键盘翻译成引擎的命令。
+//! 文档的每一次修改都通过 [`mm_session::Session::run`] 完成，和命令行、Agent 走同一条路，
+//! 界面自己不改文档。
+//!
+//! [`App::ui`] 不依赖真实窗口，测试里用 `egui_kittest` 直接驱动。
+
+mod canvas;
+mod measure;
+
+use eframe::egui;
+use mm_format_xmind::Access;
+use mm_layout::{Metrics, SheetLayout, layout_sheet};
+use mm_model::TopicKey;
+use mm_session::Session;
+use mm_session::commands::Args;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+pub use canvas::View;
+
+/// 界面上能触发的全部动作。菜单、快捷键和按钮都先变成它，再由 [`App::perform`] 执行。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    New,
+    Open,
+    OpenPath(PathBuf),
+    Save,
+    SaveAs,
+    ExportSvg,
+    Undo,
+    Redo,
+    AddChild,
+    AddSibling { before: bool },
+    Delete,
+    ToggleFold,
+    StartEdit,
+    AddSheet,
+    RemoveSheet(usize),
+    RenameSheet(usize),
+    SwitchSheet(usize),
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    FitScreen,
+    ToggleOutline,
+    Find,
+    Quit,
+}
+
+/// 正在画布上编辑标题。
+struct Editing {
+    topic: String,
+    text: String,
+    /// 刚开始编辑，下一帧要把焦点交给输入框。
+    focus: bool,
+}
+
+/// 有未保存的修改时，被拦下来等用户决定的动作。
+#[derive(Clone, Debug, PartialEq)]
+enum Pending {
+    New,
+    Open(Option<PathBuf>),
+    Quit,
+}
+
+struct Rename {
+    sheet: usize,
+    text: String,
+    focus: bool,
+}
+
+struct Search {
+    text: String,
+    hits: Vec<(String, String)>,
+    current: usize,
+    focus: bool,
+}
+
+/// 文件对话框。测试里换成不弹窗的实现。
+pub trait Dialogs {
+    fn open(&mut self) -> Option<PathBuf>;
+    fn save(&mut self, suggested: &str, extension: &str) -> Option<PathBuf>;
+}
+
+/// 系统自带的文件对话框。
+pub struct SystemDialogs;
+
+impl Dialogs for SystemDialogs {
+    fn open(&mut self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("导图文件", &["xmind"])
+            .pick_file()
+    }
+
+    fn save(&mut self, suggested: &str, extension: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter(extension, &[extension])
+            .set_file_name(suggested)
+            .save_file()
+    }
+}
+
+pub struct App {
+    session: Session,
+    dialogs: Box<dyn Dialogs>,
+    sheet: usize,
+    view: View,
+    selected: Option<String>,
+    editing: Option<Editing>,
+    layout: Option<SheetLayout>,
+    /// 布局是按哪一版文档算的；`None` 表示要重算。
+    layout_stamp: Option<(u64, usize, u64)>,
+    /// 每次换文档加一，因为不同文档的版本号可能相同。
+    epoch: u64,
+    frames: u64,
+    /// 下一帧把这个主题移到画面中间。
+    reveal: Option<String>,
+    center_root: bool,
+    status: Option<String>,
+    pending: Option<Pending>,
+    rename: Option<Rename>,
+    search: Option<Search>,
+    show_outline: bool,
+    drag: Option<canvas::Drag>,
+    /// 画布上一帧在窗口里的位置。
+    canvas_area: egui::Rect,
+    quit: bool,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new(Session::blank(), Box::new(SystemDialogs))
+    }
+}
+
+impl App {
+    pub fn new(session: Session, dialogs: Box<dyn Dialogs>) -> Self {
+        Self {
+            session,
+            dialogs,
+            sheet: 0,
+            view: View::default(),
+            selected: None,
+            editing: None,
+            layout: None,
+            layout_stamp: None,
+            epoch: 0,
+            frames: 0,
+            reveal: None,
+            center_root: true,
+            status: None,
+            pending: None,
+            rename: None,
+            search: None,
+            show_outline: false,
+            drag: None,
+            canvas_area: egui::Rect::NOTHING,
+            quit: false,
+        }
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    pub fn select(&mut self, id: Option<&str>) {
+        self.selected = id.map(str::to_string);
+    }
+
+    pub fn sheet(&self) -> usize {
+        self.sheet
+    }
+
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    pub fn layout(&self) -> Option<&SheetLayout> {
+        self.layout.as_ref()
+    }
+
+    /// 主题上一帧画在窗口的什么位置。不在当前画布或被折叠时返回 `None`。
+    pub fn topic_screen_rect(&self, id: &str) -> Option<egui::Rect> {
+        let key = self.session.doc().find(id)?;
+        let node = self
+            .layout
+            .as_ref()?
+            .nodes
+            .iter()
+            .find(|n| n.topic == key)?;
+        Some(self.view.to_screen(self.canvas_area.center(), node.rect))
+    }
+
+    /// 窗口标题：文件名，有未保存的修改时前面加圆点。
+    pub fn window_title(&self) -> String {
+        let name = self
+            .session
+            .path()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "未命名".into());
+        let dirty = if self.session.is_dirty() { "● " } else { "" };
+        format!("{dirty}{name}")
+    }
+
+    /// 界面要求退出时为真。外壳看到后关闭窗口。
+    pub fn should_quit(&self) -> bool {
+        self.quit
+    }
+
+    /// 用户点了窗口的关闭按钮。返回 `true` 表示可以直接关。
+    pub fn request_quit(&mut self) -> bool {
+        self.perform(Action::Quit);
+        self.quit
+    }
+
+    /// 执行一条引擎命令。失败时把原因显示在状态栏，不弹窗打断。
+    fn run(&mut self, id: &str, args: Value) -> Option<Value> {
+        let args: Args = match args {
+            Value::Object(map) => map,
+            _ => Args::new(),
+        };
+        match self.session.run(id, &args) {
+            Ok(value) => {
+                self.status = None;
+                Some(value)
+            }
+            Err(error) => {
+                self.status = Some(error.to_string());
+                None
+            }
+        }
+    }
+
+    fn selected_key(&self) -> Option<TopicKey> {
+        let key = self.session.doc().find(self.selected.as_deref()?)?;
+        self.session.doc().is_live(key).then_some(key)
+    }
+
+    fn id_of(&self, key: TopicKey) -> Option<String> {
+        self.session.doc().topic(key).map(|t| t.id.clone())
+    }
+
+    fn root_id(&self) -> Option<String> {
+        let root = self.session.doc().sheets().get(self.sheet)?.root;
+        self.id_of(root)
+    }
+
+    fn is_root(&self, key: TopicKey) -> bool {
+        self.session
+            .doc()
+            .sheets()
+            .iter()
+            .any(|sheet| sheet.root == key)
+    }
+
+    /// 换了文档之后，界面状态回到初始。
+    fn document_replaced(&mut self) {
+        self.epoch += 1;
+        self.sheet = 0;
+        self.selected = None;
+        self.editing = None;
+        self.search = None;
+        self.rename = None;
+        self.center_root = true;
+        self.view = View::default();
+    }
+
+    fn start_edit(&mut self, id: &str, replace_with: Option<&str>) {
+        let Some(key) = self.session.doc().find(id) else {
+            return;
+        };
+        if let Access::ReadOnly(reason) = self.session.access() {
+            self.status = Some(format!("文件只读：{reason}"));
+            return;
+        }
+        let current = self
+            .session
+            .doc()
+            .topic(key)
+            .map(|t| t.title_str().to_string())
+            .unwrap_or_default();
+        self.selected = Some(id.to_string());
+        self.editing = Some(Editing {
+            topic: id.to_string(),
+            text: replace_with.map_or(current, str::to_string),
+            focus: true,
+        });
+    }
+
+    /// 结束标题编辑。标题没变就不产生撤销步骤。
+    fn commit_edit(&mut self) {
+        let Some(edit) = self.editing.take() else {
+            return;
+        };
+        let unchanged = self
+            .session
+            .doc()
+            .find(&edit.topic)
+            .and_then(|key| self.session.doc().topic(key))
+            .is_none_or(|topic| topic.title_str() == edit.text);
+        if !unchanged {
+            self.run(
+                "topic.setTitle",
+                json!({ "topic": edit.topic, "title": edit.text }),
+            );
+        }
+    }
+
+    fn cancel_edit(&mut self) {
+        self.editing = None;
+    }
+
+    pub fn perform(&mut self, action: Action) {
+        if !matches!(action, Action::StartEdit) {
+            self.commit_edit();
+        }
+        match action {
+            Action::New => self.guarded(Pending::New),
+            Action::Open => self.guarded(Pending::Open(None)),
+            Action::OpenPath(path) => self.guarded(Pending::Open(Some(path))),
+            Action::Save => {
+                self.save();
+            }
+            Action::SaveAs => {
+                self.save_as();
+            }
+            Action::ExportSvg => self.export_svg(),
+            Action::Undo => {
+                self.run("edit.undo", json!({}));
+                self.after_history();
+            }
+            Action::Redo => {
+                self.run("edit.redo", json!({}));
+                self.after_history();
+            }
+            Action::AddChild => self.add_child(),
+            Action::AddSibling { before } => self.add_sibling(before),
+            Action::Delete => self.delete_selected(),
+            Action::ToggleFold => {
+                if let Some(id) = self.selected.clone() {
+                    self.run("topic.setFolded", json!({ "topic": id }));
+                }
+            }
+            Action::StartEdit => {
+                if self.editing.is_none()
+                    && let Some(id) = self.selected.clone()
+                {
+                    self.start_edit(&id, None);
+                }
+            }
+            Action::AddSheet => {
+                if self.run("sheet.add", json!({})).is_some() {
+                    self.switch_sheet(self.session.doc().sheets().len().saturating_sub(1));
+                }
+            }
+            Action::RemoveSheet(index) => {
+                if self
+                    .run("sheet.remove", json!({ "sheet": index }))
+                    .is_some()
+                {
+                    let last = self.session.doc().sheets().len().saturating_sub(1);
+                    self.switch_sheet(self.sheet.min(last));
+                }
+            }
+            Action::RenameSheet(index) => {
+                if let Some(sheet) = self.session.doc().sheets().get(index) {
+                    self.rename = Some(Rename {
+                        sheet: index,
+                        text: sheet.title.clone().unwrap_or_default(),
+                        focus: true,
+                    });
+                }
+            }
+            Action::SwitchSheet(index) => self.switch_sheet(index),
+            Action::ZoomIn => self.view.zoom_by(1.25, None),
+            Action::ZoomOut => self.view.zoom_by(0.8, None),
+            Action::ZoomReset => self.view.zoom = 1.0,
+            Action::FitScreen => self.view.fit_requested = true,
+            Action::ToggleOutline => self.show_outline = !self.show_outline,
+            Action::Find => {
+                let text = self.search.take().map(|s| s.text).unwrap_or_default();
+                self.search = Some(Search {
+                    text,
+                    hits: Vec::new(),
+                    current: 0,
+                    focus: true,
+                });
+            }
+            Action::Quit => self.guarded(Pending::Quit),
+        }
+    }
+
+    /// 撤销或重做之后，选中的主题可能已经不在了。
+    fn after_history(&mut self) {
+        if self.selected.is_some() && self.selected_key().is_none() {
+            self.selected = None;
+        }
+        let sheets = self.session.doc().sheets().len();
+        if self.sheet >= sheets {
+            self.sheet = sheets.saturating_sub(1);
+            self.center_root = true;
+        }
+    }
+
+    fn switch_sheet(&mut self, index: usize) {
+        if index < self.session.doc().sheets().len() && index != self.sheet {
+            self.sheet = index;
+            self.selected = None;
+            self.center_root = true;
+            self.view = View::default();
+        }
+    }
+
+    fn add_child(&mut self) {
+        let Some(parent) = self.selected.clone().or_else(|| self.root_id()) else {
+            return;
+        };
+        // 父主题折叠着的话先展开，否则新主题看不见。
+        let folded = self
+            .session
+            .doc()
+            .find(&parent)
+            .and_then(|key| self.session.doc().topic(key))
+            .is_some_and(|topic| topic.folded);
+        if folded {
+            self.run(
+                "topic.setFolded",
+                json!({ "topic": parent, "folded": false }),
+            );
+        }
+        if let Some(result) = self.run("topic.addChild", json!({ "parent": parent })) {
+            self.edit_new(&result);
+        }
+    }
+
+    fn add_sibling(&mut self, before: bool) {
+        let Some(key) = self.selected_key() else {
+            return self.add_child();
+        };
+        // 中心主题没有同级，按原版的习惯改为加子主题。
+        if self.is_root(key) {
+            return self.add_child();
+        }
+        let Some(id) = self.id_of(key) else { return };
+        if let Some(result) = self.run("topic.addSibling", json!({ "topic": id, "before": before }))
+        {
+            self.edit_new(&result);
+        }
+    }
+
+    fn edit_new(&mut self, result: &Value) {
+        if let Some(id) = result.get("id").and_then(Value::as_str) {
+            let id = id.to_string();
+            self.reveal = Some(id.clone());
+            self.start_edit(&id, None);
+        }
+    }
+
+    fn delete_selected(&mut self) {
+        let Some(key) = self.selected_key() else {
+            return;
+        };
+        let Some(id) = self.id_of(key) else { return };
+        // 删除后选中相邻的主题，方便连续操作。
+        let doc = self.session.doc();
+        let next = doc.topic(key).and_then(|topic| {
+            let parent = topic.parent()?;
+            let siblings = doc.topic(parent)?.children();
+            let at = siblings.iter().position(|k| *k == key)?;
+            let neighbour = siblings
+                .get(at + 1)
+                .or_else(|| at.checked_sub(1).and_then(|i| siblings.get(i)))
+                .copied()
+                .unwrap_or(parent);
+            doc.topic(neighbour).map(|t| t.id.clone())
+        });
+        if self.run("topic.delete", json!({ "topic": id })).is_some() {
+            self.selected = next;
+        }
+    }
+
+    /// 会丢掉当前文档的动作：有未保存的修改时先问。
+    fn guarded(&mut self, pending: Pending) {
+        if self.session.is_dirty() {
+            self.pending = Some(pending);
+        } else {
+            self.proceed(pending);
+        }
+    }
+
+    fn proceed(&mut self, pending: Pending) {
+        match pending {
+            Pending::New => {
+                if self
+                    .run("file.new", json!({ "discardChanges": true }))
+                    .is_some()
+                {
+                    self.document_replaced();
+                }
+            }
+            Pending::Open(path) => {
+                let Some(path) = path.or_else(|| self.dialogs.open()) else {
+                    return;
+                };
+                let opened = self.run(
+                    "file.open",
+                    json!({ "path": path.display().to_string(), "discardChanges": true }),
+                );
+                if opened.is_some() {
+                    self.document_replaced();
+                    if let Access::ReadOnly(reason) = self.session.access() {
+                        self.status = Some(format!("文件只读：{reason}"));
+                    }
+                }
+            }
+            Pending::Quit => self.quit = true,
+        }
+    }
+
+    /// 保存。返回是否成功。
+    fn save(&mut self) -> bool {
+        if self.session.path().is_none() {
+            return self.save_as();
+        }
+        let saved = self.run("file.save", json!({})).is_some();
+        if saved {
+            self.status = Some("已保存".into());
+        }
+        saved
+    }
+
+    fn save_as(&mut self) -> bool {
+        let suggested = self
+            .session
+            .path()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "未命名.xmind".into());
+        let Some(mut path) = self.dialogs.save(&suggested, "xmind") else {
+            return false;
+        };
+        if path.extension().is_none() {
+            path.set_extension("xmind");
+        }
+        // 系统的保存对话框已经问过是否覆盖。
+        let saved = self
+            .run(
+                "file.saveAs",
+                json!({ "path": path.display().to_string(), "overwrite": true }),
+            )
+            .is_some();
+        if saved {
+            self.status = Some(format!("已保存到 {}", path.display()));
+        }
+        saved
+    }
+
+    fn export_svg(&mut self) {
+        let Some(path) = self.dialogs.save("导图.svg", "svg") else {
+            return;
+        };
+        let done = self.run(
+            "file.export.svg",
+            json!({ "path": path.display().to_string(), "sheet": self.sheet, "overwrite": true }),
+        );
+        if done.is_some() {
+            self.status = Some(format!("已导出到 {}", path.display()));
+        }
+    }
+
+    fn refresh_layout(&mut self, ctx: &egui::Context) {
+        // 系统字体是按需在后台加载的，头几帧量出来的宽度可能还不准，所以多算几次。
+        let warmup = self.frames.min(8);
+        let stamp = (
+            self.session.doc().revision(),
+            self.sheet,
+            self.epoch + warmup * 1_000_003,
+        );
+        if self.layout_stamp == Some(stamp) && self.layout.is_some() {
+            return;
+        }
+        let measurer = measure::EguiMeasurer::new(ctx);
+        self.layout = layout_sheet(
+            self.session.doc(),
+            self.sheet,
+            &measurer,
+            &Metrics::default(),
+        );
+        self.layout_stamp = Some(stamp);
+    }
+
+    /// 画出整个界面并处理输入。每帧调用一次。
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.frames += 1;
+        let ctx = ui.ctx().clone();
+        if self.sheet >= self.session.doc().sheets().len() {
+            self.sheet = 0;
+        }
+
+        for file in ctx.input(|i| i.raw.dropped_files.clone()) {
+            self.perform(Action::OpenPath(file.path().to_path_buf()));
+        }
+        self.handle_shortcuts(&ctx);
+
+        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        if let Access::ReadOnly(reason) = self.session.access() {
+            let reason = reason.clone();
+            egui::Panel::top("readonly").show(ui, |ui| {
+                ui.colored_label(
+                    egui::Color32::from_rgb(0x9a, 0x5b, 0x00),
+                    format!("只读：{reason}。可以查看和另存，不能修改。"),
+                );
+            });
+        }
+        egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_bar(ui));
+        if self.search.is_some() {
+            egui::Panel::top("search").show(ui, |ui| self.search_bar(ui));
+        }
+
+        self.refresh_layout(&ctx);
+        if self.show_outline {
+            egui::Panel::left("outline")
+                .resizable(true)
+                .default_size(240.0)
+                .size_range(160.0..=420.0)
+                .show(ui, |ui| self.outline(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.canvas(ui));
+
+        self.unsaved_dialog(&ctx);
+        self.rename_dialog(&ctx);
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut as Shortcut, Modifiers};
+        let command = Modifiers::COMMAND;
+        let shift_command = Modifiers::COMMAND | Modifiers::SHIFT;
+        // 修饰键多的要排在前面，否则会被修饰键少的抢走。
+        let global = [
+            (Shortcut::new(shift_command, Key::Z), Action::Redo),
+            (Shortcut::new(shift_command, Key::S), Action::SaveAs),
+            (Shortcut::new(command, Key::Z), Action::Undo),
+            (Shortcut::new(command, Key::Y), Action::Redo),
+            (Shortcut::new(command, Key::S), Action::Save),
+            (Shortcut::new(command, Key::O), Action::Open),
+            (Shortcut::new(command, Key::N), Action::New),
+            (Shortcut::new(command, Key::F), Action::Find),
+            (Shortcut::new(command, Key::Slash), Action::ToggleFold),
+            (Shortcut::new(command, Key::Equals), Action::ZoomIn),
+            (Shortcut::new(command, Key::Minus), Action::ZoomOut),
+            (Shortcut::new(command, Key::Num0), Action::ZoomReset),
+        ];
+        // 在输入框里，撤销重做交给输入框自己处理。
+        let typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
+        for (shortcut, action) in global {
+            if typing && matches!(action, Action::Undo | Action::Redo) {
+                continue;
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.perform(action);
+            }
+        }
+        if typing || self.pending.is_some() || self.rename.is_some() {
+            return;
+        }
+
+        let none = Modifiers::NONE;
+        let plain = [
+            (
+                Shortcut::new(Modifiers::SHIFT, Key::Enter),
+                Action::AddSibling { before: true },
+            ),
+            (Shortcut::new(none, Key::Tab), Action::AddChild),
+            (
+                Shortcut::new(none, Key::Enter),
+                Action::AddSibling { before: false },
+            ),
+            (Shortcut::new(none, Key::Delete), Action::Delete),
+            (Shortcut::new(none, Key::Backspace), Action::Delete),
+            (Shortcut::new(none, Key::F2), Action::StartEdit),
+            (Shortcut::new(none, Key::Space), Action::StartEdit),
+        ];
+        for (shortcut, action) in plain {
+            if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.perform(action);
+                return;
+            }
+        }
+        for (key, direction) in [
+            (Key::ArrowUp, canvas::Direction::Up),
+            (Key::ArrowDown, canvas::Direction::Down),
+            (Key::ArrowLeft, canvas::Direction::Left),
+            (Key::ArrowRight, canvas::Direction::Right),
+        ] {
+            if ctx.input_mut(|i| i.consume_key(none, key)) {
+                self.navigate(direction);
+            }
+        }
+        if ctx.input_mut(|i| i.consume_key(none, Key::Escape)) {
+            self.selected = None;
+        }
+
+        // 选中主题后直接打字：开始编辑并替换原标题。
+        if self.selected.is_some() {
+            let typed: String = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|event| match event {
+                        egui::Event::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            if !typed.trim().is_empty()
+                && let Some(id) = self.selected.clone()
+            {
+                self.start_edit(&id, Some(&typed));
+            }
+        }
+    }
+
+    fn navigate(&mut self, direction: canvas::Direction) {
+        let Some(layout) = &self.layout else { return };
+        let current = self
+            .selected_key()
+            .and_then(|key| layout.nodes.iter().position(|n| n.topic == key));
+        let target = match current {
+            Some(index) => canvas::neighbour(layout, index, direction),
+            None => Some(0),
+        };
+        if let Some(node) = target.and_then(|i| layout.nodes.get(i)) {
+            let id = self.id_of(node.topic);
+            self.reveal = id.clone();
+            self.selected = id;
+        }
+    }
+
+    fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        let mut item =
+            |ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool, action: Action| {
+                let button = egui::Button::new(label).shortcut_text(keys);
+                if ui.add_enabled(enabled, button).clicked() {
+                    chosen = Some(action);
+                    ui.close();
+                }
+            };
+        let editable = matches!(self.session.access(), Access::Editable);
+        let has_selection = self.selected.is_some();
+        let (can_undo, can_redo) = (self.session.can_undo(), self.session.can_redo());
+        let sheet = self.sheet;
+        let several_sheets = self.session.doc().sheets().len() > 1;
+
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("文件", |ui| {
+                item(ui, "新建", "⌘N", true, Action::New);
+                item(ui, "打开…", "⌘O", true, Action::Open);
+                ui.separator();
+                item(ui, "保存", "⌘S", editable, Action::Save);
+                item(ui, "另存为…", "⇧⌘S", true, Action::SaveAs);
+                ui.separator();
+                item(ui, "导出 SVG…", "", true, Action::ExportSvg);
+            });
+            ui.menu_button("编辑", |ui| {
+                item(ui, "撤销", "⌘Z", can_undo, Action::Undo);
+                item(ui, "重做", "⇧⌘Z", can_redo, Action::Redo);
+                ui.separator();
+                item(
+                    ui,
+                    "编辑标题",
+                    "空格",
+                    editable && has_selection,
+                    Action::StartEdit,
+                );
+                item(ui, "删除", "⌫", editable && has_selection, Action::Delete);
+                ui.separator();
+                item(ui, "查找…", "⌘F", true, Action::Find);
+            });
+            ui.menu_button("插入", |ui| {
+                item(ui, "子主题", "Tab", editable, Action::AddChild);
+                item(
+                    ui,
+                    "同级主题（之后）",
+                    "Enter",
+                    editable,
+                    Action::AddSibling { before: false },
+                );
+                item(
+                    ui,
+                    "同级主题（之前）",
+                    "⇧Enter",
+                    editable,
+                    Action::AddSibling { before: true },
+                );
+                ui.separator();
+                item(ui, "新画布", "", editable, Action::AddSheet);
+            });
+            ui.menu_button("查看", |ui| {
+                item(ui, "放大", "⌘=", true, Action::ZoomIn);
+                item(ui, "缩小", "⌘-", true, Action::ZoomOut);
+                item(ui, "实际大小", "⌘0", true, Action::ZoomReset);
+                item(ui, "适应窗口", "", true, Action::FitScreen);
+                ui.separator();
+                item(
+                    ui,
+                    "折叠或展开",
+                    "⌘/",
+                    editable && has_selection,
+                    Action::ToggleFold,
+                );
+                item(ui, "大纲", "", true, Action::ToggleOutline);
+            });
+            ui.menu_button("画布", |ui| {
+                item(
+                    ui,
+                    "重命名当前画布…",
+                    "",
+                    editable,
+                    Action::RenameSheet(sheet),
+                );
+                item(
+                    ui,
+                    "删除当前画布",
+                    "",
+                    editable && several_sheets,
+                    Action::RemoveSheet(sheet),
+                );
+            });
+            if let Some(status) = &self.status {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(status).weak());
+                });
+            }
+        });
+        if let Some(action) = chosen {
+            self.perform(action);
+        }
+    }
+
+    fn sheet_bar(&mut self, ui: &mut egui::Ui) {
+        let mut chosen = None;
+        let titles: Vec<String> = self
+            .session
+            .doc()
+            .sheets()
+            .iter()
+            .map(|sheet| sheet.title.clone().unwrap_or_default())
+            .collect();
+        let several = titles.len() > 1;
+        ui.horizontal(|ui| {
+            for (index, title) in titles.iter().enumerate() {
+                let label = if title.is_empty() {
+                    "未命名画布"
+                } else {
+                    title
+                };
+                let tab = ui.selectable_label(index == self.sheet, label);
+                if tab.clicked() {
+                    chosen = Some(Action::SwitchSheet(index));
+                }
+                if tab.double_clicked() {
+                    chosen = Some(Action::RenameSheet(index));
+                }
+                tab.context_menu(|ui| {
+                    if ui.button("重命名…").clicked() {
+                        chosen = Some(Action::RenameSheet(index));
+                        ui.close();
+                    }
+                    if ui.add_enabled(several, egui::Button::new("删除")).clicked() {
+                        chosen = Some(Action::RemoveSheet(index));
+                        ui.close();
+                    }
+                });
+            }
+            if ui.button("＋").on_hover_text("新画布").clicked() {
+                chosen = Some(Action::AddSheet);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(format!("{:.0}%", self.view.zoom * 100.0));
+                if let Some(layout) = &self.layout {
+                    ui.label(format!("{} 个主题", layout.nodes.len()));
+                    if let Some(name) = &layout.unsupported_structure {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(0x9a, 0x5b, 0x00),
+                            format!("结构 {name} 还没实现，暂按思维导图显示"),
+                        );
+                    }
+                    if layout.skipped_aux > 0 {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(0x9a, 0x5b, 0x00),
+                            format!("{} 个概要、标注或自由主题暂不显示", layout.skipped_aux),
+                        );
+                    }
+                }
+            });
+        });
+        if let Some(action) = chosen {
+            self.perform(action);
+        }
+    }
+
+    fn search_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(mut search) = self.search.take() else {
+            return;
+        };
+        let mut keep = true;
+        let mut jump = false;
+        ui.horizontal(|ui| {
+            ui.label("查找");
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut search.text)
+                    .desired_width(240.0)
+                    .hint_text("输入要找的文字"),
+            );
+            if search.focus {
+                field.request_focus();
+                search.focus = false;
+            }
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if field.changed() {
+                search.hits.clear();
+                search.current = 0;
+            }
+            if entered || ui.button("下一个").clicked() {
+                jump = true;
+                field.request_focus();
+            }
+            if !search.hits.is_empty() {
+                ui.label(format!("{} / {}", search.current + 1, search.hits.len()));
+            }
+            if ui.button("关闭").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                keep = false;
+            }
+        });
+        if jump && !search.text.is_empty() {
+            if search.hits.is_empty() {
+                let found = self.run("doc.search", json!({ "text": search.text, "limit": 1000 }));
+                search.hits = found
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .map(|rows| {
+                        rows.iter()
+                            .filter_map(|row| {
+                                Some((
+                                    row.get("id")?.as_str()?.to_string(),
+                                    row.get("sheet")?.as_str()?.to_string(),
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                search.current = 0;
+            } else {
+                search.current = (search.current + 1) % search.hits.len();
+            }
+            match search.hits.get(search.current).cloned() {
+                Some((topic, sheet)) => {
+                    if let Some(index) = self
+                        .session
+                        .doc()
+                        .sheets()
+                        .iter()
+                        .position(|s| s.id == sheet)
+                    {
+                        self.switch_sheet(index);
+                    }
+                    self.center_root = false;
+                    self.reveal = Some(topic.clone());
+                    self.selected = Some(topic);
+                }
+                None => self.status = Some(format!("没有找到「{}」", search.text)),
+            }
+        }
+        if keep {
+            self.search = Some(search);
+        }
+    }
+
+    fn outline(&mut self, ui: &mut egui::Ui) {
+        let Some(layout) = &self.layout else { return };
+        let doc = self.session.doc();
+        let selected = self.selected_key();
+        let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+        let mut clicked = None;
+        ui.heading("大纲");
+        // 标题太长就截断，不把侧栏撑宽。
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+            ui,
+            row_height,
+            layout.nodes.len(),
+            |ui, rows| {
+                for node in &layout.nodes[rows] {
+                    let Some(topic) = doc.topic(node.topic) else {
+                        continue;
+                    };
+                    ui.horizontal(|ui| {
+                        ui.add_space(node.depth.min(24) as f32 * 14.0);
+                        let mut title = topic.title_str().replace('\n', " ");
+                        if title.is_empty() {
+                            title = "（空）".into();
+                        }
+                        if node.hidden > 0 {
+                            title = format!("{title}　+{}", node.hidden);
+                        }
+                        if ui
+                            .selectable_label(selected == Some(node.topic), title)
+                            .clicked()
+                        {
+                            clicked = Some(topic.id.clone());
+                        }
+                    });
+                }
+            },
+        );
+        if let Some(id) = clicked {
+            self.commit_edit();
+            self.reveal = Some(id.clone());
+            self.selected = Some(id);
+        }
+    }
+
+    fn unsaved_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.pending.clone() else {
+            return;
+        };
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+            ui.heading("有未保存的修改");
+            ui.label(format!(
+                "「{}」的修改还没有保存。",
+                self.window_title().trim_start_matches("● ")
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("保存").clicked() {
+                    choice = Some(0);
+                }
+                if ui.button("不保存").clicked() {
+                    choice = Some(1);
+                }
+                if ui.button("取消").clicked() {
+                    choice = Some(2);
+                }
+            });
+        });
+        match choice {
+            Some(0) => {
+                self.pending = None;
+                // 保存失败或取消了保存对话框，就不继续，免得丢修改。
+                if self.save() {
+                    self.proceed(pending);
+                }
+            }
+            Some(1) => {
+                self.pending = None;
+                self.proceed(pending);
+            }
+            Some(_) => self.pending = None,
+            None => {}
+        }
+    }
+
+    fn rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut rename) = self.rename.take() else {
+            return;
+        };
+        let mut done = None;
+        egui::Modal::new(egui::Id::unique("rename-sheet")).show(ctx, |ui| {
+            ui.heading("重命名画布");
+            let field = ui.text_edit_singleline(&mut rename.text);
+            if rename.focus {
+                field.request_focus();
+                rename.focus = false;
+            }
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                if ui.button("确定").clicked() || entered {
+                    done = Some(true);
+                }
+                if ui.button("取消").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    done = Some(false);
+                }
+            });
+        });
+        match done {
+            Some(true) => {
+                self.run(
+                    "sheet.rename",
+                    json!({ "sheet": rename.sheet, "title": rename.text }),
+                );
+            }
+            Some(false) => {}
+            None => self.rename = Some(rename),
+        }
+    }
+}

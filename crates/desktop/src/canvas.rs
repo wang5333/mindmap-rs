@@ -1,0 +1,589 @@
+//! 画布：把布局结果画出来，处理选中、拖动、缩放和就地编辑。
+
+use crate::{Action, App};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use mm_format_xmind::Access;
+use mm_layout::{Metrics, Placed, SheetLayout, Side};
+use serde_json::json;
+
+const BACKGROUND: Color32 = Color32::from_rgb(0xfb, 0xfb, 0xfa);
+const INK: Color32 = Color32::from_rgb(0x1f, 0x2a, 0x44);
+const SELECTION: Color32 = Color32::from_rgb(0x2f, 0x7b, 0xf6);
+/// 一级分支及其子树的配色，按分支轮换。和 SVG 导出用的是同一组。
+const BRANCH_COLORS: [Color32; 6] = [
+    Color32::from_rgb(0x3b, 0x6f, 0xd4),
+    Color32::from_rgb(0x2f, 0x9e, 0x7a),
+    Color32::from_rgb(0xd9, 0x82, 0x2b),
+    Color32::from_rgb(0xb0, 0x54, 0x9e),
+    Color32::from_rgb(0xc9, 0x48, 0x3f),
+    Color32::from_rgb(0x5b, 0x6b, 0xbf),
+];
+const MIN_ZOOM: f32 = 0.1;
+const MAX_ZOOM: f32 = 4.0;
+const BADGE_RADIUS: f32 = 7.0;
+const BADGE_GAP: f32 = 11.0;
+
+/// 画布的平移和缩放。屏幕坐标 = 画布中心 + `pan` + 文档坐标 × `zoom`。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub pan: Vec2,
+    pub zoom: f32,
+    pub(crate) fit_requested: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+            fit_requested: false,
+        }
+    }
+}
+
+impl View {
+    /// 缩放。`anchor` 是相对画布中心的屏幕位置，缩放前后它指向文档里的同一点。
+    pub fn zoom_by(&mut self, factor: f32, anchor: Option<Vec2>) {
+        let zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let anchor = anchor.unwrap_or(Vec2::ZERO);
+        self.pan = anchor - (anchor - self.pan) * (zoom / self.zoom);
+        self.zoom = zoom;
+    }
+
+    pub(crate) fn to_screen(self, center: Pos2, rect: mm_layout::Rect) -> Rect {
+        Rect::from_min_size(
+            center + self.pan + Vec2::new(rect.x, rect.y) * self.zoom,
+            Vec2::new(rect.w, rect.h) * self.zoom,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// 拖动主题时，松手会落在哪里。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drop {
+    Child(usize),
+    Before(usize),
+    After(usize),
+}
+
+pub(crate) enum Drag {
+    Pan,
+    Topic { node: usize, moved: bool },
+}
+
+/// 方向键移动选中项：左右沿父子关系走，上下在同一层、同一侧的主题之间走。
+pub(crate) fn neighbour(layout: &SheetLayout, index: usize, direction: Direction) -> Option<usize> {
+    let node = layout.nodes.get(index)?;
+    let child_on = |side: Option<Side>| {
+        layout
+            .nodes
+            .iter()
+            .enumerate()
+            .position(|(_, n)| n.parent == Some(index) && side.is_none_or(|s| n.side == s))
+    };
+    match direction {
+        Direction::Right => match node.side {
+            Side::Left => node.parent,
+            Side::Right => child_on(None),
+            Side::Center => child_on(Some(Side::Right)),
+        },
+        Direction::Left => match node.side {
+            Side::Right => node.parent,
+            Side::Left => child_on(None),
+            Side::Center => child_on(Some(Side::Left)),
+        },
+        Direction::Up => layout.nodes[..index]
+            .iter()
+            .rposition(|n| n.depth == node.depth && n.side == node.side),
+        Direction::Down => layout.nodes[index + 1..]
+            .iter()
+            .position(|n| n.depth == node.depth && n.side == node.side)
+            .map(|offset| index + 1 + offset),
+    }
+}
+
+/// 连线接在节点的哪个高度：带框的节点接在中线，下划线式的节点接在下划线上。
+fn anchor_y(node: &Placed) -> f32 {
+    match node.depth {
+        0 | 1 => node.rect.center_y(),
+        _ => node.rect.bottom(),
+    }
+}
+
+/// 折叠标记的圆心（文档坐标）。
+fn badge_center(node: &Placed) -> (f32, f32) {
+    let x = match node.side {
+        Side::Left => node.rect.x - BADGE_GAP,
+        _ => node.rect.right() + BADGE_GAP,
+    };
+    (x, anchor_y(node))
+}
+
+fn branch_colors(layout: &SheetLayout) -> Vec<Color32> {
+    let mut colors: Vec<Color32> = Vec::with_capacity(layout.nodes.len());
+    let mut branch = 0usize;
+    for node in &layout.nodes {
+        let color = match (node.depth, node.parent.and_then(|p| colors.get(p))) {
+            (0, _) | (_, None) => INK,
+            (1, _) => {
+                branch += 1;
+                BRANCH_COLORS[(branch - 1) % BRANCH_COLORS.len()]
+            }
+            (_, Some(parent)) => *parent,
+        };
+        colors.push(color);
+    }
+    colors
+}
+
+impl App {
+    pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
+        let area = ui.available_rect_before_wrap();
+        self.canvas_area = area;
+        let response = ui.allocate_rect(area, Sense::click_and_drag());
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, BACKGROUND);
+        let Some(layout) = self.layout.take() else {
+            return;
+        };
+        let center = area.center();
+
+        self.place_view(&layout, area);
+        let view = self.view;
+        let editable = matches!(self.session.access(), Access::Editable);
+        let pointer = ui
+            .input(|i| i.pointer.interact_pos())
+            .filter(|pos| area.contains(*pos));
+        let hit = pointer.and_then(|pos| hit_node(&layout, view, center, pos));
+        let on_badge = pointer.and_then(|pos| self.hit_badge(&layout, view, center, pos));
+
+        // 滚动平移，捏合或按住 Command 滚动缩放。
+        if response.hovered() {
+            let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
+            self.view.pan += scroll;
+            if (zoom - 1.0).abs() > f32::EPSILON {
+                self.view.zoom_by(zoom, pointer.map(|pos| pos - center));
+            }
+        }
+
+        if response.clicked() || response.secondary_clicked() {
+            self.commit_edit();
+            if let (Some(index), true) = (on_badge, response.clicked()) {
+                if let Some(id) = self.id_of(layout.nodes[index].topic) {
+                    self.run("topic.setFolded", json!({ "topic": id }));
+                }
+            } else {
+                self.selected = hit.and_then(|index| self.id_of(layout.nodes[index].topic));
+            }
+        }
+        if response.double_clicked()
+            && let Some(id) = hit.and_then(|index| self.id_of(layout.nodes[index].topic))
+        {
+            self.start_edit(&id, None);
+        }
+
+        if response.drag_started() {
+            self.commit_edit();
+            // 拖动是在指针移开一小段之后才被认定的，要按按下时的位置判断拖的是谁。
+            let origin = ui
+                .input(|i| i.pointer.press_origin())
+                .and_then(|pos| hit_node(&layout, view, center, pos));
+            self.drag = Some(match origin.or(hit) {
+                Some(node) if node > 0 && editable => Drag::Topic { node, moved: false },
+                _ => Drag::Pan,
+            });
+        }
+        let mut drop = None;
+        match &mut self.drag {
+            Some(Drag::Pan) => self.view.pan += response.drag_delta(),
+            Some(Drag::Topic { node, moved }) => {
+                *moved |= response.drag_delta().length() > 0.0;
+                if *moved && let Some(pos) = pointer {
+                    drop = drop_target(&layout, view, center, pos, *node);
+                }
+            }
+            None => {}
+        }
+        if response.drag_stopped()
+            && let Some(Drag::Topic { node, .. }) = self.drag.take()
+            && let Some(target) = drop.take()
+        {
+            self.move_topic(&layout, node, target);
+        }
+        if !response.dragged() {
+            self.drag = None;
+        }
+
+        response.context_menu(|ui| {
+            let mut chosen = None;
+            let has = self.selected.is_some();
+            for (label, enabled, action) in [
+                ("插入子主题", editable, Action::AddChild),
+                (
+                    "插入同级主题",
+                    editable && has,
+                    Action::AddSibling { before: false },
+                ),
+                ("编辑标题", editable && has, Action::StartEdit),
+                ("折叠或展开", editable && has, Action::ToggleFold),
+                ("删除", editable && has, Action::Delete),
+            ] {
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    chosen = Some(action);
+                    ui.close();
+                }
+            }
+            if let Some(action) = chosen {
+                self.perform(action);
+            }
+        });
+
+        self.paint(ui, &painter, &layout, area, drop);
+        self.title_editor(ui, &layout, center);
+        self.layout = Some(layout);
+    }
+
+    /// 处理「居中」「适应窗口」「把某个主题移进画面」这几种一次性的视图调整。
+    fn place_view(&mut self, layout: &SheetLayout, area: Rect) {
+        if self.view.fit_requested {
+            self.view.fit_requested = false;
+            let bounds = layout.bounds;
+            if bounds.w > 0.0 && bounds.h > 0.0 {
+                let zoom = ((area.width() - 80.0) / bounds.w)
+                    .min((area.height() - 80.0) / bounds.h)
+                    .clamp(MIN_ZOOM, 1.5);
+                self.view.zoom = zoom;
+                self.view.pan =
+                    -Vec2::new(bounds.x + bounds.w / 2.0, bounds.y + bounds.h / 2.0) * zoom;
+            }
+            self.center_root = false;
+        }
+        if self.center_root
+            && let Some(root) = layout.nodes.first()
+        {
+            self.center_root = false;
+            self.view.pan = -Vec2::new(
+                root.rect.x + root.rect.w / 2.0,
+                root.rect.y + root.rect.h / 2.0,
+            ) * self.view.zoom;
+        }
+        if let Some(id) = self.reveal.take()
+            && let Some(key) = self.session.doc().find(&id)
+            && let Some(node) = layout.nodes.iter().find(|n| n.topic == key)
+        {
+            let on_screen = self.view.to_screen(area.center(), node.rect);
+            if !area.shrink(24.0).contains_rect(on_screen) {
+                self.view.pan = -Vec2::new(
+                    node.rect.x + node.rect.w / 2.0,
+                    node.rect.y + node.rect.h / 2.0,
+                ) * self.view.zoom;
+            }
+        }
+    }
+
+    fn has_children(&self, node: &Placed) -> bool {
+        self.session
+            .doc()
+            .topic(node.topic)
+            .is_some_and(|topic| !topic.children().is_empty())
+    }
+
+    fn hit_badge(
+        &self,
+        layout: &SheetLayout,
+        view: View,
+        center: Pos2,
+        pos: Pos2,
+    ) -> Option<usize> {
+        let world = (pos - center - view.pan) / view.zoom;
+        layout.nodes.iter().position(|node| {
+            let (x, y) = badge_center(node);
+            (world.x - x).abs() <= BADGE_RADIUS + 2.0
+                && (world.y - y).abs() <= BADGE_RADIUS + 2.0
+                && self.has_children(node)
+        })
+    }
+
+    fn move_topic(&mut self, layout: &SheetLayout, node: usize, target: Drop) {
+        let id_at = |index: usize| layout.nodes.get(index).and_then(|n| self.id_of(n.topic));
+        let Some(topic) = id_at(node) else { return };
+        let args = match target {
+            Drop::Child(parent) => {
+                id_at(parent).map(|parent| json!({ "topic": topic, "parent": parent }))
+            }
+            Drop::Before(sibling) | Drop::After(sibling) => {
+                let parent = layout
+                    .nodes
+                    .get(sibling)
+                    .and_then(|n| n.parent)
+                    .and_then(id_at);
+                let key = if matches!(target, Drop::Before(_)) {
+                    "before"
+                } else {
+                    "after"
+                };
+                parent.zip(id_at(sibling)).map(
+                    |(parent, sibling)| json!({ "topic": topic, "parent": parent, key: sibling }),
+                )
+            }
+        };
+        if let Some(args) = args {
+            self.run("topic.move", args);
+            self.selected = Some(topic);
+        }
+    }
+
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        layout: &SheetLayout,
+        area: Rect,
+        drop: Option<Drop>,
+    ) {
+        let view = self.view;
+        let center = area.center();
+        let doc = self.session.doc();
+        let colors = branch_colors(layout);
+        let point = |x: f32, y: f32| center + view.pan + Vec2::new(x, y) * view.zoom;
+        let line = (1.5 * view.zoom).clamp(0.6, 3.0);
+        let selected = self.selected_key();
+        let editing = self.editing.as_ref().and_then(|edit| doc.find(&edit.topic));
+        let metrics = Metrics::default();
+
+        for (index, node) in layout.nodes.iter().enumerate() {
+            let Some(parent) = node.parent.and_then(|p| layout.nodes.get(p)) else {
+                continue;
+            };
+            let (x1, x2) = match node.side {
+                Side::Left => (parent.rect.x, node.rect.right()),
+                _ => (parent.rect.right(), node.rect.x),
+            };
+            let (from, to) = (point(x1, anchor_y(parent)), point(x2, anchor_y(node)));
+            // 两端都在画面外同一侧的连线不用画。
+            if !area.intersects(Rect::from_two_pos(from, to).expand(2.0)) {
+                continue;
+            }
+            let mid = (from.x + to.x) / 2.0;
+            painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                [from, Pos2::new(mid, from.y), Pos2::new(mid, to.y), to],
+                false,
+                Color32::TRANSPARENT,
+                Stroke::new(line, colors[index]),
+            ));
+        }
+
+        for (index, node) in layout.nodes.iter().enumerate() {
+            let rect = view.to_screen(center, node.rect);
+            if !area.intersects(rect.expand(24.0 * view.zoom)) {
+                continue;
+            }
+            let color = colors[index];
+            let radius = 8.0 * view.zoom;
+            let text_color = match node.depth {
+                0 => {
+                    painter.rect_filled(rect, radius, INK);
+                    Color32::WHITE
+                }
+                1 => {
+                    painter.rect(
+                        rect,
+                        radius,
+                        Color32::WHITE,
+                        Stroke::new(line, color),
+                        StrokeKind::Inside,
+                    );
+                    INK
+                }
+                _ => {
+                    painter.line_segment(
+                        [rect.left_bottom(), rect.right_bottom()],
+                        Stroke::new(line, color),
+                    );
+                    INK
+                }
+            };
+
+            let font = node.font_size * view.zoom;
+            if font >= 3.0
+                && editing != Some(node.topic)
+                && let Some(topic) = doc.topic(node.topic)
+            {
+                painter.text(
+                    rect.min + Vec2::new(metrics.pad_x, metrics.pad_y) * view.zoom,
+                    egui::Align2::LEFT_TOP,
+                    topic.title_str(),
+                    egui::FontId::proportional(font),
+                    text_color,
+                );
+            }
+
+            if selected == Some(node.topic) {
+                painter.rect_stroke(
+                    rect.expand(3.0),
+                    radius + 3.0,
+                    Stroke::new(2.0, SELECTION),
+                    StrokeKind::Outside,
+                );
+            }
+
+            // 折叠标记：折叠时显示藏起来的数量，展开时只在选中的主题上显示。
+            let folded = node.hidden > 0;
+            if folded || (selected == Some(node.topic) && self.has_children(node)) {
+                let (x, y) = badge_center(node);
+                let at = point(x, y);
+                let r = BADGE_RADIUS * view.zoom;
+                painter.circle(at, r, Color32::WHITE, Stroke::new(line.min(1.5), color));
+                let label = if folded {
+                    node.hidden.to_string()
+                } else {
+                    "−".to_string()
+                };
+                if r >= 4.0 {
+                    painter.text(
+                        at,
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        egui::FontId::proportional(r * 1.2),
+                        color,
+                    );
+                }
+            }
+        }
+
+        if let Some(drop) = drop {
+            let stroke = Stroke::new(2.5, SELECTION);
+            match drop {
+                Drop::Child(index) => {
+                    if let Some(node) = layout.nodes.get(index) {
+                        painter.rect_stroke(
+                            view.to_screen(center, node.rect).expand(4.0),
+                            10.0 * view.zoom,
+                            stroke,
+                            StrokeKind::Outside,
+                        );
+                    }
+                }
+                Drop::Before(index) | Drop::After(index) => {
+                    if let Some(node) = layout.nodes.get(index) {
+                        let rect = view.to_screen(center, node.rect);
+                        let y = if matches!(drop, Drop::Before(_)) {
+                            rect.top() - 5.0
+                        } else {
+                            rect.bottom() + 5.0
+                        };
+                        painter.line_segment(
+                            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+                            stroke,
+                        );
+                    }
+                }
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+    }
+
+    /// 正在编辑标题时，在主题的位置放一个输入框。中文输入法通过它工作。
+    fn title_editor(&mut self, ui: &mut egui::Ui, layout: &SheetLayout, center: Pos2) {
+        let Some(mut edit) = self.editing.take() else {
+            return;
+        };
+        let node = self
+            .session
+            .doc()
+            .find(&edit.topic)
+            .and_then(|key| layout.nodes.iter().find(|n| n.topic == key));
+        let Some(node) = node else {
+            // 主题不在画面上（比如在折叠的分支里），放弃这次编辑。
+            return;
+        };
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let view = self.view;
+        let rect = view.to_screen(center, node.rect);
+        let metrics = Metrics::default();
+
+        // 这几个键要赶在输入框之前拿走。Shift+Enter 留给输入框换行。
+        let (enter, escape, tab) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::Enter),
+                i.consume_key(Modifiers::NONE, Key::Escape),
+                i.consume_key(Modifiers::NONE, Key::Tab),
+            )
+        });
+
+        let width = rect.width().max(140.0 * view.zoom);
+        let editor = egui::TextEdit::multiline(&mut edit.text)
+            .font(egui::FontId::proportional(node.font_size * view.zoom))
+            .desired_rows(1)
+            .desired_width(width)
+            .margin(Vec2::new(metrics.pad_x, metrics.pad_y) * view.zoom)
+            .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+            .lock_focus(true);
+        let place = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));
+        let response = ui.put(place, editor);
+        // 给读屏软件一个名称。
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_label("主题标题"));
+        if edit.focus {
+            response.request_focus();
+            edit.focus = false;
+        }
+        let lost = response.lost_focus();
+        self.editing = Some(edit);
+
+        if escape {
+            self.cancel_edit();
+        } else if tab {
+            self.perform(Action::AddChild);
+        } else if enter || lost {
+            self.commit_edit();
+        }
+    }
+}
+
+fn hit_node(layout: &SheetLayout, view: View, center: Pos2, pos: Pos2) -> Option<usize> {
+    let world = (pos - center - view.pan) / view.zoom;
+    layout.nodes.iter().rposition(|node| {
+        let r = node.rect;
+        world.x >= r.x && world.x <= r.right() && world.y >= r.y && world.y <= r.bottom()
+    })
+}
+
+/// 拖着第 `dragged` 个主题、指针在 `pos` 时会落到哪里。落在自己或自己的子树上无效。
+fn drop_target(
+    layout: &SheetLayout,
+    view: View,
+    center: Pos2,
+    pos: Pos2,
+    dragged: usize,
+) -> Option<Drop> {
+    let target = hit_node(layout, view, center, pos)?;
+    let mut ancestor = Some(target);
+    while let Some(index) = ancestor {
+        if index == dragged {
+            return None;
+        }
+        ancestor = layout.nodes.get(index)?.parent;
+    }
+    let node = layout.nodes.get(target)?;
+    if node.parent.is_none() {
+        return Some(Drop::Child(target));
+    }
+    let world_y = (pos.y - center.y - view.pan.y) / view.zoom;
+    let fraction = (world_y - node.rect.y) / node.rect.h.max(1.0);
+    Some(if fraction < 0.25 {
+        Drop::Before(target)
+    } else if fraction > 0.75 {
+        Drop::After(target)
+    } else {
+        Drop::Child(target)
+    })
+}

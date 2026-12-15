@@ -58,6 +58,20 @@ pub const LAYERS: &[Layer] = &[
         level: 4,
         external: &["serde_json"],
     },
+    Layer {
+        package: "mm-desktop",
+        level: 4,
+        // eframe：窗口、显卡和界面（winit + wgpu + egui）；rfd：系统文件对话框。
+        // 其余三个只在测试里用。
+        external: &[
+            "eframe",
+            "rfd",
+            "serde_json",
+            "egui_kittest",
+            "egui_system_font_provider",
+            "image",
+        ],
+    },
     // 工具
     Layer {
         package: "xtask",
