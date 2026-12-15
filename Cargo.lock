@@ -1779,6 +1779,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mm-style"
+version = "0.1.0"
+dependencies = [
+ "mm-model",
+ "serde_json",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
