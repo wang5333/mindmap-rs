@@ -1,0 +1,14 @@
+[package]
+name = "mm-export"
+description = "导出：把布局结果画成文件"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mm-model.workspace = true
+mm-layout.workspace = true
+
+[lints]
+workspace = true

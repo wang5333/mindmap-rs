@@ -1,0 +1,10 @@
+[package]
+name = "mm-catalog"
+description = "功能清单：对标软件能做的每一件事，以及它对应的命令和验收编号"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

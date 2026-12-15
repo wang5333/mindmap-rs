@@ -1,0 +1,733 @@
+//! 命令注册表。
+//!
+//! 软件能做的每一件事都是这里的一条命令。界面的菜单和快捷键、命令行、Agent
+//! 调用的都是同一条命令。`crates/catalog` 里的功能清单按命令 ID 对照这张表，
+//! 生成 `docs/parity-checklist.md`。
+
+use crate::{CommandError, Session, store};
+use mm_export::svg;
+use mm_format_xmind::Access;
+use mm_layout::{EstimateMeasurer, Metrics, layout_sheet};
+use mm_model::{Op, Slot, TopicKey};
+use serde_json::{Map, Value, json};
+use std::path::Path;
+
+pub type Args = Map<String, Value>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// 只读取，不改变任何东西。
+    Query,
+    /// 修改文档，记入撤销历史。只读文件会拒绝。
+    Edit,
+    /// 撤销或重做。
+    History,
+    /// 读写磁盘或更换当前文档。
+    File,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamKind {
+    /// 主题 ID。
+    Topic,
+    /// 画布 ID，或从 0 开始的序号。
+    Sheet,
+    Text,
+    Bool,
+    /// 非负整数。
+    Index,
+    Path,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ParamSpec {
+    pub name: &'static str,
+    pub kind: ParamKind,
+    pub required: bool,
+    pub doc: &'static str,
+}
+
+#[derive(Clone, Copy)]
+pub struct CommandSpec {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub effect: Effect,
+    pub params: &'static [ParamSpec],
+    pub(crate) run: fn(&mut Session, &Args) -> Result<Value, CommandError>,
+}
+
+impl CommandSpec {
+    /// 多余的参数、缺少的必填参数和类型不对的参数都在执行前拒绝。
+    pub(crate) fn check_args(&self, args: &Args) -> Result<(), CommandError> {
+        for name in args.keys() {
+            if !self.params.iter().any(|p| p.name == name) {
+                let known: Vec<&str> = self.params.iter().map(|p| p.name).collect();
+                return Err(CommandError::BadArgs(format!(
+                    "{} 没有参数 {name}，可用的参数：{}",
+                    self.id,
+                    known.join("、")
+                )));
+            }
+        }
+        for param in self.params {
+            let ok = match (args.get(param.name), param.kind) {
+                (None, _) => !param.required,
+                (Some(Value::String(_)), ParamKind::Topic | ParamKind::Text | ParamKind::Path) => {
+                    true
+                }
+                (Some(Value::String(_)), ParamKind::Sheet) => true,
+                (Some(value), ParamKind::Sheet | ParamKind::Index) => value.as_u64().is_some(),
+                (Some(Value::Bool(_)), ParamKind::Bool) => true,
+                _ => false,
+            };
+            if !ok {
+                return Err(CommandError::BadArgs(format!(
+                    "{} 的参数 {}（{}）{}",
+                    self.id,
+                    param.name,
+                    param.doc,
+                    if args.contains_key(param.name) {
+                        "类型不对"
+                    } else {
+                        "必填"
+                    }
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// 给命令行和 Agent 看的说明。
+    pub fn describe(&self) -> Value {
+        json!({
+            "id": self.id,
+            "title": self.title,
+            "effect": match self.effect {
+                Effect::Query => "query",
+                Effect::Edit => "edit",
+                Effect::History => "history",
+                Effect::File => "file",
+            },
+            "params": self.params.iter().map(|p| json!({
+                "name": p.name,
+                "kind": match p.kind {
+                    ParamKind::Topic => "topic",
+                    ParamKind::Sheet => "sheet",
+                    ParamKind::Text => "text",
+                    ParamKind::Bool => "bool",
+                    ParamKind::Index => "index",
+                    ParamKind::Path => "path",
+                },
+                "required": p.required,
+                "doc": p.doc,
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+pub fn registry() -> &'static [CommandSpec] {
+    REGISTRY
+}
+
+pub fn find(id: &str) -> Option<&'static CommandSpec> {
+    REGISTRY.iter().find(|c| c.id == id)
+}
+
+const fn req(name: &'static str, kind: ParamKind, doc: &'static str) -> ParamSpec {
+    ParamSpec {
+        name,
+        kind,
+        required: true,
+        doc,
+    }
+}
+
+const fn opt(name: &'static str, kind: ParamKind, doc: &'static str) -> ParamSpec {
+    ParamSpec {
+        name,
+        kind,
+        required: false,
+        doc,
+    }
+}
+
+const TOPIC: ParamSpec = req("topic", ParamKind::Topic, "主题 ID");
+const SHEET: ParamSpec = opt("sheet", ParamKind::Sheet, "画布 ID 或序号，默认第一张");
+const DISCARD: ParamSpec = opt("discardChanges", ParamKind::Bool, "放弃未保存的修改");
+const OVERWRITE: ParamSpec = opt("overwrite", ParamKind::Bool, "目标已存在时覆盖");
+
+static REGISTRY: &[CommandSpec] = &[
+    CommandSpec {
+        id: "file.new",
+        title: "新建",
+        effect: Effect::File,
+        params: &[DISCARD],
+        run: file_new,
+    },
+    CommandSpec {
+        id: "file.open",
+        title: "打开",
+        effect: Effect::File,
+        params: &[req("path", ParamKind::Path, "文件路径"), DISCARD],
+        run: file_open,
+    },
+    CommandSpec {
+        id: "file.save",
+        title: "保存",
+        effect: Effect::File,
+        params: &[],
+        run: file_save,
+    },
+    CommandSpec {
+        id: "file.saveAs",
+        title: "另存为",
+        effect: Effect::File,
+        params: &[req("path", ParamKind::Path, "保存位置"), OVERWRITE],
+        run: file_save_as,
+    },
+    CommandSpec {
+        id: "file.export.svg",
+        title: "导出 SVG",
+        effect: Effect::File,
+        params: &[req("path", ParamKind::Path, "保存位置"), SHEET, OVERWRITE],
+        run: file_export_svg,
+    },
+    CommandSpec {
+        id: "edit.undo",
+        title: "撤销",
+        effect: Effect::History,
+        params: &[],
+        run: edit_undo,
+    },
+    CommandSpec {
+        id: "edit.redo",
+        title: "重做",
+        effect: Effect::History,
+        params: &[],
+        run: edit_redo,
+    },
+    CommandSpec {
+        id: "topic.addChild",
+        title: "插入子主题",
+        effect: Effect::Edit,
+        params: &[
+            req("parent", ParamKind::Topic, "父主题 ID"),
+            opt("title", ParamKind::Text, "标题，默认为空"),
+            opt("index", ParamKind::Index, "插入位置，默认排在最后"),
+        ],
+        run: topic_add_child,
+    },
+    CommandSpec {
+        id: "topic.addSibling",
+        title: "插入同级主题",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("title", ParamKind::Text, "标题，默认为空"),
+            opt("before", ParamKind::Bool, "插在前面，默认插在后面"),
+        ],
+        run: topic_add_sibling,
+    },
+    CommandSpec {
+        id: "topic.setTitle",
+        title: "修改标题",
+        effect: Effect::Edit,
+        params: &[TOPIC, req("title", ParamKind::Text, "新标题")],
+        run: topic_set_title,
+    },
+    CommandSpec {
+        id: "topic.delete",
+        title: "删除主题",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_delete,
+    },
+    CommandSpec {
+        id: "topic.move",
+        title: "移动主题",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("parent", ParamKind::Topic, "新的父主题 ID"),
+            opt("before", ParamKind::Topic, "放在这个同级主题之前"),
+            opt("after", ParamKind::Topic, "放在这个同级主题之后"),
+            opt(
+                "index",
+                ParamKind::Index,
+                "取走该主题之后、在新父主题下的位置",
+            ),
+        ],
+        run: topic_move,
+    },
+    CommandSpec {
+        id: "topic.setFolded",
+        title: "折叠或展开",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("folded", ParamKind::Bool, "是否折叠，不填则切换"),
+        ],
+        run: topic_set_folded,
+    },
+    CommandSpec {
+        id: "sheet.add",
+        title: "新建画布",
+        effect: Effect::Edit,
+        params: &[opt("title", ParamKind::Text, "画布名称")],
+        run: sheet_add,
+    },
+    CommandSpec {
+        id: "sheet.rename",
+        title: "重命名画布",
+        effect: Effect::Edit,
+        params: &[
+            req("sheet", ParamKind::Sheet, "画布 ID 或序号"),
+            req("title", ParamKind::Text, "新名称"),
+        ],
+        run: sheet_rename,
+    },
+    CommandSpec {
+        id: "sheet.remove",
+        title: "删除画布",
+        effect: Effect::Edit,
+        params: &[req("sheet", ParamKind::Sheet, "画布 ID 或序号")],
+        run: sheet_remove,
+    },
+    CommandSpec {
+        id: "doc.stats",
+        title: "文档信息",
+        effect: Effect::Query,
+        params: &[],
+        run: doc_stats,
+    },
+    CommandSpec {
+        id: "doc.outline",
+        title: "大纲",
+        effect: Effect::Query,
+        params: &[
+            SHEET,
+            opt("maxDepth", ParamKind::Index, "只列到第几层，中心主题为 0"),
+        ],
+        run: doc_outline,
+    },
+    CommandSpec {
+        id: "doc.search",
+        title: "查找",
+        effect: Effect::Query,
+        params: &[
+            req("text", ParamKind::Text, "要找的文字，不区分大小写"),
+            opt("limit", ParamKind::Index, "最多返回多少条，默认 100"),
+        ],
+        run: doc_search,
+    },
+    CommandSpec {
+        id: "topic.get",
+        title: "主题详情",
+        effect: Effect::Query,
+        params: &[TOPIC],
+        run: topic_get,
+    },
+];
+
+// ---- 参数读取 ----
+
+fn text<'a>(args: &'a Args, name: &str) -> Option<&'a str> {
+    args.get(name).and_then(Value::as_str)
+}
+
+fn flag(args: &Args, name: &str) -> Option<bool> {
+    args.get(name).and_then(Value::as_bool)
+}
+
+fn index(args: &Args, name: &str) -> Option<usize> {
+    args.get(name)
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+}
+
+fn topic(session: &Session, args: &Args, name: &str) -> Result<Option<TopicKey>, CommandError> {
+    match text(args, name) {
+        None => Ok(None),
+        Some(id) => session
+            .doc()
+            .find(id)
+            .map(Some)
+            .ok_or_else(|| CommandError::BadArgs(format!("找不到主题 {id}"))),
+    }
+}
+
+fn required_topic(session: &Session, args: &Args, name: &str) -> Result<TopicKey, CommandError> {
+    topic(session, args, name)?.ok_or_else(|| CommandError::BadArgs(format!("缺少参数 {name}")))
+}
+
+fn sheet(session: &Session, args: &Args) -> Result<usize, CommandError> {
+    let sheets = session.doc().sheets();
+    let found = match args.get("sheet") {
+        None => (!sheets.is_empty()).then_some(0),
+        Some(Value::String(id)) => sheets.iter().position(|s| &s.id == id),
+        Some(other) => other
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n < sheets.len()),
+    };
+    found.ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))
+}
+
+fn position(session: &Session, parent: TopicKey, child: TopicKey) -> Option<usize> {
+    session
+        .doc()
+        .topic(parent)?
+        .children()
+        .iter()
+        .position(|&k| k == child)
+}
+
+fn id_of(session: &Session, key: TopicKey) -> String {
+    session
+        .doc()
+        .topic(key)
+        .map(|t| t.id.clone())
+        .unwrap_or_default()
+}
+
+// ---- 文件 ----
+
+fn file_new(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    if session.is_dirty() && flag(args, "discardChanges") != Some(true) {
+        return Err(CommandError::Unsaved);
+    }
+    session.replace_with(Session::blank());
+    doc_stats(session, &Args::new())
+}
+
+fn file_open(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    if session.is_dirty() && flag(args, "discardChanges") != Some(true) {
+        return Err(CommandError::Unsaved);
+    }
+    let path = text(args, "path").unwrap_or_default();
+    session.replace_with(Session::open(Path::new(path))?);
+    doc_stats(session, &Args::new())
+}
+
+fn file_save(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
+    let Some(path) = session.path().map(Path::to_path_buf) else {
+        return Err(CommandError::BadArgs(
+            "文档还没有保存位置，请用 file.saveAs".into(),
+        ));
+    };
+    let written = session.save_to(&path, true)?;
+    Ok(json!({ "path": path.display().to_string(), "written": written }))
+}
+
+fn file_save_as(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let path = Path::new(text(args, "path").unwrap_or_default());
+    let written = session.save_to(path, flag(args, "overwrite") == Some(true))?;
+    Ok(json!({ "path": path.display().to_string(), "written": written }))
+}
+
+fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let path = Path::new(text(args, "path").unwrap_or_default());
+    if path.exists() && flag(args, "overwrite") != Some(true) {
+        return Err(CommandError::BadArgs(format!(
+            "{} 已存在；确认覆盖请加 overwrite: true",
+            path.display()
+        )));
+    }
+    let sheet = sheet(session, args)?;
+    let layout = layout_sheet(session.doc(), sheet, &EstimateMeasurer, &Metrics::default())
+        .ok_or_else(|| CommandError::Internal("画布无法排版".into()))?;
+    store::write_atomic(path, svg(session.doc(), &layout).as_bytes())?;
+    Ok(json!({
+        "path": path.display().to_string(),
+        "topics": layout.nodes.len(),
+        "width": layout.bounds.w,
+        "height": layout.bounds.h,
+        // 以下两项不为空时，画面和原版会有出入。
+        "unsupportedStructure": layout.unsupported_structure,
+        "skippedTopics": layout.skipped_aux,
+    }))
+}
+
+// ---- 撤销重做 ----
+
+fn edit_undo(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
+    Ok(json!({ "undone": session.undo()? }))
+}
+
+fn edit_redo(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
+    Ok(json!({ "redone": session.redo()? }))
+}
+
+// ---- 主题 ----
+
+fn topic_add_child(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let parent = required_topic(session, args, "parent")?;
+    let node = session.doc().topic(parent);
+    let len = node.map_or(0, |t| t.children().len());
+    let folded = node.is_some_and(|t| t.folded);
+    let (key, id) = session.new_topic(text(args, "title").unwrap_or_default().to_string())?;
+    session.apply(Op::Attach {
+        topic: key,
+        parent,
+        index: index(args, "index").unwrap_or(len),
+    })?;
+    if folded {
+        // 往折叠的主题里加子主题时展开它，否则新主题看不见。
+        session.apply(Op::SetFolded {
+            topic: parent,
+            folded: false,
+        })?;
+    }
+    Ok(json!({ "id": id }))
+}
+
+fn topic_add_sibling(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let anchor = required_topic(session, args, "topic")?;
+    let node = session
+        .doc()
+        .topic(anchor)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let parent = node.parent().ok_or_else(|| {
+        CommandError::BadArgs("中心主题没有同级主题，请改用 topic.addChild".into())
+    })?;
+    if node.slot() != &Slot::Attached {
+        return Err(mm_model::ModelError::NotAttached.into());
+    }
+    let at = position(session, parent, anchor)
+        .ok_or_else(|| CommandError::Internal("主题不在父主题的子项里".into()))?;
+    let (key, id) = session.new_topic(text(args, "title").unwrap_or_default().to_string())?;
+    session.apply(Op::Attach {
+        topic: key,
+        parent,
+        index: at + usize::from(flag(args, "before") != Some(true)),
+    })?;
+    Ok(json!({ "id": id }))
+}
+
+fn topic_set_title(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    session.apply(Op::SetTitle {
+        topic: key,
+        title: text(args, "title").map(str::to_string),
+    })?;
+    Ok(Value::Null)
+}
+
+fn topic_delete(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let removed = session.doc().walk(key).count();
+    session.apply(Op::Detach { topic: key })?;
+    Ok(json!({ "removed": removed }))
+}
+
+fn topic_move(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let parent = required_topic(session, args, "parent")?;
+    let before = topic(session, args, "before")?;
+    let after = topic(session, args, "after")?;
+    let explicit = index(args, "index");
+    if usize::from(before.is_some())
+        + usize::from(after.is_some())
+        + usize::from(explicit.is_some())
+        > 1
+    {
+        return Err(CommandError::BadArgs(
+            "before、after、index 只能填一个".into(),
+        ));
+    }
+
+    // 位置按「先把主题取走，再放回去」计算，所以同一个父主题下要扣掉它自己。
+    let current = position(session, parent, key);
+    let target = match before.or(after) {
+        Some(sibling) if sibling == key => {
+            return Err(CommandError::BadArgs("不能相对主题自己定位".into()));
+        }
+        Some(sibling) => {
+            let at = position(session, parent, sibling).ok_or_else(|| {
+                CommandError::BadArgs("before / after 指定的主题不是新父主题的子主题".into())
+            })?;
+            let at = at - usize::from(current.is_some_and(|c| c < at));
+            at + usize::from(after.is_some())
+        }
+        None => match explicit {
+            Some(at) => at,
+            None => {
+                let len = session
+                    .doc()
+                    .topic(parent)
+                    .map_or(0, |t| t.children().len());
+                len - usize::from(current.is_some())
+            }
+        },
+    };
+    session.apply(Op::Move {
+        topic: key,
+        parent,
+        index: target,
+    })?;
+    Ok(json!({ "index": target }))
+}
+
+fn topic_set_folded(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let current = session.doc().topic(key).is_some_and(|t| t.folded);
+    let folded = flag(args, "folded").unwrap_or(!current);
+    if folded != current {
+        session.apply(Op::SetFolded { topic: key, folded })?;
+    }
+    Ok(json!({ "folded": folded }))
+}
+
+// ---- 画布 ----
+
+fn sheet_add(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let count = session.doc().sheets().len();
+    let title = match text(args, "title") {
+        Some(title) => title.to_string(),
+        None => format!("画布 {}", count + 1),
+    };
+    let sheet = session.new_sheet(title)?;
+    let (id, root) = (sheet.id.clone(), id_of(session, sheet.root));
+    session.apply(Op::InsertSheet {
+        index: count,
+        sheet: Box::new(sheet),
+    })?;
+    Ok(json!({ "id": id, "rootTopic": root }))
+}
+
+fn sheet_rename(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet = sheet(session, args)?;
+    session.apply(Op::SetSheetTitle {
+        sheet,
+        title: text(args, "title").map(str::to_string),
+    })?;
+    Ok(Value::Null)
+}
+
+fn sheet_remove(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    session.apply(Op::RemoveSheet { index })?;
+    Ok(Value::Null)
+}
+
+// ---- 查询 ----
+
+fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
+    let doc = session.doc();
+    let sheets: Vec<Value> = doc
+        .sheets()
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "title": s.title,
+                "rootTopic": id_of(session, s.root),
+                "topics": doc.walk(s.root).count(),
+            })
+        })
+        .collect();
+    let (access, reason) = match session.access() {
+        Access::Editable => ("editable", None),
+        Access::ReadOnly(reason) => ("readOnly", Some(reason.as_str())),
+    };
+    Ok(json!({
+        "path": session.path().map(|p| p.display().to_string()),
+        "access": access,
+        "readOnlyReason": reason,
+        "readable": session.is_readable(),
+        "dirty": session.is_dirty(),
+        "canUndo": session.can_undo(),
+        "canRedo": session.can_redo(),
+        "topics": doc.live_count(),
+        "sheets": sheets,
+        "notices": session.diagnostics().iter().map(|d| json!({
+            "code": d.code,
+            "message": d.message,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+fn doc_outline(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let doc = session.doc();
+    let root = doc.sheets()[sheet(session, args)?].root;
+    let max_depth = index(args, "maxDepth").unwrap_or(usize::MAX);
+    let mut rows = Vec::new();
+    let mut stack = vec![(root, 0usize, None::<&str>)];
+    while let Some((key, depth, kind)) = stack.pop() {
+        let Some(node) = doc.topic(key) else { continue };
+        let mut row = json!({
+            "id": node.id,
+            "title": node.title,
+            "depth": depth,
+            "children": node.children().len(),
+        });
+        if let Some(fields) = row.as_object_mut() {
+            if node.folded {
+                fields.insert("folded".into(), Value::Bool(true));
+            }
+            if let Some(kind) = kind {
+                fields.insert("kind".into(), Value::String(kind.into()));
+            }
+        }
+        rows.push(row);
+        if depth < max_depth {
+            for group in node.aux().iter().rev() {
+                for &child in group.items.iter().rev() {
+                    stack.push((child, depth + 1, Some(group.kind.as_str())));
+                }
+            }
+            for &child in node.children().iter().rev() {
+                stack.push((child, depth + 1, None));
+            }
+        }
+    }
+    Ok(Value::Array(rows))
+}
+
+fn doc_search(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let doc = session.doc();
+    let needle = text(args, "text").unwrap_or_default().to_lowercase();
+    let limit = index(args, "limit").unwrap_or(100);
+    let mut hits = Vec::new();
+    'sheets: for sheet in doc.sheets() {
+        for key in doc.walk(sheet.root) {
+            let Some(node) = doc.topic(key) else { continue };
+            if node.title_str().to_lowercase().contains(&needle) {
+                if hits.len() >= limit {
+                    break 'sheets;
+                }
+                hits.push(json!({ "id": node.id, "title": node.title, "sheet": sheet.id }));
+            }
+        }
+    }
+    Ok(Value::Array(hits))
+}
+
+fn topic_get(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let doc = session.doc();
+    let node = doc.topic(key).ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let ids =
+        |keys: &[TopicKey]| -> Vec<String> { keys.iter().map(|&k| id_of(session, k)).collect() };
+    Ok(json!({
+        "id": node.id,
+        "title": node.title,
+        "parent": node.parent().map(|p| id_of(session, p)),
+        "kind": match node.slot() {
+            Slot::Attached => "attached",
+            Slot::Aux(kind) => kind.as_str(),
+        },
+        "children": ids(node.children()),
+        "other": node.aux().iter().map(|g| json!({
+            "kind": g.kind,
+            "topics": ids(&g.items),
+        })).collect::<Vec<_>>(),
+        "sheet": doc.sheet_of(key).and_then(|i| doc.sheets().get(i)).map(|s| s.id.clone()),
+        "folded": node.folded,
+        "structure": node.structure,
+        // 本软件还不认识、但会原样保留的字段。
+        "preservedFields": node.extra.keys().collect::<Vec<_>>(),
+        "childOrderLocked": node.order_locked,
+        "referenced": node.pinned,
+    }))
+}

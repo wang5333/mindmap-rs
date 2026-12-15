@@ -1,0 +1,28 @@
+{
+  "files": [
+    {
+      "path": "synthetic/plan-7-sheets.xmind",
+      "sha256": "c89459d804d32d57e5bb3679bc0a198ea2984eca7c8e84300341de47b2d9907a",
+      "origin": "synthetic",
+      "made_by": "tools/plan-map 0.1.0",
+      "expect": "roundtrip",
+      "note": "七张画布的规划导图，由本项目的 plan-map 工具生成，不是原版写出的文件"
+    },
+    {
+      "path": "synthetic/unknown-fields.xmind",
+      "sha256": "a93c91649ba7b9ff788ffabd6515c5793ae2040a53f8cfd581c96ad90d5776e8",
+      "origin": "synthetic",
+      "made_by": "corpus/synthetic/make_fixtures.py",
+      "expect": "roundtrip",
+      "note": "手工构造：缩略图、图片资源、标记、备注、自由主题、概要、关系线、主题链接和各种写法的数字。字段名取自公开资料，未经原版确认"
+    },
+    {
+      "path": "synthetic/legacy-xml-only.xmind",
+      "sha256": "6e857dc9fc0f2a96b61ea0a74b385584080c350f1f568dbfa73edbca853fed23",
+      "origin": "synthetic",
+      "made_by": "corpus/synthetic/make_fixtures.py",
+      "expect": "readonly",
+      "note": "手工构造：只有 content.xml 的早期格式，应当只读打开"
+    }
+  ]
+}

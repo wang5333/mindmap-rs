@@ -1,0 +1,19 @@
+[package]
+name = "mm-cli"
+description = "无界面入口：查看、检查往返、执行命令"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mm"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+mm-format-xmind.workspace = true
+mm-session.workspace = true
+
+[lints]
+workspace = true

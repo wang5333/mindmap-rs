@@ -1,0 +1,665 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use mm_session::{Access, CommandError, Session, commands};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+fn run(session: &mut Session, id: &str, args: Value) -> Result<Value, CommandError> {
+    let Value::Object(map) = args else {
+        panic!("参数必须是 JSON 对象")
+    };
+    session.run(id, &map)
+}
+
+fn ok(session: &mut Session, id: &str, args: Value) -> Value {
+    run(session, id, args).unwrap_or_else(|e| panic!("{id} 失败：{e}"))
+}
+
+/// 按标题找主题，要求整份文档里只有一个。
+fn id(session: &mut Session, title: &str) -> String {
+    let hits = ok(session, "doc.search", json!({ "text": title }));
+    let exact: Vec<&Value> = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["title"] == title)
+        .collect();
+    assert_eq!(exact.len(), 1, "标题「{title}」应只有一个");
+    exact[0]["id"].as_str().unwrap().to_string()
+}
+
+fn root(session: &mut Session, sheet: usize) -> String {
+    ok(session, "doc.stats", json!({}))["sheets"][sheet]["rootTopic"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn add(session: &mut Session, parent: &str, title: &str) -> String {
+    ok(
+        session,
+        "topic.addChild",
+        json!({ "parent": parent, "title": title }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// 把一张画布画成缩进文本，方便整体比较。
+fn tree(session: &mut Session, sheet: usize) -> String {
+    ok(session, "doc.outline", json!({ "sheet": sheet }))
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            format!(
+                "{}{}",
+                "  ".repeat(row["depth"].as_u64().unwrap() as usize),
+                row["title"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("mm-session-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic")
+        .join(name)
+}
+
+/// docs/roundtrip.md 的样本 01：两张画布，合计 12 个主题。
+fn launch_plan() -> Session {
+    let mut s = Session::blank_seeded(7);
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": r, "title": "发布会" }),
+    );
+    ok(
+        &mut s,
+        "sheet.rename",
+        json!({ "sheet": 0, "title": "筹备" }),
+    );
+    let content = add(&mut s, &r, "内容");
+    let script = add(&mut s, &content, "讲稿");
+    add(&mut s, &script, "第二版");
+    add(&mut s, &content, "演示");
+    let venue = add(&mut s, &r, "场地");
+    add(&mut s, &venue, "投影");
+    add(&mut s, &r, "确认");
+
+    let duty = ok(&mut s, "sheet.add", json!({ "title": "值班" }));
+    let r2 = duty["rootTopic"].as_str().unwrap().to_string();
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": r2, "title": "现场值班" }),
+    );
+    for title in ["上午", "下午", "确认"] {
+        add(&mut s, &r2, title);
+    }
+    s
+}
+
+const PLAN_SHEET_1: &str =
+    "发布会\n  内容\n    讲稿\n      第二版\n    演示\n  场地\n    投影\n  确认";
+
+#[test]
+fn building_a_map_from_the_keyboard_commands() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    let first = add(&mut s, &r, "一");
+    // Enter：在后面加同级；带 before 时加在前面。
+    ok(
+        &mut s,
+        "topic.addSibling",
+        json!({ "topic": first, "title": "二" }),
+    );
+    ok(
+        &mut s,
+        "topic.addSibling",
+        json!({ "topic": first, "title": "零", "before": true }),
+    );
+    // Tab：加子主题，默认排在最后；index 可以指定位置。
+    add(&mut s, &first, "一.2");
+    ok(
+        &mut s,
+        "topic.addChild",
+        json!({ "parent": first, "title": "一.1", "index": 0 }),
+    );
+
+    assert_eq!(
+        tree(&mut s, 0),
+        "中心主题\n  零\n  一\n    一.1\n    一.2\n  二"
+    );
+    assert!(matches!(
+        run(&mut s, "topic.addSibling", json!({ "topic": r })),
+        Err(CommandError::BadArgs(_))
+    ));
+}
+
+#[test]
+fn launch_plan_survives_edit_move_undo_redo_and_two_saves() {
+    let dir = TempDir::new("plan");
+    let mut s = launch_plan();
+    assert_eq!(ok(&mut s, "doc.stats", json!({}))["topics"], 12);
+    assert_eq!(tree(&mut s, 0), PLAN_SHEET_1);
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": dir.path("01.xmind") }),
+    );
+
+    // 另一端打开，改标题（中文、符号、表情混排）。
+    let mut s = Session::open(dir.path("01.xmind").as_ref()).unwrap();
+    assert_eq!(s.access(), &Access::Editable);
+    let v2 = id(&mut s, "第二版");
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": v2, "title": "第三版 · 上海 🧭" }),
+    );
+    assert_eq!(
+        ok(&mut s, "doc.stats", json!({}))["topics"],
+        12,
+        "改标题不新增主题"
+    );
+
+    // 把「讲稿」连同子树移到「场地」下，放在「投影」之后。
+    let (script, venue, projector) = (id(&mut s, "讲稿"), id(&mut s, "场地"), id(&mut s, "投影"));
+    ok(
+        &mut s,
+        "topic.move",
+        json!({ "topic": script, "parent": venue, "after": projector }),
+    );
+    let moved =
+        "发布会\n  内容\n    演示\n  场地\n    投影\n    讲稿\n      第三版 · 上海 🧭\n  确认";
+    assert_eq!(tree(&mut s, 0), moved);
+    assert_eq!(id(&mut s, "讲稿"), script, "移动后 ID 不变");
+
+    // 撤销只还原移动，标题仍是新的；重做后位置正确。
+    assert_eq!(ok(&mut s, "edit.undo", json!({}))["undone"], "移动主题");
+    assert_eq!(
+        tree(&mut s, 0),
+        PLAN_SHEET_1.replace("第二版", "第三版 · 上海 🧭")
+    );
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(tree(&mut s, 0), moved);
+
+    // 两张画布各有一个「确认」，只改第二张里的那个。
+    let confirm = ok(&mut s, "doc.outline", json!({ "sheet": 1 }))[3]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": confirm, "title": "已确认" }),
+    );
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": dir.path("02.xmind") }),
+    );
+
+    let mut s = Session::open(dir.path("02.xmind").as_ref()).unwrap();
+    assert_eq!(tree(&mut s, 0), moved);
+    assert_eq!(tree(&mut s, 1), "现场值班\n  上午\n  下午\n  已确认");
+    assert_eq!(ok(&mut s, "doc.stats", json!({}))["topics"], 12);
+    let sheets = ok(&mut s, "doc.stats", json!({}));
+    assert_eq!(sheets["sheets"][0]["title"], "筹备");
+    assert_eq!(sheets["sheets"][1]["title"], "值班");
+}
+
+#[test]
+fn refused_command_changes_nothing_and_adds_no_history() {
+    let mut s = launch_plan();
+    let before = tree(&mut s, 0);
+    let (content, script) = (id(&mut s, "内容"), id(&mut s, "讲稿"));
+    let depth = {
+        let mut n = 0;
+        while s.can_undo() {
+            ok(&mut s, "edit.undo", json!({}));
+            n += 1;
+        }
+        for _ in 0..n {
+            ok(&mut s, "edit.redo", json!({}));
+        }
+        n
+    };
+
+    let refused = run(
+        &mut s,
+        "topic.move",
+        json!({ "topic": content, "parent": script }),
+    );
+    assert_eq!(refused.unwrap_err().code(), "refused");
+    let central = root(&mut s, 0);
+    assert_eq!(
+        run(&mut s, "topic.delete", json!({ "topic": central }))
+            .unwrap_err()
+            .code(),
+        "refused"
+    );
+    assert_eq!(tree(&mut s, 0), before);
+
+    let mut undone = 0;
+    while s.can_undo() {
+        ok(&mut s, "edit.undo", json!({}));
+        undone += 1;
+    }
+    assert_eq!(undone, depth, "被拒绝的命令不进入撤销历史");
+}
+
+#[test]
+fn delete_and_fold_are_undone_as_whole_commands() {
+    let mut s = launch_plan();
+    let content = id(&mut s, "内容");
+    assert_eq!(
+        ok(&mut s, "topic.delete", json!({ "topic": content }))["removed"],
+        4
+    );
+    assert_eq!(tree(&mut s, 0), "发布会\n  场地\n    投影\n  确认");
+    assert!(matches!(
+        run(&mut s, "topic.get", json!({ "topic": content })),
+        Err(CommandError::BadArgs(_))
+    ));
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(tree(&mut s, 0), PLAN_SHEET_1);
+
+    // 不填 folded 时切换；往折叠的主题里加子主题会展开它，一次撤销同时还原两件事。
+    assert_eq!(
+        ok(&mut s, "topic.setFolded", json!({ "topic": content }))["folded"],
+        true
+    );
+    add(&mut s, &content, "新增");
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({ "topic": content }))["folded"],
+        false
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    let info = ok(&mut s, "topic.get", json!({ "topic": content }));
+    assert_eq!(info["folded"], true);
+    assert_eq!(info["children"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn move_accepts_before_after_index_and_defaults_to_the_end() {
+    let mut s = Session::blank_seeded(3);
+    let r = root(&mut s, 0);
+    let ids: Vec<String> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|t| add(&mut s, &r, t))
+        .collect();
+    let order = |s: &mut Session| {
+        tree(s, 0)
+            .replace("中心主题\n", "")
+            .replace(['\n', ' '], "")
+    };
+
+    ok(
+        &mut s,
+        "topic.move",
+        json!({ "topic": ids[0], "parent": r, "after": ids[2] }),
+    );
+    assert_eq!(order(&mut s), "bcad");
+    ok(
+        &mut s,
+        "topic.move",
+        json!({ "topic": ids[3], "parent": r, "before": ids[1] }),
+    );
+    assert_eq!(order(&mut s), "dbca");
+    ok(
+        &mut s,
+        "topic.move",
+        json!({ "topic": ids[3], "parent": r }),
+    );
+    assert_eq!(order(&mut s), "bcad");
+    ok(
+        &mut s,
+        "topic.move",
+        json!({ "topic": ids[3], "parent": r, "index": 0 }),
+    );
+    assert_eq!(order(&mut s), "dbca");
+
+    for bad in [
+        json!({ "topic": ids[0], "parent": r, "before": ids[1], "index": 0 }),
+        json!({ "topic": ids[0], "parent": r, "before": ids[0] }),
+        json!({ "topic": ids[0], "parent": ids[1], "after": ids[2] }),
+    ] {
+        assert!(matches!(
+            run(&mut s, "topic.move", bad),
+            Err(CommandError::BadArgs(_))
+        ));
+    }
+    assert_eq!(order(&mut s), "dbca");
+}
+
+#[test]
+fn sheets_can_be_added_renamed_removed_and_undone() {
+    let mut s = Session::blank_seeded(4);
+    let second = ok(&mut s, "sheet.add", json!({}));
+    assert_eq!(
+        ok(&mut s, "doc.stats", json!({}))["sheets"][1]["title"],
+        "画布 2"
+    );
+    ok(
+        &mut s,
+        "sheet.rename",
+        json!({ "sheet": second["id"], "title": "值班" }),
+    );
+    ok(&mut s, "sheet.remove", json!({ "sheet": 0 }));
+    assert_eq!(
+        ok(&mut s, "doc.stats", json!({}))["sheets"][0]["title"],
+        "值班"
+    );
+    assert_eq!(
+        run(&mut s, "sheet.remove", json!({ "sheet": 0 }))
+            .unwrap_err()
+            .code(),
+        "refused",
+        "最后一张画布不能删"
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    let stats = ok(&mut s, "doc.stats", json!({}));
+    assert_eq!(stats["sheets"].as_array().unwrap().len(), 2);
+    assert_eq!(stats["sheets"][0]["title"], "画布 1");
+}
+
+#[test]
+fn arguments_are_validated_before_anything_runs() {
+    let mut s = Session::blank_seeded(5);
+    let r = root(&mut s, 0);
+    for (command, args) in [
+        ("topic.setTitle", json!({ "topic": r })),
+        ("topic.setTitle", json!({ "topic": r, "title": 5 })),
+        (
+            "topic.setTitle",
+            json!({ "topic": r, "title": "x", "extra": 1 }),
+        ),
+        ("topic.setTitle", json!({ "topic": "不存在", "title": "x" })),
+        ("topic.addChild", json!({ "parent": r, "index": -1 })),
+        ("doc.outline", json!({ "sheet": 9 })),
+    ] {
+        let error = run(&mut s, command, args.clone()).unwrap_err();
+        assert_eq!(error.code(), "bad-args", "{command} {args}");
+    }
+    assert_eq!(
+        run(&mut s, "topic.fly", json!({})).unwrap_err().code(),
+        "unknown-command"
+    );
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn unchanged_file_is_saved_byte_for_byte_even_after_edit_and_undo() {
+    let dir = TempDir::new("verbatim");
+    let source = fixture("unknown-fields.xmind");
+    let original = std::fs::read(&source).unwrap();
+    let mut s = Session::open(&source).unwrap();
+
+    let c = id(&mut s, "投影");
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": c, "title": "临时改一下" }),
+    );
+    assert!(s.is_dirty());
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(!s.is_dirty(), "撤销回原状后不算有修改");
+
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": dir.path("copy.xmind") }),
+    );
+    assert_eq!(std::fs::read(dir.path("copy.xmind")).unwrap(), original);
+}
+
+#[test]
+fn read_only_file_refuses_edits_but_can_be_copied() {
+    let dir = TempDir::new("readonly");
+    let source = fixture("legacy-xml-only.xmind");
+    let mut s = Session::open(&source).unwrap();
+    assert!(matches!(s.access(), Access::ReadOnly(_)));
+    assert_eq!(ok(&mut s, "doc.stats", json!({}))["readable"], false);
+
+    assert_eq!(
+        run(&mut s, "sheet.add", json!({})).unwrap_err().code(),
+        "read-only"
+    );
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": dir.path("copy.xmind") }),
+    );
+    assert_eq!(
+        std::fs::read(dir.path("copy.xmind")).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+}
+
+#[test]
+fn protected_structures_are_refused_with_an_explanation() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let notices = ok(&mut s, "doc.stats", json!({}))["notices"].to_string();
+    for code in ["pinned", "order-locked", "aux-topics"] {
+        assert!(notices.contains(code), "打开时应提示 {code}");
+    }
+
+    let venue = id(&mut s, "场地");
+    let refused = run(
+        &mut s,
+        "topic.addChild",
+        json!({ "parent": venue, "title": "灯光" }),
+    );
+    assert!(refused.unwrap_err().to_string().contains("概要"));
+
+    let demo = id(&mut s, "演示");
+    let refused = run(&mut s, "topic.delete", json!({ "topic": demo }));
+    assert!(refused.unwrap_err().to_string().contains("关系线"));
+    assert!(!s.is_dirty());
+
+    let info = ok(&mut s, "topic.get", json!({ "topic": demo }));
+    assert_eq!(info["referenced"], true);
+    assert_eq!(info["preservedFields"], json!(["image"]));
+}
+
+#[test]
+fn save_detects_a_file_changed_behind_our_back() {
+    let dir = TempDir::new("conflict");
+    let path = dir.path("shared.xmind");
+    let mut s = launch_plan();
+    ok(&mut s, "file.saveAs", json!({ "path": path }));
+    assert_eq!(
+        ok(&mut s, "file.save", json!({}))["written"],
+        false,
+        "没有改动时不重写"
+    );
+
+    // 另一个程序改了同一个文件。
+    let mut other = Session::open(path.as_ref()).unwrap();
+    let confirm = ok(&mut other, "doc.outline", json!({ "sheet": 1 }))[3]["id"].clone();
+    ok(
+        &mut other,
+        "topic.setTitle",
+        json!({ "topic": confirm, "title": "对方的修改" }),
+    );
+    ok(&mut other, "file.save", json!({}));
+    let theirs = std::fs::read(&path).unwrap();
+
+    let venue = id(&mut s, "场地");
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": venue, "title": "我的修改" }),
+    );
+    assert_eq!(
+        run(&mut s, "file.save", json!({})).unwrap_err().code(),
+        "conflict"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        theirs,
+        "对方的版本没有被覆盖"
+    );
+    assert!(s.is_dirty(), "我的修改还在，可以另存");
+
+    assert_eq!(
+        run(&mut s, "file.saveAs", json!({ "path": path }))
+            .unwrap_err()
+            .code(),
+        "conflict"
+    );
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": dir.path("mine.xmind") }),
+    );
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn save_as_does_not_overwrite_another_file_unless_told_to() {
+    let dir = TempDir::new("overwrite");
+    let path = dir.path("exists.xmind");
+    std::fs::write(&path, b"someone else's file").unwrap();
+    let mut s = launch_plan();
+
+    assert_eq!(
+        run(&mut s, "file.saveAs", json!({ "path": path }))
+            .unwrap_err()
+            .code(),
+        "bad-args"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"someone else's file");
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": path, "overwrite": true }),
+    );
+    assert_eq!(Session::open(path.as_ref()).unwrap().doc().live_count(), 12);
+    let leftovers: Vec<_> = std::fs::read_dir(&dir.0).unwrap().collect();
+    assert_eq!(leftovers.len(), 1, "保存后不留临时文件");
+}
+
+#[test]
+fn new_and_open_ask_before_dropping_unsaved_changes() {
+    let dir = TempDir::new("unsaved");
+    let mut s = launch_plan();
+    assert_eq!(
+        run(&mut s, "file.new", json!({})).unwrap_err().code(),
+        "unsaved"
+    );
+    let source = fixture("plan-7-sheets.xmind").display().to_string();
+    assert_eq!(
+        run(&mut s, "file.open", json!({ "path": source }))
+            .unwrap_err()
+            .code(),
+        "unsaved"
+    );
+    assert_eq!(tree(&mut s, 0), PLAN_SHEET_1);
+
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": dir.path("saved.xmind") }),
+    );
+    let opened = ok(&mut s, "file.open", json!({ "path": source }));
+    assert_eq!(opened["sheets"].as_array().unwrap().len(), 7);
+
+    let central = root(&mut s, 0);
+    add(&mut s, &central, "改动");
+    let fresh = ok(&mut s, "file.new", json!({ "discardChanges": true }));
+    assert_eq!(fresh["topics"], 1);
+    assert_eq!(fresh["path"], Value::Null);
+}
+
+#[test]
+fn svg_export_draws_every_visible_topic() {
+    let dir = TempDir::new("svg");
+    let mut s = launch_plan();
+    ok(
+        &mut s,
+        "file.saveAs",
+        json!({ "path": dir.path("plan.xmind") }),
+    );
+    let path = dir.path("plan.svg");
+    let result = ok(&mut s, "file.export.svg", json!({ "path": path }));
+    assert_eq!(result["topics"], 8);
+    assert_eq!(result["unsupportedStructure"], Value::Null);
+
+    let image = std::fs::read_to_string(&path).unwrap();
+    assert!(image.starts_with("<svg"));
+    assert!(image.contains("发布会") && image.contains("第二版"));
+    assert_eq!(
+        run(&mut s, "file.export.svg", json!({ "path": path }))
+            .unwrap_err()
+            .code(),
+        "bad-args",
+        "不悄悄覆盖已有文件"
+    );
+    assert!(!s.is_dirty(), "导出不算修改文档");
+}
+
+#[test]
+fn search_is_case_insensitive_and_spans_sheets() {
+    let mut s = launch_plan();
+    let hits = ok(&mut s, "doc.search", json!({ "text": "确认" }));
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+    assert_ne!(hits[0]["sheet"], hits[1]["sheet"]);
+
+    let r = root(&mut s, 0);
+    add(&mut s, &r, "Roadmap Q3");
+    assert_eq!(
+        ok(&mut s, "doc.search", json!({ "text": "roadmap" }))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        ok(&mut s, "doc.search", json!({ "text": "", "limit": 3 }))
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn every_command_describes_itself() {
+    let mut seen = std::collections::HashSet::new();
+    for command in commands::registry() {
+        assert!(seen.insert(command.id), "命令 ID 重复：{}", command.id);
+        let about = command.describe();
+        assert_eq!(about["id"], command.id);
+        assert!(!command.title.is_empty());
+        for param in about["params"].as_array().unwrap() {
+            assert!(!param["doc"].as_str().unwrap().is_empty());
+        }
+    }
+}

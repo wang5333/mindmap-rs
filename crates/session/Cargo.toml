@@ -1,0 +1,21 @@
+[package]
+name = "mm-session"
+description = "编辑会话：命令注册表、事务、撤销重做、安全保存"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+mm-model.workspace = true
+mm-format-xmind.workspace = true
+mm-layout.workspace = true
+mm-export.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

@@ -1,0 +1,49 @@
+//! 工程检查工具。用法：`cargo xtask <子命令>`。
+
+mod corpus;
+mod gate;
+mod layers;
+mod parity;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+const USAGE: &str = "\
+cargo xtask <子命令>
+
+  gate              提交前的总检查：格式、Clippy、测试、分层、清单、样本库
+  layers            检查 crate 之间的依赖方向和第三方依赖白名单
+  parity [--check]  生成 docs/parity-checklist.md；--check 只检查它是否过期
+  corpus            核对样本库清单里每个文件的摘要
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let root = workspace_root();
+    let outcome = match args.first().map(String::as_str) {
+        Some("gate") => gate::run(&root),
+        Some("layers") => layers::run(&root),
+        Some("parity") => parity::run(&root, args.iter().any(|a| a == "--check")),
+        Some("corpus") => corpus::run(&root),
+        _ => {
+            print!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("✗ {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}

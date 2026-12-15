@@ -1,0 +1,17 @@
+[package]
+name = "mm-layout"
+description = "自动布局：量尺寸、排位置，不依赖窗口和显卡"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mm-model.workspace = true
+
+[lints]
+workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

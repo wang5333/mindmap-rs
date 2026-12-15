@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+# plan-map 是规划阶段的独立小工具，有自己的锁文件，不属于产品工作区。
+exclude = ["tools/plan-map"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# 新增第三方依赖要同时登记到 xtask/src/layers.rs 的白名单，否则 `cargo xtask layers` 不通过。
+[workspace.dependencies]
+serde = "1"
+# preserve_order：不认识的字段保持原顺序；arbitrary_precision：数字不经过浮点数转换，不丢精度；
+# unbounded_depth：深树在专用大栈线程里解析。
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"] }
+zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+sha2 = "0.10"
+
+mm-model = { path = "crates/model" }
+mm-catalog = { path = "crates/catalog" }
+mm-format-xmind = { path = "crates/format-xmind" }
+mm-layout = { path = "crates/layout" }
+mm-export = { path = "crates/export" }
+mm-session = { path = "crates/session" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

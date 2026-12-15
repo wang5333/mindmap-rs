@@ -1,0 +1,17 @@
+[package]
+name = "xtask"
+description = "工程检查：分层、功能对照清单、样本库、总闸门"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+mm-catalog.workspace = true
+mm-layout.workspace = true
+mm-session.workspace = true
+
+[lints]
+workspace = true
