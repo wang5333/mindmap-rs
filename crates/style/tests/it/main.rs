@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use mm_model::{Document, Sheet, Slot, Topic, TopicKey};
-use mm_style::{Color, Kind, Shape, resolve};
+use mm_style::{Color, Kind, LineClass, Shape, resolve};
 use serde_json::{Value, json};
 
 /// 中心主题下两个主分支，第一个主分支下一个子主题。
@@ -32,7 +32,12 @@ fn doc_with(theme: Option<Value>, patch: impl Fn(&str, &mut Topic)) -> (Document
 
 fn theme() -> Value {
     json!({
-        "map": { "properties": { "svg:fill": "#101820", "multi-line-colors": "#FF0000 #00FF00" } },
+        // 带 colorThemeId 的是新文件：没写的字色按底色自动挑。旧文件走兜底表，另有测试。
+        "colorThemeId": "Test-#101820-MULTI_LINE_COLORS",
+        "map": { "properties": {
+            "svg:fill": "#101820", "multi-line-colors": "#FF0000 #00FF00",
+            "color-list": "#000000 #FFFFFF"
+        }},
         "centralTopic": { "properties": { "svg:fill": "#FFFFFF", "fo:font-size": "30pt" } },
         "mainTopic": { "properties": {
             "svg:fill": "inherited", "border-line-color": "inherited", "fo:font-size": "18pt",
@@ -145,4 +150,57 @@ fn colors_parse_the_forms_found_in_files() {
     assert_eq!(Color::parse("#gg0000"), None);
     assert_eq!(Color::parse("#é00000"), None, "非 ASCII 不能让解析崩溃");
     assert_eq!(Color::rgb(255, 136, 0).to_hex(), "#FF8800");
+}
+
+/// 旧文件的 theme 很多键没写。原版这时不是全用同一套默认值，而是按类别兜底：
+/// 分支主题浅灰底圆角矩形，子主题只有下划线，中心主题的线是曲线。
+/// 依据 `corpus/real/embed-viewer-test-1.xmind` 和
+/// `xmindparser-zen-attachment-callout.xmind` 里原版画的缩略图。
+#[test]
+fn keys_missing_from_an_old_theme_fall_back_by_topic_kind() {
+    let sparse = json!({
+        "map": { "properties": { "svg:fill": "#FFFFFF" } },
+        "centralTopic": { "properties": { "svg:fill": "#F6212D", "line-color": "#333333", "line-width": "4" } },
+        "mainTopic": { "properties": { "border-line-width": "0", "line-width": "3" } },
+        "subTopic": { "properties": { "fo:font-size": "11pt" } },
+    });
+    let (doc, [root, a, _, a1]) = doc_with(Some(sparse), |_, _| {});
+    let styles = resolve(&doc, 0).unwrap();
+
+    let central = styles.topic(root).unwrap();
+    assert_eq!(central.line_class, LineClass::Curve);
+    assert_eq!(central.text_color, Color::WHITE, "红底上自动用白字");
+
+    let main = styles.topic(a).unwrap();
+    assert_eq!(main.shape, Shape::RoundedRect);
+    assert_eq!(main.fill, Some(Color::rgb(0xEE, 0xEE, 0xEE)));
+    assert_eq!(main.border_color, None);
+    assert_eq!(main.text_color, Color::rgb(0x33, 0x33, 0x33));
+    assert_eq!(
+        main.line_color,
+        Color::rgb(0x33, 0x33, 0x33),
+        "线色沿用中心主题的"
+    );
+
+    let sub = styles.topic(a1).unwrap();
+    assert_eq!(sub.shape, Shape::Underline);
+    assert_eq!(sub.fill, None);
+    assert_eq!(sub.line_width, 3.0, "线宽没写就沿用父主题的");
+    assert_eq!(sub.border_color, Some(sub.line_color), "下划线和分支线同色");
+}
+
+/// 新文件带 colorThemeId，这时底色没写表示跟随分支线的颜色，而不是去查兜底表。
+#[test]
+fn a_theme_with_a_color_theme_id_follows_the_branch_color_instead() {
+    let modern = json!({
+        "colorThemeId": "Rainbow-#FFFFFF-MULTI_LINE_COLORS",
+        "map": { "properties": { "svg:fill": "#FFFFFF", "multi-line-colors": "#FF0000 #00FF00" } },
+        "mainTopic": { "properties": { "border-line-width": "0" } },
+    });
+    let (doc, [_, a, b, a1]) = doc_with(Some(modern), |_, _| {});
+    let styles = resolve(&doc, 0).unwrap();
+    assert_eq!(styles.topic(a).unwrap().fill, Some(Color::rgb(255, 0, 0)));
+    assert_eq!(styles.topic(b).unwrap().fill, Some(Color::rgb(0, 255, 0)));
+    assert_eq!(styles.topic(a).unwrap().text_color, Color::WHITE);
+    assert_eq!(styles.topic(a1).unwrap().shape, Shape::Underline);
 }

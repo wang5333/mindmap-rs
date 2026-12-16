@@ -23,6 +23,123 @@
       "made_by": "corpus/synthetic/make_fixtures.py",
       "expect": "readonly",
       "note": "手工构造：只有 content.xml 的早期格式，应当只读打开"
+    },
+    {
+      "path": "real/embed-viewer-test-1.xmind",
+      "sha256": "cbd8e31db17492d082069760f5ec9aaa69f4d732803b39da223f6b7df661d072",
+      "origin": "xmind-app",
+      "made_by": "Vana 10.3.0.202012160502",
+      "expect": "roundtrip",
+      "note": "Xmind 官方 embed-viewer 的演示文件：单画布、中心主题加三个分支，unbalanced 结构，带缩略图 437×271",
+      "source": "https://github.com/xmindltd/xmind-embed-viewer/blob/423627eb87f24c72aa68f20e961c9f12d4e7d021/public/test-1.xmind（MIT）"
+    },
+    {
+      "path": "real/embed-viewer-test-2.xmind",
+      "sha256": "2df1df271954aca9e73b1491531e32f0894bf2feaa4e69cf8a61609d3ea1dea6",
+      "origin": "xmind-app",
+      "made_by": "Vana 10.3.0.202012160502",
+      "expect": "roundtrip",
+      "note": "Xmind 官方 embed-viewer 的第二份演示文件：与 test-1 同构的四个主题，带缩略图 445×275",
+      "source": "https://github.com/xmindltd/xmind-embed-viewer/blob/423627eb87f24c72aa68f20e961c9f12d4e7d021/public/test-2.xmind（MIT）"
+    },
+    {
+      "path": "real/sdk-swift-example0-two-sheets-image.xmind",
+      "sha256": "787d64ab4a292b91b269479e454fe4c47822a8b2fa4ed6d83b87ffb204e9e8ba",
+      "origin": "xmind-app",
+      "made_by": "Vana 9.3.1.201909210058",
+      "expect": "roundtrip",
+      "note": "Xmind 官方 Swift SDK 示例：两张画布、11 个主题，含一条关系线、标记、SVG 图片资源，带缩略图 603×373",
+      "source": "https://github.com/xmindltd/xmind-sdk-swift/blob/9c23622c6712b43db4361ecd0f33f768b474a685/Demo/Public/Examples/example0.xmind（MIT）"
+    },
+    {
+      "path": "real/sdk-swift-example1-encrypted.xmind",
+      "sha256": "0a3026fd191d4cae46f16f16541b0638b29cdb278dd2ef644dde5e81cb9435f5",
+      "origin": "xmind-app",
+      "made_by": "未知（metadata.json 已加密）",
+      "expect": "readonly",
+      "note": "Xmind 官方 Swift SDK 示例：加了密码的文件，content.json 和 metadata.json 用 AES/CBC + PBKDF2WithHmacSHA512 加密，manifest.json 里的密码提示为 654321；缩略图未加密 1024×1024。目前识别不了加密内容，只读打开",
+      "source": "https://github.com/xmindltd/xmind-sdk-swift/blob/9c23622c6712b43db4361ecd0f33f768b474a685/Demo/Public/Examples/example1.xmind（MIT）"
+    },
+    {
+      "path": "real/xmindparser-2026-clockwise-summary.xmind",
+      "sha256": "8afa1be5c593e961843aaa5f4934adcb8ff5ccfa5b064bd4cfa133c4438d7b9a",
+      "origin": "xmind-app",
+      "made_by": "Vana 25.07.03033",
+      "expect": "roundtrip",
+      "note": "xmindparser 的测试夹具，新版 Xmind 保存：clockwise 结构、概要、自由主题、一条关系线、备注、链接、标签、标记、JPEG/SVG 图片，带缩略图 2099×1300",
+      "source": "https://github.com/tobyqin/xmindparser/blob/86cb671c49b6212ed641b8cb225d659f4ca31bde/tests/xmind_2026.xmind（MIT）"
+    },
+    {
+      "path": "real/xmindparser-zen-attachment-callout.xmind",
+      "sha256": "839c9a3caa8e3e4ff6a21ea3fc334d0ff4bfb85a89ce9a8ce56999bcb6fbf8b0",
+      "origin": "xmind-app",
+      "made_by": "未知（metadata.json 为空，早期 Xmind Zen）",
+      "expect": "roundtrip",
+      "note": "xmindparser 的测试夹具：两张画布、28 个主题，含附件（xap: 链接）、标注 callout、自由主题、备注、链接、标签、标记、图片和主题样式，带缩略图 929×576",
+      "source": "https://github.com/tobyqin/xmindparser/blob/86cb671c49b6212ed641b8cb225d659f4ca31bde/tests/xmind_zen.xmind（MIT）"
+    },
+    {
+      "path": "real/x2case-jira-demo-two-sheets.xmind",
+      "sha256": "e7c17e530144d9b70c2c654e2fb34a66a1ee7526e864cd360da41a87cd3c3966",
+      "origin": "xmind-app",
+      "made_by": "Vana 25.07.03033",
+      "expect": "roundtrip",
+      "note": "x2case 的演示测试用例导图：两张画布、92 个主题、最深 7 层，right 与 unbalanced 结构混用，含概要、自由主题、备注、标签、标记、主题样式，带缩略图 2099×1300",
+      "source": "https://github.com/Allenzzz/x2case/blob/c216b4fa0742cbc5740be5ab078bab97aa6ae8c5/docs/jira_demo.xmind（MIT）"
+    },
+    {
+      "path": "real/xmind-converter-example-v8-relationships.xmind",
+      "sha256": "4936ca30b6a6530220415bf35a1841ad4ecfd81da76e37a96bc2fca2f3bd5803",
+      "origin": "xmind-app",
+      "made_by": "Vana 25.07.03033",
+      "expect": "roundtrip",
+      "note": "xmind-converter 的示例数据：7 个主题的 right 结构，两条关系线、链接、标签、标记、备注，带缩略图 2098×1300",
+      "source": "https://github.com/DOcrazyG/xmind-converter/blob/57bb4576b8cf6ec1d8df9149060b33325330c0d1/data/example_v8.xmind（MIT）"
+    },
+    {
+      "path": "real/xmindparser-java-zen-comments.xmind",
+      "sha256": "f0f46e82acddf45de76d890f45c6c14e39a23e7ce2c39a96ca8a88e90efd542a",
+      "origin": "xmind-app",
+      "made_by": "Vana 10.0.2.202002120210",
+      "expect": "roundtrip",
+      "note": "xmindparser-java 的说明示例：15 个主题，含批注 comments 和备注，带缩略图 863×534",
+      "source": "https://github.com/liufree/xmindparser-java/blob/2a0a3e84f38431336a84b647e1d18f88b108c63b/doc/XmindZen解析.xmind（Apache-2.0）"
+    },
+    {
+      "path": "real/xmind2testlink-zen-test-v1.xmind",
+      "sha256": "8aa282227f58daddef588b30c256964a274c29235cf867547073881f8bf37692",
+      "origin": "xmind-app",
+      "made_by": "未知（metadata.json 为空，早期 Xmind Zen）",
+      "expect": "roundtrip",
+      "note": "xmind2testlink 的测试夹具：17 个主题的 right 结构，含备注和标记，带缩略图 683×423",
+      "source": "https://github.com/tobyqin/xmind2testlink/blob/e0692a07c7cdd1458dfff33f4f82db642b1b9aea/tests/zen%20test%20v1.xmind（MIT）"
+    },
+    {
+      "path": "real/xmind2testlink-zen-test-v2-deep.xmind",
+      "sha256": "2ea7f526aa31e6fed4e5c5d39fead88826208b17ae95080bb2b84811fc2b6ae4",
+      "origin": "xmind-app",
+      "made_by": "未知（metadata.json 为空，早期 Xmind Zen）",
+      "expect": "roundtrip",
+      "note": "xmind2testlink 的测试夹具：30 个主题、最深 7 层的 right 结构，含标记，带缩略图 1166×722",
+      "source": "https://github.com/tobyqin/xmind2testlink/blob/e0692a07c7cdd1458dfff33f4f82db642b1b9aea/tests/zen%20test%20v2.xmind（MIT）"
+    },
+    {
+      "path": "real/xmindparser-xmind8-pro-legacy.xmind",
+      "sha256": "62d335c19a5b363f827fbaccbb1b7804484673ef64907c7fcb45a00bce09b856",
+      "origin": "xmind-app",
+      "made_by": "XMind R3.7.7.201801311814",
+      "expect": "readonly",
+      "note": "xmindparser 的测试夹具，XML 一代（只有 content.xml）：两张画布，含关系线、概要、自由主题、备注、链接、标记、图片、附件、批注和修订历史，带缩略图 1176×728",
+      "source": "https://github.com/tobyqin/xmindparser/blob/86cb671c49b6212ed641b8cb225d659f4ca31bde/tests/xmind_pro.xmind（MIT）"
+    },
+    {
+      "path": "real/xmind-sdk-javascript-features-legacy.xmind",
+      "sha256": "ec2d1d83019f1e1ee5108f206c8d0c8e9c9b58247049000852aa82cd9bc5a580",
+      "origin": "xmind-app",
+      "made_by": "XMind R3.6.50.201606271038",
+      "expect": "readonly",
+      "note": "xmind-sdk-javascript 的测试夹具，XML 一代：109 个主题，含外框、关系线、概要、自由主题、备注、链接、标记、图片，带缩略图 1526×860",
+      "source": "https://github.com/leungwensen/xmind-sdk-javascript/blob/a4cb1d798e9d7edbef5dd6c7116a80053dd04857/spec/fixtures/features.xmind（MIT）"
     }
   ]
 }

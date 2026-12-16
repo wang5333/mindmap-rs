@@ -81,9 +81,13 @@ pub const LAYERS: &[Layer] = &[
         level: 6,
         // eframe：窗口、显卡和界面（winit + wgpu + egui）；rfd：系统文件对话框。
         // 其余三个只在测试里用。
+        // muda：macOS 顶部菜单栏，Apache-2.0 OR MIT，只在 macOS 上编译；它新带进来的
+        // crossbeam-channel、crossbeam-utils、keyboard-types 都是 MIT OR Apache-2.0，
+        // 原生部分只用系统的 AppKit（经 objc2，eframe 已在用），不带别的原生库。
         external: &[
             "eframe",
             "rfd",
+            "muda",
             "serde_json",
             "egui_kittest",
             "egui_system_font_provider",
@@ -91,10 +95,12 @@ pub const LAYERS: &[Layer] = &[
         ],
     },
     // 工具
+    // resvg：`cargo xtask compare` 把 SVG 转成位图和原版缩略图并排，Apache-2.0 OR MIT，纯 Rust。
+    // 只用在检查工具里，产品不依赖它。
     Layer {
         package: "xtask",
         level: 9,
-        external: &["serde_json", "sha2"],
+        external: &["serde_json", "sha2", "resvg"],
     },
 ];
 

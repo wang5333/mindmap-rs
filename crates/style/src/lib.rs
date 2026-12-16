@@ -5,10 +5,13 @@
 //! 分支线外观，布局和绘制都读这份结果。
 //!
 //! 层叠顺序（高到低）：主题自身的 style → theme.global → 主题 class 指定的类别 →
-//! 多分支配色 → 按层级的默认类别（levelN、centralTopic/mainTopic/subTopic 等）→ 内置默认值。
-//! 这套规则来自对原版的盘点，尚未用原版样本逐项核对画面。
+//! 多分支配色 → 按层级的默认类别（levelN、centralTopic/mainTopic/subTopic 等）→
+//! 「没写就跟随」的几个键 → 按类别的兜底表（`fallback.rs`）→ 内置常量。
+//! 这套规则来自对原版的盘点。分支主题底色、子主题形状和中心连线在原版样本的
+//! 缩略图上核对过（`cargo xtask compare`），其余尚未逐项核对。
 
 mod color;
+mod fallback;
 mod theme;
 
 pub use color::Color;
@@ -179,7 +182,23 @@ struct Cascade<'a> {
     map: Option<&'a serde_json::Map<String, Value>>,
     sheet_style: Option<&'a serde_json::Map<String, Value>>,
     multi_colors: Vec<Color>,
+    /// theme 带 `colorThemeId`。旧文件没有，这时底色和字色没写就查兜底表。
+    has_color_theme: bool,
+    /// 自动挑文字颜色时的候选色（没有多分支配色时用）。
+    text_candidates: Vec<Color>,
 }
+
+/// theme 里没写时直接当作「跟随」的键（`docs/format/03` §5.5.1）。
+const INHERIT_WHEN_MISSING: &[&str] = &[
+    "line-width",
+    "line-color",
+    "line-pattern",
+    "border-line-width",
+    "border-line-color",
+    "border-line-pattern",
+    "svg:fill",
+    "fo:color",
+];
 
 impl<'a> Cascade<'a> {
     /// 画布属性：画布自己的 style 优先，其次 theme.map。
@@ -203,6 +222,7 @@ impl<'a> Cascade<'a> {
         own: Option<&serde_json::Map<String, Value>>,
         user_classes: &[&str],
         default_classes: &[String],
+        kind: Kind,
         key: &str,
         preset: Option<String>,
     ) -> Option<String> {
@@ -216,6 +236,32 @@ impl<'a> Cascade<'a> {
                     .iter()
                     .find_map(|c| self.class_value(c, key))
             })
+            .or_else(|| {
+                self.inherits_when_missing(kind, key)
+                    .then(|| "inherited".into())
+            })
+            .or_else(|| {
+                user_classes
+                    .iter()
+                    .copied()
+                    .chain([kind.class()])
+                    .find_map(|c| fallback::value(c, key))
+                    .map(str::to_string)
+            })
+    }
+
+    /// 这个键在 theme 里没写时，是不是直接跟随（而不去查兜底表）。
+    fn inherits_when_missing(&self, kind: Kind, key: &str) -> bool {
+        if !INHERIT_WHEN_MISSING.contains(&key) {
+            return false;
+        }
+        let exempt = match key {
+            "line-width" | "line-color" | "line-pattern" => kind == Kind::Central,
+            "svg:fill" => !self.has_color_theme || self.multi_colors.is_empty(),
+            "fo:color" => !self.has_color_theme,
+            _ => false,
+        };
+        !exempt
     }
 }
 
@@ -239,11 +285,22 @@ pub fn resolve(doc: &Document, sheet: usize) -> Option<SheetStyles> {
         map: properties(theme.get("map")),
         sheet_style: properties(entry.extra.get("style")),
         multi_colors: Vec::new(),
+        has_color_theme: theme.get("colorThemeId").is_some_and(|id| !id.is_null()),
+        text_candidates: Vec::new(),
     };
-    cascade.multi_colors = cascade
-        .map_value("multi-line-colors")
-        .map(|list| list.split_whitespace().filter_map(Color::parse).collect())
-        .unwrap_or_default();
+    let colors = |key: &str| -> Vec<Color> {
+        cascade
+            .map_value(key)
+            .map(|list| list.split_whitespace().filter_map(Color::parse).collect())
+            .unwrap_or_default()
+    };
+    let (multi, list) = (colors("multi-line-colors"), colors("color-list"));
+    cascade.text_candidates = match (list.is_empty(), multi.is_empty()) {
+        (false, _) => list,
+        (true, false) => multi.clone(),
+        (true, true) => vec![Color::WHITE, Color::BLACK],
+    };
+    cascade.multi_colors = multi;
     let background = cascade
         .map_value("svg:fill")
         .and_then(|v| Color::parse(&v))
@@ -331,7 +388,8 @@ fn compute(
     }
     default_classes.push(item.kind.class().to_string());
 
-    let get = |key: &str| cascade.lookup(own, &user_classes, &default_classes, key, None);
+    let get =
+        |key: &str| cascade.lookup(own, &user_classes, &default_classes, item.kind, key, None);
     let inherited = |value: &Option<String>| value.as_deref() == Some("inherited");
 
     // 分支线：主分支可以取多分支配色，其余默认沿用父主题的。
@@ -346,6 +404,7 @@ fn compute(
         own,
         &user_classes,
         &default_classes,
+        item.kind,
         "line-color",
         multi.map(Color::to_hex),
     );
@@ -371,14 +430,14 @@ fn compute(
 
     let fill_raw = get("svg:fill");
     let fill = match fill_raw.as_deref() {
-        // 跟随线色：主分支直接用线色，更深的层级在多分支配色下用很淡的线色。
-        Some("inherited") => Some(
-            if item.kind == Kind::Sub && !cascade.multi_colors.is_empty() {
-                line_color.with_alpha(0.2)
-            } else {
-                line_color
-            },
-        ),
+        // 跟随线色：主分支直接用线色；更深的层级在多分支配色下用两成不透明的线色。
+        // 其余类别跟随时原版画成什么没查清，按不填充处理（未经原版确认）。
+        Some("inherited") => match item.kind {
+            Kind::Main => Some(line_color),
+            Kind::Sub if cascade.multi_colors.is_empty() => Some(line_color),
+            Kind::Sub => Some(line_color.over(background).with_alpha(0.2)),
+            _ => None,
+        },
         Some("none") => None,
         Some(value) => Color::parse(value),
         None => Some(Color::WHITE),
@@ -406,14 +465,20 @@ fn compute(
         Some(value) if value != "inherited" => Color::parse(value),
         _ => None,
     }
-    // 没有指定文字颜色时，按底色深浅取黑或白。
+    // 没有指定文字颜色时，挑一个和底色对比够强的。
     .unwrap_or_else(|| {
         let under = fill.map_or(background, |f| f.over(background));
-        if under.is_dark() {
-            Color::WHITE
-        } else {
-            Color::BLACK
-        }
+        let shade;
+        let candidates: &[Color] = match item.kind {
+            _ if cascade.multi_colors.is_empty() => &cascade.text_candidates,
+            Kind::Main => &[Color::WHITE, Color::BLACK],
+            Kind::Sub => {
+                shade = [Color::WHITE, line_color.with_lightness(0.2)];
+                &shade
+            }
+            _ => &cascade.text_candidates,
+        };
+        Color::readable_on(under, candidates)
     });
 
     let weight = get("fo:font-weight").unwrap_or_default();

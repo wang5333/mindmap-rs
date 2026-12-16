@@ -1,8 +1,10 @@
 //! 工程检查工具。用法：`cargo xtask <子命令>`。
 
 mod bundle;
+mod compare;
 mod corpus;
 mod gate;
+mod icon;
 mod layers;
 mod parity;
 
@@ -19,6 +21,10 @@ cargo xtask <子命令>
   parity [--check]  生成 docs/parity-checklist.md；--check 只检查它是否过期
   corpus            核对样本库清单里每个文件的摘要
   bundle            把桌面端打成 macOS 应用包（仅供本机试用）
+  icon              从 crates/desktop/assets/icon.svg 重新生成各尺寸图标位图
+  compare [文件或目录...] [--only] [--sheet N] [--out 目录]
+                    把样本库里每份原版文件的缩略图和我们的渲染并排输出到 tmp/compare/；
+                    另外给出的文件一并对比，--only 表示只对比另外给出的
 ";
 
 fn main() -> ExitCode {
@@ -30,6 +36,8 @@ fn main() -> ExitCode {
         Some("parity") => parity::run(&root, args.iter().any(|a| a == "--check")),
         Some("corpus") => corpus::run(&root),
         Some("bundle") => bundle::run(&root),
+        Some("icon") => icon::run(&root),
+        Some("compare") => compare::run(&root, &args[1..]),
         _ => {
             print!("{USAGE}");
             return ExitCode::from(2);

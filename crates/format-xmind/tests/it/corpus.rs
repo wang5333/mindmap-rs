@@ -8,9 +8,10 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 /// 至少要有这么多个样本通过重写检查。
-const ROUNDTRIP_FLOOR: usize = 2;
-/// 其中至少要有这么多个是原版生成的。**目前是 0：样本库里还没有原版文件。**
-const REAL_ROUNDTRIP_FLOOR: usize = 0;
+const ROUNDTRIP_FLOOR: usize = 12;
+/// 其中至少要有这么多个是原版生成的。目前是 10：`corpus/real/` 有 13 份原版文件，
+/// 其中 3 份登记为只读（两份 XML 一代、一份加密文件）。
+const REAL_ROUNDTRIP_FLOOR: usize = 10;
 
 #[test]
 fn corpus_files_behave_as_registered() {

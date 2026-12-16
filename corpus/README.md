@@ -4,7 +4,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| `real/` | **原版 Xmind 保存的文件。目前是空的。** |
+| `real/` | 原版 Xmind 保存的文件。目前 13 份，都取自公开仓库里的示例或测试夹具（4 份来自 Xmind 官方的 `xmindltd` 组织），其中 10 份能通过重写检查，3 份只读（两份 XML 一代、一份加密文件）。全部带原版渲染的缩略图 `Thumbnails/thumbnail.png`，可当作版面的标准答案 |
 | `synthetic/` | 本项目自己生成或手工构造的文件，只能证明读写器自洽，不能证明和原版兼容 |
 
 ## 加一个原版样本
@@ -24,6 +24,8 @@
      "note": "讲稿 → 演示 的单向关系线，标签「依赖」"
    }
    ```
+
+   不是自己做、而是从公开仓库取来的样本，再加一个 `source` 字段，写下载网址（最好是带提交哈希的永久链接）和该仓库的许可证，例如 `"https://github.com/xmindltd/xmind-embed-viewer/blob/<提交>/public/test-1.xmind（MIT）"`。`made_by` 照抄文件自己 `metadata.json`（XML 一代是 `meta.xml`）里的 creator 名称和版本，没有就写「未知」。只取明确作为示例或测试夹具的文件，不取含私人内容的。
 
 5. 运行 `cargo test -p mm-format-xmind`。通过后把 `crates/format-xmind/tests/it/corpus.rs` 里的下限加一。
 
