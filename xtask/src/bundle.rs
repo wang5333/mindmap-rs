@@ -1,7 +1,11 @@
 //! 把桌面端打成 macOS 应用包（`.app`）。
 //!
-//! 只做本机试用的包：临时签名，没有图标，没有公证，不能直接分发给别人。
+//! 只做本机试用的包：临时签名，没有公证，不能直接分发给别人。
 //! 产品名称还没定，这里用工作名。
+//!
+//! 图标从 `crates/desktop/assets/icon.svg` 现场生成（见 `icon.rs`）。
+//! `Info.plist` 声明能打开 `.xmind`，但处理级别是 Alternate（备选）：
+//! 只出现在「打开方式」里，不会抢走系统给 `.xmind` 设的默认应用。
 
 use crate::Result;
 use std::path::Path;
@@ -29,6 +33,9 @@ pub fn run(root: &Path) -> Result<()> {
     std::fs::create_dir_all(&macos)?;
     std::fs::copy(root.join("target/release/mindmap"), macos.join("mindmap"))?;
     std::fs::write(contents.join("Info.plist"), info_plist())?;
+    let resources = contents.join("Resources");
+    std::fs::create_dir_all(&resources)?;
+    crate::icon::icns(root, &resources.join(format!("{APP_NAME}.icns")))?;
 
     // 临时签名：让本机的系统愿意运行它。分发给别人需要开发者证书和公证。
     let signed = Command::new("codesign")
@@ -60,6 +67,17 @@ fn info_plist() -> String {
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleIconFile</key><string>{APP_NAME}</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>思维导图文件（.xmind）</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>CFBundleTypeExtensions</key><array><string>xmind</string></array>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSTypeIsPackage</key><false/>
+    </dict>
+  </array>
 </dict>
 </plist>
 "#

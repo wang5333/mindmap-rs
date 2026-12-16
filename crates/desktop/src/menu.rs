@@ -1,0 +1,378 @@
+//! 菜单的内容：每一项对应一个 [`Action`]，动作再落到引擎命令或窗口动作上。
+//!
+//! 同一份菜单有两种画法：macOS 上交给系统顶部菜单栏（`native_menu`），
+//! 其他系统画在窗口顶部（egui 菜单栏）。带修饰键的快捷键也从这里取，
+//! 菜单上写的和实际按的永远一致。
+
+use crate::{Action, App};
+use eframe::egui::{Key, KeyboardShortcut, Modifiers};
+use mm_format_xmind::Access;
+
+/// 一个快捷键。`modifiers.command` 在 macOS 上是 ⌘，其他系统是 Ctrl。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub modifiers: Modifiers,
+    pub key: Key,
+}
+
+impl Shortcut {
+    const fn new(modifiers: Modifiers, key: Key) -> Self {
+        Self { modifiers, key }
+    }
+
+    /// 不带 ⌘/Ctrl/⌥ 的按键（Tab、Enter、空格……）。这类键在输入框里也要用，
+    /// 不能交给系统菜单去抢，只写在菜单文字里提示，由窗口自己处理。
+    pub fn is_plain(&self) -> bool {
+        !(self.modifiers.command || self.modifiers.alt || self.modifiers.ctrl)
+    }
+
+    pub fn egui(&self) -> KeyboardShortcut {
+        KeyboardShortcut::new(self.modifiers, self.key)
+    }
+
+    /// 修饰键越多越要先匹配，否则 ⇧⌘Z 会被 ⌘Z 抢走。
+    fn weight(&self) -> u8 {
+        u8::from(self.modifiers.command)
+            + u8::from(self.modifiers.shift)
+            + u8::from(self.modifiers.alt)
+            + u8::from(self.modifiers.ctrl)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuEntry {
+    pub label: &'static str,
+    pub action: Action,
+    pub shortcut: Option<Shortcut>,
+    pub enabled: bool,
+    /// 光标在输入框里时这一项是否仍然有效。撤销、删除这类键在输入框里
+    /// 应该由输入框自己处理，所以为假。
+    pub while_typing: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuItem {
+    Entry(MenuEntry),
+    Separator,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub title: &'static str,
+    pub items: Vec<MenuItem>,
+}
+
+impl Menu {
+    pub fn entries(&self) -> impl Iterator<Item = &MenuEntry> {
+        self.items.iter().filter_map(|item| match item {
+            MenuItem::Entry(entry) => Some(entry),
+            MenuItem::Separator => None,
+        })
+    }
+}
+
+impl Action {
+    /// 这个动作调用的引擎命令。纯窗口动作（缩放、切换面板等）返回 `None`。
+    pub fn command(&self) -> Option<&'static str> {
+        Some(match self {
+            Action::New => "file.new",
+            Action::Open | Action::OpenPath(_) => "file.open",
+            Action::Save => "file.save",
+            Action::SaveAs => "file.saveAs",
+            Action::ExportSvg => "file.export.svg",
+            Action::ExportMarkdown => "export.markdown",
+            Action::ExportOpml => "export.opml",
+            Action::Undo => "edit.undo",
+            Action::Redo => "edit.redo",
+            Action::AddChild => "topic.addChild",
+            Action::AddSibling { .. } => "topic.addSibling",
+            Action::AddParent => "topic.addParent",
+            Action::Delete => "topic.delete",
+            Action::DeleteSingle => "edit.deleteSingleTopic",
+            Action::Duplicate => "edit.duplicate",
+            Action::MoveUp => "topic.moveUp",
+            Action::MoveDown => "topic.moveDown",
+            Action::ToggleFold => "topic.setFolded",
+            Action::ToggleFoldAll => "view.toggleFoldAll",
+            Action::Bold => "text.bold",
+            Action::Italic => "text.italic",
+            Action::Underline => "text.underline",
+            Action::ResetStyle => "edit.resetStyle",
+            Action::StartEdit => "topic.setTitle",
+            Action::AddSheet => "sheet.add",
+            Action::RemoveSheet(_) => "sheet.remove",
+            Action::RenameSheet(_) => "sheet.rename",
+            Action::Find => "doc.search",
+            Action::SwitchSheet(_)
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::FitScreen
+            | Action::ToggleOutline
+            | Action::TogglePanel
+            | Action::Quit => return None,
+        })
+    }
+}
+
+const NONE: Modifiers = Modifiers::NONE;
+const CMD: Modifiers = Modifiers::COMMAND;
+const SHIFT: Modifiers = Modifiers::SHIFT;
+
+fn mods(command: bool, shift: bool, alt: bool) -> Modifiers {
+    Modifiers {
+        alt,
+        shift,
+        command,
+        mac_cmd: false,
+        ctrl: false,
+    }
+}
+
+impl App {
+    /// 当前状态下的整套菜单。可用与否随选中、只读、能否撤销而变。
+    pub fn menus(&self) -> Vec<Menu> {
+        let editable = matches!(self.session.access(), Access::Editable);
+        let selected = self.selected_key().is_some();
+        let edit_topic = editable && selected;
+        let several_sheets = self.session.doc().sheets().len() > 1;
+        let sheet = self.sheet;
+
+        let entry = |label, action, shortcut: Option<Shortcut>, enabled, while_typing| {
+            MenuItem::Entry(MenuEntry {
+                label,
+                action,
+                shortcut,
+                enabled,
+                while_typing,
+            })
+        };
+        let key = |modifiers, key| Some(Shortcut::new(modifiers, key));
+
+        vec![
+            Menu {
+                title: "文件",
+                items: vec![
+                    entry("新建", Action::New, key(CMD, Key::N), true, true),
+                    entry("打开…", Action::Open, key(CMD, Key::O), true, true),
+                    MenuItem::Separator,
+                    entry("保存", Action::Save, key(CMD, Key::S), editable, true),
+                    entry(
+                        "另存为…",
+                        Action::SaveAs,
+                        key(CMD | SHIFT, Key::S),
+                        true,
+                        true,
+                    ),
+                    MenuItem::Separator,
+                    entry("导出 SVG…", Action::ExportSvg, None, true, true),
+                    entry("导出 Markdown…", Action::ExportMarkdown, None, true, true),
+                    entry("导出 OPML…", Action::ExportOpml, None, true, true),
+                ],
+            },
+            Menu {
+                title: "编辑",
+                items: vec![
+                    entry(
+                        "撤销",
+                        Action::Undo,
+                        key(CMD, Key::Z),
+                        self.session.can_undo(),
+                        false,
+                    ),
+                    entry(
+                        "重做",
+                        Action::Redo,
+                        key(CMD | SHIFT, Key::Z),
+                        self.session.can_redo(),
+                        false,
+                    ),
+                    MenuItem::Separator,
+                    entry(
+                        "编辑标题",
+                        Action::StartEdit,
+                        key(NONE, Key::Space),
+                        edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "复制主题",
+                        Action::Duplicate,
+                        key(CMD, Key::D),
+                        edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "删除",
+                        Action::Delete,
+                        key(NONE, Key::Backspace),
+                        edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "删除单个主题",
+                        Action::DeleteSingle,
+                        key(CMD, Key::Backspace),
+                        edit_topic,
+                        false,
+                    ),
+                    MenuItem::Separator,
+                    entry(
+                        "主题上移",
+                        Action::MoveUp,
+                        key(mods(false, false, true), Key::ArrowUp),
+                        edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "主题下移",
+                        Action::MoveDown,
+                        key(mods(false, false, true), Key::ArrowDown),
+                        edit_topic,
+                        false,
+                    ),
+                    MenuItem::Separator,
+                    entry("查找…", Action::Find, key(CMD, Key::F), true, true),
+                ],
+            },
+            Menu {
+                title: "插入",
+                items: vec![
+                    entry(
+                        "子主题",
+                        Action::AddChild,
+                        key(NONE, Key::Tab),
+                        editable,
+                        false,
+                    ),
+                    entry(
+                        "同级主题（之后）",
+                        Action::AddSibling { before: false },
+                        key(NONE, Key::Enter),
+                        editable,
+                        false,
+                    ),
+                    entry(
+                        "同级主题（之前）",
+                        Action::AddSibling { before: true },
+                        key(SHIFT, Key::Enter),
+                        editable,
+                        false,
+                    ),
+                    entry(
+                        "上级主题",
+                        Action::AddParent,
+                        key(CMD, Key::Enter),
+                        edit_topic,
+                        false,
+                    ),
+                    MenuItem::Separator,
+                    entry(
+                        "新画布",
+                        Action::AddSheet,
+                        key(mods(true, false, true), Key::N),
+                        editable,
+                        true,
+                    ),
+                ],
+            },
+            Menu {
+                title: "格式",
+                items: vec![
+                    entry("粗体", Action::Bold, key(CMD, Key::B), edit_topic, false),
+                    entry("斜体", Action::Italic, key(CMD, Key::I), edit_topic, false),
+                    entry(
+                        "下划线",
+                        Action::Underline,
+                        key(CMD, Key::U),
+                        edit_topic,
+                        false,
+                    ),
+                    MenuItem::Separator,
+                    entry(
+                        "重设样式",
+                        Action::ResetStyle,
+                        key(mods(true, false, true), Key::Num0),
+                        edit_topic,
+                        false,
+                    ),
+                ],
+            },
+            Menu {
+                title: "视图",
+                items: vec![
+                    entry("放大", Action::ZoomIn, key(CMD, Key::Equals), true, true),
+                    entry("缩小", Action::ZoomOut, key(CMD, Key::Minus), true, true),
+                    entry(
+                        "实际大小",
+                        Action::ZoomReset,
+                        key(CMD, Key::Num0),
+                        true,
+                        true,
+                    ),
+                    entry("适应窗口", Action::FitScreen, None, true, true),
+                    MenuItem::Separator,
+                    entry(
+                        "折叠或展开",
+                        Action::ToggleFold,
+                        key(CMD, Key::Slash),
+                        edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "折叠或展开所有次级分支",
+                        Action::ToggleFoldAll,
+                        key(mods(true, false, true), Key::Slash),
+                        editable,
+                        false,
+                    ),
+                    MenuItem::Separator,
+                    entry("大纲", Action::ToggleOutline, None, true, true),
+                    entry(
+                        "格式面板",
+                        Action::TogglePanel,
+                        key(CMD, Key::CloseBracket),
+                        true,
+                        true,
+                    ),
+                ],
+            },
+            Menu {
+                title: "画布",
+                items: vec![
+                    entry(
+                        "重命名当前画布…",
+                        Action::RenameSheet(sheet),
+                        None,
+                        editable,
+                        true,
+                    ),
+                    entry(
+                        "删除当前画布",
+                        Action::RemoveSheet(sheet),
+                        None,
+                        editable && several_sheets,
+                        true,
+                    ),
+                ],
+            },
+        ]
+    }
+
+    /// 带 ⌘/Ctrl/⌥ 的快捷键，修饰键多的排在前面。同一个键只取第一次出现。
+    pub(crate) fn modifier_shortcuts(&self) -> Vec<(Shortcut, MenuEntry)> {
+        let mut all: Vec<(Shortcut, MenuEntry)> = Vec::new();
+        for menu in self.menus() {
+            for entry in menu.entries() {
+                if let Some(shortcut) = entry.shortcut
+                    && !shortcut.is_plain()
+                    && !all.iter().any(|(s, _)| *s == shortcut)
+                {
+                    all.push((shortcut, entry.clone()));
+                }
+            }
+        }
+        all.sort_by_key(|(shortcut, _)| std::cmp::Reverse(shortcut.weight()));
+        all
+    }
+}

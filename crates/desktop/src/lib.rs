@@ -8,6 +8,10 @@
 
 mod canvas;
 mod measure;
+mod menu;
+#[cfg(target_os = "macos")]
+pub mod native_menu;
+mod panel;
 
 use eframe::egui;
 use mm_format_xmind::Access;
@@ -19,6 +23,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 pub use canvas::View;
+pub use menu::{Menu, MenuEntry, MenuItem, Shortcut};
 
 /// 界面上能触发的全部动作。菜单、快捷键和按钮都先变成它，再由 [`App::perform`] 执行。
 #[derive(Clone, Debug, PartialEq)]
@@ -29,12 +34,27 @@ pub enum Action {
     Save,
     SaveAs,
     ExportSvg,
+    ExportMarkdown,
+    ExportOpml,
     Undo,
     Redo,
     AddChild,
-    AddSibling { before: bool },
+    AddSibling {
+        before: bool,
+    },
+    AddParent,
     Delete,
+    /// 只删选中的主题，子主题上提一级。
+    DeleteSingle,
+    Duplicate,
+    MoveUp,
+    MoveDown,
     ToggleFold,
+    ToggleFoldAll,
+    Bold,
+    Italic,
+    Underline,
+    ResetStyle,
     StartEdit,
     AddSheet,
     RemoveSheet(usize),
@@ -45,6 +65,8 @@ pub enum Action {
     ZoomReset,
     FitScreen,
     ToggleOutline,
+    /// 收起或展开右侧的格式面板。
+    TogglePanel,
     Find,
     Quit,
 }
@@ -76,6 +98,62 @@ struct Search {
     hits: Vec<(String, String)>,
     current: usize,
     focus: bool,
+}
+
+/// 窗口图标的位图，由 `cargo xtask icon` 从 `assets/icon.svg` 生成。
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
+
+/// 窗口和程序坞用的图标。解不开时返回 `None`，窗口照常打开，只是没有图标。
+pub fn app_icon() -> Option<egui::IconData> {
+    let image = image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png).ok()?;
+    let rgba = image.to_rgba8();
+    Some(egui::IconData {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
+}
+
+/// 从启动参数里找要打开的文件。
+///
+/// 「用本程序打开」和命令行都会把路径放在参数里。老版本 macOS 从访达启动时会带一个
+/// `-psn_…` 参数，要跳过；也接受 `file://` 开头的网址形式。
+pub fn file_from_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<PathBuf> {
+    args.into_iter().skip(1).find_map(|arg| {
+        let text = arg.to_string_lossy();
+        if text.starts_with("-psn_") || text.is_empty() {
+            return None;
+        }
+        match text.strip_prefix("file://") {
+            Some(rest) => Some(PathBuf::from(percent_decode(rest))),
+            None if text.starts_with('-') => None,
+            None => Some(PathBuf::from(arg)),
+        }
+    })
+}
+
+/// 把网址里的 %XX 还原成字节。坏的转义原样保留。
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let decoded = (bytes[i] == b'%')
+            .then(|| text.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match decoded {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// 文件对话框。测试里换成不弹窗的实现。
@@ -123,6 +201,12 @@ pub struct App {
     rename: Option<Rename>,
     search: Option<Search>,
     show_outline: bool,
+    /// 右侧格式面板是否展开。
+    show_panel: bool,
+    /// 菜单由系统顶部菜单栏显示时为真，窗口里就不再画一份。
+    native_menu: bool,
+    /// 上一帧光标是否在输入框里。
+    typing: bool,
     drag: Option<canvas::Drag>,
     /// 画布上一帧在窗口里的位置。
     canvas_area: egui::Rect,
@@ -161,6 +245,9 @@ impl App {
             rename: None,
             search: None,
             show_outline: false,
+            show_panel: true,
+            native_menu: false,
+            typing: false,
             drag: None,
             canvas_area: egui::Rect::NOTHING,
             quit: false,
@@ -192,6 +279,22 @@ impl App {
 
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    /// 格式面板是否展开。
+    pub fn panel_open(&self) -> bool {
+        self.show_panel
+    }
+
+    /// 光标是否在输入框里（编辑标题、查找、重命名）。系统菜单据此让出
+    /// 撤销、删除这类键，交给输入框自己处理。
+    pub fn is_typing(&self) -> bool {
+        self.typing
+    }
+
+    /// 外壳已经把菜单挂到系统菜单栏上，窗口里不再画菜单栏。
+    pub fn use_native_menu(&mut self, on: bool) {
+        self.native_menu = on;
     }
 
     pub fn view(&self) -> View {
@@ -258,6 +361,11 @@ impl App {
     fn selected_key(&self) -> Option<TopicKey> {
         let key = self.session.doc().find(self.selected.as_deref()?)?;
         self.session.doc().is_live(key).then_some(key)
+    }
+
+    /// 选中且仍然存在的主题 ID。
+    fn selected_id(&self) -> Option<String> {
+        self.selected_key().and_then(|key| self.id_of(key))
     }
 
     fn id_of(&self, key: TopicKey) -> Option<String> {
@@ -348,7 +456,9 @@ impl App {
             Action::SaveAs => {
                 self.save_as();
             }
-            Action::ExportSvg => self.export_svg(),
+            Action::ExportSvg => self.export("导图.svg", "svg", "file.export.svg"),
+            Action::ExportMarkdown => self.export("导图.md", "md", "export.markdown"),
+            Action::ExportOpml => self.export("导图.opml", "opml", "export.opml"),
             Action::Undo => {
                 self.run("edit.undo", json!({}));
                 self.after_history();
@@ -359,10 +469,54 @@ impl App {
             }
             Action::AddChild => self.add_child(),
             Action::AddSibling { before } => self.add_sibling(before),
+            Action::AddParent => {
+                if let Some(id) = self.selected_id()
+                    && let Some(result) = self.run("topic.addParent", json!({ "topic": id }))
+                {
+                    self.edit_new(&result);
+                }
+            }
             Action::Delete => self.delete_selected(),
+            Action::DeleteSingle => {
+                if let Some(id) = self.selected_id()
+                    && self
+                        .run("edit.deleteSingleTopic", json!({ "topic": id }))
+                        .is_some()
+                {
+                    self.selected = None;
+                }
+            }
+            Action::Duplicate => {
+                if let Some(id) = self.selected_id()
+                    && let Some(result) = self.run("edit.duplicate", json!({ "topic": id }))
+                    && let Some(new_id) = result.get("id").and_then(Value::as_str)
+                {
+                    self.reveal = Some(new_id.to_string());
+                    self.selected = Some(new_id.to_string());
+                }
+            }
             Action::ToggleFold => {
                 if let Some(id) = self.selected.clone() {
                     self.run("topic.setFolded", json!({ "topic": id }));
+                }
+            }
+            Action::ToggleFoldAll => {
+                let args = match self.selected_id() {
+                    Some(id) => json!({ "topic": id }),
+                    None => json!({ "sheet": self.sheet }),
+                };
+                self.run("view.toggleFoldAll", args);
+            }
+            Action::MoveUp
+            | Action::MoveDown
+            | Action::Bold
+            | Action::Italic
+            | Action::Underline
+            | Action::ResetStyle => {
+                if let Some(id) = self.selected_id()
+                    && let Some(command) = action.command()
+                {
+                    self.run(command, json!({ "topic": id }));
                 }
             }
             Action::StartEdit => {
@@ -401,6 +555,7 @@ impl App {
             Action::ZoomReset => self.view.zoom = 1.0,
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleOutline => self.show_outline = !self.show_outline,
+            Action::TogglePanel => self.show_panel = !self.show_panel,
             Action::Find => {
                 let text = self.search.take().map(|s| s.text).unwrap_or_default();
                 self.search = Some(Search {
@@ -579,12 +734,12 @@ impl App {
         saved
     }
 
-    fn export_svg(&mut self) {
-        let Some(path) = self.dialogs.save("导图.svg", "svg") else {
+    fn export(&mut self, suggested: &str, extension: &str, command: &str) {
+        let Some(path) = self.dialogs.save(suggested, extension) else {
             return;
         };
         let done = self.run(
-            "file.export.svg",
+            command,
             json!({ "path": path.display().to_string(), "sheet": self.sheet, "overwrite": true }),
         );
         if done.is_some() {
@@ -657,7 +812,9 @@ impl App {
         }
         self.handle_shortcuts(&ctx);
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        if !self.native_menu {
+            egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        }
         if let Access::ReadOnly(reason) = self.session.access() {
             let reason = reason.clone();
             egui::Panel::top("readonly").show(ui, |ui| {
@@ -673,6 +830,10 @@ impl App {
         }
 
         self.refresh_layout(&ctx);
+        egui::Panel::right("format")
+            .resizable(false)
+            .exact_size(if self.show_panel { 252.0 } else { 28.0 })
+            .show(ui, |ui| self.format_panel(ui));
         if self.show_outline {
             egui::Panel::left("outline")
                 .resizable(true)
@@ -686,31 +847,29 @@ impl App {
 
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
+        self.typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut as Shortcut, Modifiers};
-        let command = Modifiers::COMMAND;
-        let shift_command = Modifiers::COMMAND | Modifiers::SHIFT;
-        // 修饰键多的要排在前面，否则会被修饰键少的抢走。
-        let global = [
-            (Shortcut::new(shift_command, Key::Z), Action::Redo),
-            (Shortcut::new(shift_command, Key::S), Action::SaveAs),
-            (Shortcut::new(command, Key::Z), Action::Undo),
-            (Shortcut::new(command, Key::Y), Action::Redo),
-            (Shortcut::new(command, Key::S), Action::Save),
-            (Shortcut::new(command, Key::O), Action::Open),
-            (Shortcut::new(command, Key::N), Action::New),
-            (Shortcut::new(command, Key::F), Action::Find),
-            (Shortcut::new(command, Key::Slash), Action::ToggleFold),
-            (Shortcut::new(command, Key::Equals), Action::ZoomIn),
-            (Shortcut::new(command, Key::Minus), Action::ZoomOut),
-            (Shortcut::new(command, Key::Num0), Action::ZoomReset),
-        ];
-        // 在输入框里，撤销重做交给输入框自己处理。
+        // 带修饰键的快捷键取自菜单（见 menu.rs），菜单上写的和实际按的一致。
+        // macOS 上挂了系统菜单时，这些键先被系统菜单接走，到不了这里；
+        // 菜单项不可用时才落到这里，结果一样。
         let typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
-        for (shortcut, action) in global {
-            if typing && matches!(action, Action::Undo | Action::Redo) {
+        let mut global: Vec<(Shortcut, Action, bool)> = self
+            .modifier_shortcuts()
+            .into_iter()
+            .map(|(shortcut, entry)| (shortcut.egui(), entry.action, entry.while_typing))
+            .collect();
+        // Windows 习惯用 Ctrl+Y 重做，菜单上只写 ⇧⌘Z。
+        global.push((
+            Shortcut::new(Modifiers::COMMAND, Key::Y),
+            Action::Redo,
+            false,
+        ));
+        for (shortcut, action, while_typing) in global {
+            // 在输入框里，撤销、删除这类键交给输入框自己处理。
+            if typing && !while_typing {
                 continue;
             }
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
@@ -792,97 +951,33 @@ impl App {
         }
     }
 
+    /// 窗口里的菜单栏（不用系统菜单栏时，即 Windows 等）。内容和系统菜单同源。
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
-        let mut item =
-            |ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool, action: Action| {
-                let button = egui::Button::new(label).shortcut_text(keys);
-                if ui.add_enabled(enabled, button).clicked() {
-                    chosen = Some(action);
-                    ui.close();
-                }
-            };
-        let editable = matches!(self.session.access(), Access::Editable);
-        let has_selection = self.selected.is_some();
-        let (can_undo, can_redo) = (self.session.can_undo(), self.session.can_redo());
-        let sheet = self.sheet;
-        let several_sheets = self.session.doc().sheets().len() > 1;
-
+        let menus = self.menus();
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("文件", |ui| {
-                item(ui, "新建", "⌘N", true, Action::New);
-                item(ui, "打开…", "⌘O", true, Action::Open);
-                ui.separator();
-                item(ui, "保存", "⌘S", editable, Action::Save);
-                item(ui, "另存为…", "⇧⌘S", true, Action::SaveAs);
-                ui.separator();
-                item(ui, "导出 SVG…", "", true, Action::ExportSvg);
-            });
-            ui.menu_button("编辑", |ui| {
-                item(ui, "撤销", "⌘Z", can_undo, Action::Undo);
-                item(ui, "重做", "⇧⌘Z", can_redo, Action::Redo);
-                ui.separator();
-                item(
-                    ui,
-                    "编辑标题",
-                    "空格",
-                    editable && has_selection,
-                    Action::StartEdit,
-                );
-                item(ui, "删除", "⌫", editable && has_selection, Action::Delete);
-                ui.separator();
-                item(ui, "查找…", "⌘F", true, Action::Find);
-            });
-            ui.menu_button("插入", |ui| {
-                item(ui, "子主题", "Tab", editable, Action::AddChild);
-                item(
-                    ui,
-                    "同级主题（之后）",
-                    "Enter",
-                    editable,
-                    Action::AddSibling { before: false },
-                );
-                item(
-                    ui,
-                    "同级主题（之前）",
-                    "⇧Enter",
-                    editable,
-                    Action::AddSibling { before: true },
-                );
-                ui.separator();
-                item(ui, "新画布", "", editable, Action::AddSheet);
-            });
-            ui.menu_button("查看", |ui| {
-                item(ui, "放大", "⌘=", true, Action::ZoomIn);
-                item(ui, "缩小", "⌘-", true, Action::ZoomOut);
-                item(ui, "实际大小", "⌘0", true, Action::ZoomReset);
-                item(ui, "适应窗口", "", true, Action::FitScreen);
-                ui.separator();
-                item(
-                    ui,
-                    "折叠或展开",
-                    "⌘/",
-                    editable && has_selection,
-                    Action::ToggleFold,
-                );
-                item(ui, "大纲", "", true, Action::ToggleOutline);
-            });
-            ui.menu_button("画布", |ui| {
-                item(
-                    ui,
-                    "重命名当前画布…",
-                    "",
-                    editable,
-                    Action::RenameSheet(sheet),
-                );
-                item(
-                    ui,
-                    "删除当前画布",
-                    "",
-                    editable && several_sheets,
-                    Action::RemoveSheet(sheet),
-                );
-            });
+            for menu in &menus {
+                ui.menu_button(menu.title, |ui| {
+                    for item in &menu.items {
+                        match item {
+                            MenuItem::Separator => {
+                                ui.separator();
+                            }
+                            MenuItem::Entry(entry) => {
+                                let keys = entry
+                                    .shortcut
+                                    .map(|s| ui.ctx().format_shortcut(&s.egui()))
+                                    .unwrap_or_default();
+                                let button = egui::Button::new(entry.label).shortcut_text(keys);
+                                if ui.add_enabled(entry.enabled, button).clicked() {
+                                    chosen = Some(entry.action.clone());
+                                    ui.close();
+                                }
+                            }
+                        }
+                    }
+                });
+            }
             if let Some(status) = &self.status {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(status).weak());
@@ -934,6 +1029,12 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(format!("{:.0}%", self.view.zoom * 100.0));
+                // 用系统菜单栏时窗口里没有菜单栏，状态消息改放在这里。
+                if self.native_menu
+                    && let Some(status) = &self.status
+                {
+                    ui.label(egui::RichText::new(status).weak());
+                }
                 if let Some(layout) = &self.layout {
                     ui.label(format!("{} 个主题", layout.nodes.len()));
                     if let Some(name) = &layout.unsupported_structure {

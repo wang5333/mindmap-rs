@@ -294,7 +294,8 @@
 文本样式	text.italic	斜体	Italic	Free	⌘I	包内:快捷键表(main.js)/快捷键助手
 文本样式	text.underline	下划线	Underline	Free	⌘U	包内:快捷键表(main.js)/快捷键助手
 文本样式	text.strikethrough	删除线	Strikethrough	Free		包内:快捷键表(main.js)/快捷键助手
-文本样式	text.color	文字颜色（含「跟随分支」）	Text Color / Follow Branch	Free		包内:格式面板脚本
+文本样式	text.color	文字颜色（取色）	Text Color	Free		包内:格式面板脚本
+文本样式	text.colorFollowBranch	文字颜色「跟随分支」（从原 text.color 拆出，文件里怎么记未查）	Text Color Follow Branch	Free		包内:格式面板脚本
 文本样式	text.transform	大小写：无 / 全大写 / 全小写 / 首字母大写	Text Transform	Free		包内:格式面板脚本；包内:快捷键表(main.js)/快捷键助手
 文本样式	text.align	文字对齐：左 / 中 / 右	Text Align	Free		包内:格式面板脚本；包内:快捷键表(main.js)/快捷键助手
 文本样式	text.cjkFont	中日韩字体（画布级）	CJK Font	Free		包内:格式面板脚本

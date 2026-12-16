@@ -739,6 +739,20 @@ static REGISTRY: &[CommandSpec] = &[
         run: style::text_align_cmd,
     },
     CommandSpec {
+        id: "text.color",
+        title: "文字颜色",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "#RRGGBB 或 #RRGGBBAA；不填则清除主题自己的设置，回到风格的文字颜色。「跟随分支」还不支持",
+            ),
+        ],
+        run: style::text_color,
+    },
+    CommandSpec {
         id: "style.shape",
         title: "主题形状",
         effect: Effect::Edit,

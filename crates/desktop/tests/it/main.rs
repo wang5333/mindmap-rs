@@ -467,3 +467,329 @@ fn an_agent_edits_the_open_window_and_the_user_can_undo_it() {
         "用户能撤销 Agent 的修改"
     );
 }
+
+// ---- 格式面板、菜单、图标、从系统打开文件 ----
+
+/// 主题自身样式里的一个键。
+fn own_style(harness: &Harness<'_, App>, title: &str, prop: &str) -> Option<String> {
+    let doc = doc(harness);
+    let key = doc.find(&id_by_title(harness, title)).unwrap();
+    doc.topic(key)
+        .unwrap()
+        .extra
+        .get("style")?
+        .get("properties")?
+        .get(prop)?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn structure_of(harness: &Harness<'_, App>, title: &str) -> Option<String> {
+    let doc = doc(harness);
+    let key = doc.find(&id_by_title(harness, title)).unwrap();
+    doc.topic(key).unwrap().structure.clone()
+}
+
+/// 打开下拉框再点其中一项。
+fn pick(harness: &mut Harness<'_, App>, combo: &str, option: &str) {
+    harness.get_by_label(combo).click();
+    harness.run();
+    harness.get_by_label(option).click();
+    harness.run();
+}
+
+#[test]
+fn format_panel_styles_the_selected_topic_through_commands_and_each_click_undoes() {
+    let mut harness = harness();
+    build_small_tree(&mut harness);
+    let a = id_by_title(&harness, "A");
+    harness.state_mut().select(Some(&a));
+    harness.run();
+    assert!(harness.state().panel_open(), "格式面板默认展开");
+
+    // 每个控件对应的命令：style.fillColor、style.borderColor、text.color、
+    // text.bold、text.italic、text.fontSize、style.shape、style.branchShape、
+    // style.branchPattern、structure.set、structure.followParent。
+    harness.get_by_label("填充颜色 #C0392B").click();
+    harness.run();
+    assert_eq!(
+        own_style(&harness, "A", "svg:fill").as_deref(),
+        Some("#C0392B")
+    );
+    harness.get_by_label("边框颜色：无").click();
+    harness.run();
+    assert_eq!(
+        own_style(&harness, "A", "border-line-color").as_deref(),
+        Some("none")
+    );
+    harness.get_by_label("文字颜色 #2670B8").click();
+    harness.run();
+    assert_eq!(
+        own_style(&harness, "A", "fo:color").as_deref(),
+        Some("#2670B8")
+    );
+    harness.get_by_label("粗体").click();
+    harness.run();
+    assert_eq!(
+        own_style(&harness, "A", "fo:font-weight").as_deref(),
+        Some("bold")
+    );
+    harness.get_by_label("斜体").click();
+    harness.run();
+    assert_eq!(
+        own_style(&harness, "A", "fo:font-style").as_deref(),
+        Some("italic")
+    );
+    pick(&mut harness, "字号", "24");
+    assert_eq!(
+        own_style(&harness, "A", "fo:font-size").as_deref(),
+        Some("24pt")
+    );
+    pick(&mut harness, "形状", "椭圆");
+    assert_eq!(
+        own_style(&harness, "A", "shape-class").as_deref(),
+        Some("org.xmind.topicShape.ellipse")
+    );
+    pick(&mut harness, "线形", "曲线（curve）");
+    assert_eq!(
+        own_style(&harness, "A", "line-class").as_deref(),
+        Some("org.xmind.branchConnection.curve")
+    );
+    pick(&mut harness, "线样式", "虚线");
+    assert_eq!(
+        own_style(&harness, "A", "line-pattern").as_deref(),
+        Some("dash")
+    );
+    pick(&mut harness, "结构", "逻辑图（向右）");
+    assert_eq!(
+        structure_of(&harness, "A").as_deref(),
+        Some("org.xmind.ui.logic.right")
+    );
+    pick(&mut harness, "结构", "跟随上级");
+    assert_eq!(structure_of(&harness, "A"), None);
+
+    // 一次点击一步撤销：撤 11 步回到没有样式。
+    for _ in 0..11 {
+        press_with(&mut harness, Modifiers::COMMAND, Key::Z);
+    }
+    let doc = doc(&harness);
+    let key = doc.find(&a).unwrap();
+    assert_eq!(doc.topic(key).unwrap().extra.get("style"), None);
+    assert_eq!(doc.topic(key).unwrap().structure, None);
+    assert!(harness.state().session().can_redo());
+}
+
+#[test]
+fn without_a_selection_the_panel_edits_the_canvas_and_can_be_collapsed() {
+    let mut harness = harness();
+    harness.state_mut().select(None);
+    harness.run();
+    let structure_before = structure_of(&harness, "中心主题");
+
+    harness.get_by_label("背景颜色 #FFF3BF").click();
+    harness.run();
+    let sheet = &doc(&harness).sheets()[0];
+    assert!(
+        serde_json::to_string(&sheet.extra)
+            .unwrap()
+            .contains("#FFF3BF"),
+        "map.background 写进了画布"
+    );
+    pick(&mut harness, "画布结构", "组织结构图（向下）");
+    assert_eq!(
+        structure_of(&harness, "中心主题").as_deref(),
+        Some("org.xmind.ui.org-chart.down"),
+        "画布结构就是中心主题的 structure.set"
+    );
+    press_with(&mut harness, Modifiers::COMMAND, Key::Z);
+    press_with(&mut harness, Modifiers::COMMAND, Key::Z);
+    assert_eq!(structure_of(&harness, "中心主题"), structure_before);
+    assert!(
+        !serde_json::to_string(&doc(&harness).sheets()[0].extra)
+            .unwrap()
+            .contains("#FFF3BF")
+    );
+
+    // 收起：点 ▶；再用 ⌘] 展开。
+    harness.get_by_label("▶").click();
+    harness.run();
+    assert!(!harness.state().panel_open());
+    assert!(harness.query_by_label("背景颜色 #FFF3BF").is_none());
+    press_with(&mut harness, Modifiers::COMMAND, Key::CloseBracket);
+    assert!(harness.state().panel_open());
+}
+
+#[test]
+fn a_read_only_file_shows_the_panel_but_does_not_change() {
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/legacy-xml-only.xmind");
+    let mut harness = harness();
+    harness.state_mut().perform(Action::OpenPath(sample));
+    harness.run();
+    let before = harness.state().session().doc().revision();
+    harness.get_by_label("背景颜色 #FFF3BF").click();
+    harness.run();
+    assert_eq!(harness.state().session().doc().revision(), before);
+}
+
+#[test]
+fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
+    let harness = harness();
+    let menus = harness.state().menus();
+    let titles: Vec<&str> = menus.iter().map(|m| m.title).collect();
+    assert_eq!(titles, ["文件", "编辑", "插入", "格式", "视图", "画布"]);
+    let window_only = [
+        Action::ZoomIn,
+        Action::ZoomOut,
+        Action::ZoomReset,
+        Action::FitScreen,
+        Action::ToggleOutline,
+        Action::TogglePanel,
+    ];
+    let mut shortcuts = Vec::new();
+    for menu in &menus {
+        for entry in menu.entries() {
+            match entry.action.command() {
+                Some(id) => assert!(
+                    mm_session::commands::find(id).is_some(),
+                    "{} 用的命令 {id} 没有登记",
+                    entry.label
+                ),
+                None => assert!(
+                    window_only.contains(&entry.action),
+                    "{} 既不是命令也不是窗口动作",
+                    entry.label
+                ),
+            }
+            if let Some(shortcut) = entry.shortcut
+                && entry.action != Action::TogglePanel
+            {
+                assert!(
+                    !shortcuts.contains(&shortcut),
+                    "{} 的快捷键和别的菜单项重复",
+                    entry.label
+                );
+                shortcuts.push(shortcut);
+            }
+        }
+    }
+    // 菜单上的命令覆盖到了这些：
+    let commands: Vec<&str> = menus
+        .iter()
+        .flat_map(|m| m.entries())
+        .filter_map(|e| e.action.command())
+        .collect();
+    for id in [
+        "file.new",
+        "file.open",
+        "file.save",
+        "file.saveAs",
+        "file.export.svg",
+        "export.markdown",
+        "export.opml",
+        "edit.undo",
+        "edit.redo",
+        "edit.duplicate",
+        "edit.deleteSingleTopic",
+        "topic.addChild",
+        "topic.addSibling",
+        "topic.addParent",
+        "topic.moveUp",
+        "topic.moveDown",
+        "text.bold",
+        "text.italic",
+        "text.underline",
+        "edit.resetStyle",
+        "view.toggleFoldAll",
+        "sheet.add",
+    ] {
+        assert!(commands.contains(&id), "菜单里没有 {id}");
+    }
+}
+
+#[test]
+fn menu_shortcuts_run_their_commands_and_leave_text_editing_alone() {
+    let mut harness = harness();
+    build_small_tree(&mut harness);
+    let b = id_by_title(&harness, "B");
+    harness.state_mut().select(Some(&b));
+    harness.run();
+
+    // ⌘D：edit.duplicate。
+    press_with(&mut harness, Modifiers::COMMAND, Key::D);
+    assert_eq!(children_of(&harness, "中心主题"), ["A", "B", "B"]);
+    // ⌘B：text.bold。
+    press_with(&mut harness, Modifiers::COMMAND, Key::B);
+    let selected = harness.state().selected().unwrap().to_string();
+    let d = doc(&harness);
+    let key = d.find(&selected).unwrap();
+    assert!(d.topic(key).unwrap().extra.contains_key("style"));
+    // ⌘↩：topic.addParent，新主题直接进入编辑。
+    press_with(&mut harness, Modifiers::COMMAND, Key::Enter);
+    assert!(harness.state().is_editing());
+    assert!(harness.state().is_typing() || harness.state().is_editing());
+    // 编辑中按 ⌘D 不应该复制主题：这类菜单项在输入框里让出按键。
+    let before = doc(&harness).live_count();
+    press_with(&mut harness, Modifiers::COMMAND, Key::D);
+    assert_eq!(doc(&harness).live_count(), before);
+    press(&mut harness, Key::Escape);
+}
+
+#[test]
+fn the_in_window_menu_bar_runs_the_same_actions() {
+    let mut harness = harness();
+    build_small_tree(&mut harness);
+    let a1 = id_by_title(&harness, "A1");
+    harness.state_mut().select(Some(&a1));
+    harness.run();
+    // 插入 → 上级主题：topic.addParent。
+    harness.get_by_label("插入").click();
+    harness.run();
+    harness.get_by_label_contains("上级主题").click();
+    harness.run();
+    type_text(&mut harness, "新上级");
+    press(&mut harness, Key::Enter);
+    assert_eq!(children_of(&harness, "A"), ["新上级"]);
+    assert_eq!(children_of(&harness, "新上级"), ["A1"]);
+}
+
+#[test]
+fn the_app_icon_is_a_square_picture_with_transparent_corners() {
+    let icon = mm_desktop::app_icon().expect("图标位图能解开");
+    assert_eq!(icon.width, icon.height);
+    assert!(icon.width >= 128);
+    let alpha = |x: u32, y: u32| icon.rgba[((y * icon.width + x) * 4 + 3) as usize];
+    assert_eq!(alpha(0, 0), 0, "四角透明，系统才会按圆角方块显示");
+    assert_eq!(alpha(icon.width / 2, icon.height / 2), 255);
+}
+
+#[test]
+fn a_file_handed_over_by_the_system_is_opened_with_file_open() {
+    use std::ffi::OsString;
+    let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+    assert_eq!(mm_desktop::file_from_args(args(&["mindmap"])), None);
+    assert_eq!(
+        mm_desktop::file_from_args(args(&["mindmap", "-psn_0_12345", "/tmp/a.xmind"])),
+        Some(PathBuf::from("/tmp/a.xmind"))
+    );
+    assert_eq!(
+        mm_desktop::file_from_args(args(&[
+            "mindmap",
+            "file:///tmp/%E5%AF%BC%20%E5%9B%BE.xmind"
+        ])),
+        Some(PathBuf::from("/tmp/导 图.xmind"))
+    );
+
+    // 启动参数里的文件走 file.open 打开。
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/重构路线.xmind");
+    let path = mm_desktop::file_from_args(vec![
+        OsString::from("mindmap"),
+        sample.clone().into_os_string(),
+    ])
+    .unwrap();
+    let mut harness = harness();
+    harness.state_mut().perform(Action::OpenPath(path));
+    harness.run();
+    assert_eq!(harness.state().session().path(), Some(sample.as_path()));
+    assert_eq!(harness.state().window_title(), "重构路线.xmind");
+}

@@ -29,6 +29,14 @@ fn color(value: &str) -> Result<String, CommandError> {
     }
 }
 
+/// 只接受 `#RRGGBB`、`#RRGGBBAA`。文字颜色没有「无」这个取值。
+fn hex_color(value: &str) -> Result<String, CommandError> {
+    match color(value) {
+        Ok(value) if value != "none" => Ok(value),
+        _ => Err(bad("颜色（#RRGGBB 或 #RRGGBBAA）", value)),
+    }
+}
+
 /// 长度：数字，可带 pt 单位，如 `2`、`1.5`、`14pt`。
 fn length_value(value: &str) -> Option<f64> {
     let number = value.strip_suffix("pt").unwrap_or(value);
@@ -295,6 +303,7 @@ setter! {
     font_size => "fo:font-size", positive_length;
     text_transform_cmd => "fo:text-transform", text_transform;
     text_align_cmd => "fo:text-align", text_align;
+    text_color => "fo:color", hex_color;
     fill_pattern_cmd => "fill-pattern", fill_pattern;
     border_color => "border-line-color", color;
     border_width => "border-line-width", length;

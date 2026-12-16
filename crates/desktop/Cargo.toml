@@ -21,6 +21,11 @@ eframe = { version = "0.38", default-features = false, features = ["wgpu", "acce
 rfd = { version = "0.18", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
+# 原生菜单栏只在 macOS 上用（见 src/native_menu.rs）。Windows 上 muda 挂菜单要调 unsafe 函数，
+# 本工作区禁用 unsafe，所以 Windows 仍用窗口内的菜单栏。
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22", default-features = false }
+
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 egui_system_font_provider = "0.38"

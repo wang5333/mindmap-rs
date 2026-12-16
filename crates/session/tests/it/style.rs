@@ -335,3 +335,44 @@ fn reset_style_drops_the_topic_own_style_only() {
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(props(&s, "n"), json!({ "fo:font-size": "30" }));
 }
+
+#[test]
+fn text_color_writes_fo_color_and_refuses_none() {
+    let mut s = styled();
+    ok(
+        &mut s,
+        "text.color",
+        json!({ "topic": "m", "value": "#C0392B" }),
+    );
+    assert_eq!(
+        props(&s, "m"),
+        json!({ "zz-unknown": "1", "fo:color": "#C0392B" }),
+        "只加一个键，不认识的键原样保留"
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(props(&s, "m"), json!({ "zz-unknown": "1" }));
+
+    // 文字没有「无颜色」；颜色名也不认。失败时文档不变。
+    for value in ["none", "red", "#12345"] {
+        assert_eq!(
+            run(
+                &mut s,
+                "text.color",
+                json!({ "topic": "n", "value": value })
+            )
+            .unwrap_err()
+            .code(),
+            "bad-args",
+            "{value}"
+        );
+    }
+    assert_eq!(field(&s, "n", "style"), None);
+
+    ok(
+        &mut s,
+        "text.color",
+        json!({ "topic": "n", "value": "#00000080" }),
+    );
+    ok(&mut s, "text.color", json!({ "topic": "n" }));
+    assert_eq!(field(&s, "n", "style"), None, "清除后不留空样式");
+}
