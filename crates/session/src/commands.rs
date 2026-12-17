@@ -210,6 +210,29 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "select.navigate",
+        title: "按方向移动选区，边界停留，返回 sheetIndex、topics 和 focus",
+        effect: Effect::Query,
+        params: &[
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "起点主题 ID。省略时回中心，连接窗口且未指定画布时从当前单选出发",
+            ),
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，须与起点同页，无起点时默认当前画布或第一张",
+            ),
+            req(
+                "direction",
+                ParamKind::Text,
+                "导航方向，取 up/down/left/right 之一",
+            ),
+        ],
+        run: selection::navigate,
+    },
+    CommandSpec {
         id: "select.floating",
         title: "选中画布内全部自由主题，返回的 topics 不含其普通子主题",
         effect: Effect::Query,
@@ -2392,4 +2415,17 @@ fn tab_info(s: &Session) -> Value {
             "dirty": t.is_dirty(),
         })).collect::<Vec<_>>(),
     })
+}
+
+/// 复用窗口已量字的布局。参数校验和选点与无窗口命令共用。
+pub fn navigate_with_layout(
+    s: &Session,
+    args: &Args,
+    layout: &mm_layout::SheetLayout,
+) -> Result<Value, CommandError> {
+    let id = "select.navigate";
+    find(id)
+        .ok_or_else(|| CommandError::UnknownCommand(id.into()))?
+        .check_args(args)?;
+    selection::navigate_in(s, args, Some(layout))
 }

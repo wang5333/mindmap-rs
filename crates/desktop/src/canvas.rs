@@ -51,14 +51,6 @@ impl View {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Direction {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
 /// 拖动主题时，松手会落在哪里。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drop {
@@ -70,42 +62,6 @@ enum Drop {
 pub(crate) enum Drag {
     Pan,
     Topic { node: usize, moved: bool },
-}
-
-/// 方向键移动选中项。先在同一层、同一侧的主题里找那个方向上最近的，
-/// 找不到再看父主题和子主题里有没有在那个方向上的。按画面位置判断，所以各种结构通用。
-pub(crate) fn neighbour(layout: &SheetLayout, index: usize, direction: Direction) -> Option<usize> {
-    let node = layout.nodes.get(index)?;
-    // 对方整个在本主题的那个方向之外时，返回隔了多远。
-    let beyond = |other: &Placed| {
-        let gap = match direction {
-            Direction::Right => other.rect.x - node.rect.right(),
-            Direction::Left => node.rect.x - other.rect.right(),
-            Direction::Down => other.rect.y - node.rect.bottom(),
-            Direction::Up => node.rect.y - other.rect.bottom(),
-        };
-        (gap >= 0.0).then_some(gap)
-    };
-    let same_level = layout
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(i, n)| *i != index && n.depth == node.depth && n.side == node.side)
-        .filter_map(|(i, n)| beyond(n).map(|gap| (i, gap)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i);
-    if same_level.is_some() {
-        return same_level;
-    }
-    if let Some(parent) = node.parent
-        && layout.nodes.get(parent).and_then(beyond).is_some()
-    {
-        return Some(parent);
-    }
-    layout
-        .nodes
-        .iter()
-        .position(|n| n.parent == Some(index) && beyond(n).is_some())
 }
 
 /// 按布局给的图元画一个标记。`origin` 是方格的左上角，`cell` 是它的边长。

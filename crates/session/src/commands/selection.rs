@@ -1,5 +1,6 @@
 //! 引擎解析选区，窗口显示选中项。无窗口时可将 topics 传给接受多选的命令。
-use super::{Args, CommandError, Session, id_of, sheet};
+use super::{Args, CommandError, EstimateMeasurer, Metrics, Session, id_of, layout_sheet, sheet};
+use mm_layout::{Placed, SheetLayout};
 use mm_model::TopicKey;
 use serde_json::{Value, json};
 
@@ -148,4 +149,94 @@ pub(super) fn outline_extend(s: &Session, args: &Args, down: bool) -> Result<Val
     let mut value = result(s, page, sel);
     value["focus"] = json!(id_of(s, rows[new_fi].0));
     Ok(value)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// 方向键移动选中项。先在同一层、同一侧的主题里找那个方向上最近的，
+/// 找不到再看父主题和子主题里有没有在那个方向上的。按画面位置判断，所以各种结构通用。
+fn neighbour(layout: &SheetLayout, index: usize, direction: Direction) -> Option<usize> {
+    let node = layout.nodes.get(index)?;
+    // 对方整个在本主题的那个方向之外时，返回隔了多远。
+    let beyond = |other: &Placed| {
+        let gap = match direction {
+            Direction::Right => other.rect.x - node.rect.right(),
+            Direction::Left => node.rect.x - other.rect.right(),
+            Direction::Down => other.rect.y - node.rect.bottom(),
+            Direction::Up => node.rect.y - other.rect.bottom(),
+        };
+        (gap >= 0.0).then_some(gap)
+    };
+    let same_level = layout
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| *i != index && n.depth == node.depth && n.side == node.side)
+        .filter_map(|(i, n)| beyond(n).map(|gap| (i, gap)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i);
+    if same_level.is_some() {
+        return same_level;
+    }
+    if let Some(parent) = node.parent
+        && layout.nodes.get(parent).and_then(beyond).is_some()
+    {
+        return Some(parent);
+    }
+    layout
+        .nodes
+        .iter()
+        .position(|n| n.parent == Some(index) && beyond(n).is_some())
+}
+
+pub(super) fn navigate(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    navigate_in(s, args, None)
+}
+
+pub(super) fn navigate_in(
+    s: &Session,
+    args: &Args,
+    visible: Option<&SheetLayout>,
+) -> Result<Value, CommandError> {
+    let dir_str = super::text(args, "direction")
+        .ok_or_else(|| CommandError::BadArgs("缺少 direction 参数".into()))?;
+    let direction = match dir_str {
+        "up" => Direction::Up,
+        "down" => Direction::Down,
+        "left" => Direction::Left,
+        "right" => Direction::Right,
+        other => return Err(CommandError::BadArgs(format!("无效方向 {other}"))),
+    };
+
+    let (page, start) = if args.contains_key("topic") {
+        let (page, key) = anchor(s, args)?;
+        if args.contains_key("sheet") && sheet(s, args)? != page {
+            return Err(CommandError::BadArgs("主题不在指定画布".into()));
+        }
+        (page, Some(key))
+    } else {
+        (sheet(s, args)?, None)
+    };
+    let root = s.doc().sheets()[page].root;
+    let estimated;
+    let layout: &SheetLayout = match visible {
+        Some(l) if l.nodes.first().is_some_and(|n| n.topic == root) => l,
+        _ => {
+            estimated = layout_sheet(s.doc(), page, &EstimateMeasurer, &Metrics::default())
+                .ok_or_else(|| CommandError::Internal("排版失败".into()))?;
+            &estimated
+        }
+    };
+    let target = start
+        .and_then(|key| layout.nodes.iter().position(|n| n.topic == key))
+        .map(|i| layout.nodes[neighbour(layout, i, direction).unwrap_or(i)].topic)
+        .unwrap_or(root);
+    let id = id_of(s, target);
+    Ok(json!({"sheetIndex": page, "focus": id, "topics": [id]}))
 }

@@ -2581,3 +2581,83 @@ fn overview_add_and_switch_sheet() {
     assert_eq!(h.state().layout().unwrap().nodes.len(), count);
     assert_eq!(h.state().sheet(), 0);
 }
+
+#[test]
+fn desktop_navigate_folded() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+
+    h.state_mut().select(Some(&a));
+    h.run();
+
+    // 折叠 A
+    h.state_mut().perform(Action::ToggleFold);
+    h.run();
+
+    // 折叠后向右不能选中隐藏的 A1
+    press(&mut h, Key::ArrowRight);
+    let sel = h.state().selected();
+    assert_eq!(sel, Some(a.as_str()));
+}
+
+#[test]
+fn desktop_navigate_edit_focus() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+
+    h.state_mut().select(Some(&a));
+    h.run();
+
+    // 进入编辑模式
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+
+    // 编辑中方向键应交给输入框
+    press(&mut h, Key::ArrowRight);
+    assert!(h.state().is_editing());
+    assert_eq!(h.state().selected(), Some(a.as_str()));
+}
+
+#[test]
+fn desktop_navigate_no_selection() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let root = root_id(&h);
+
+    // 无选区时导航应选中中心
+    h.state_mut().select(None);
+    h.run();
+
+    press(&mut h, Key::ArrowRight);
+    let sel = h.state().selected();
+    assert_eq!(sel, Some(root.as_str()));
+}
+
+#[test]
+fn navigate_agent_and_keyboard_share_current_sheet_and_selection() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::SelectAll);
+    h.run();
+    assert_eq!(h.state().selection_count(), 4);
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().selected(), Some(root_id(&h).as_str()));
+    let args = serde_json::json!({"direction":"right"});
+    let result = h
+        .state_mut()
+        .run_for_agent("select.navigate", args.as_object().unwrap())
+        .unwrap();
+    assert_eq!(result["focus"], id_by_title(&h, "A"));
+    assert_eq!(h.state().selected(), result["focus"].as_str());
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    h.state_mut().select(None);
+    let result = h
+        .state_mut()
+        .run_for_agent("select.navigate", args.as_object().unwrap())
+        .unwrap();
+    assert_eq!(result["sheetIndex"], 1);
+    assert_eq!(h.state().selected(), result["focus"].as_str());
+}

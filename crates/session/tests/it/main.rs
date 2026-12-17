@@ -1997,3 +1997,120 @@ fn overview_explicit_state_preserves_history() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn navigate_basic() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "structure.set",
+        json!({"topic": r, "structure": "logic.right"}),
+    );
+    let a = add(&mut s, &r, "A");
+    let b = add(&mut s, &r, "B");
+    let a1 = add(&mut s, &a, "A1");
+    for (from, dir, to) in [
+        (&a, "down", &b),
+        (&b, "up", &a),
+        (&a, "right", &a1),
+        (&a1, "left", &a),
+    ] {
+        let v = ok(
+            &mut s,
+            "select.navigate",
+            json!({"topic": from, "direction": dir}),
+        );
+        assert_eq!(v["focus"], *to);
+        assert_eq!(v["topics"], json!([to]));
+    }
+    ok(
+        &mut s,
+        "topic.setFolded",
+        json!({"topic": a, "folded": true}),
+    );
+    let v = ok(
+        &mut s,
+        "select.navigate",
+        json!({"topic": a, "direction": "right"}),
+    );
+    assert_eq!(v["focus"], a);
+    let v = ok(
+        &mut s,
+        "select.navigate",
+        json!({"topic": a1, "direction": "left"}),
+    );
+    assert_eq!(v["focus"], r);
+}
+
+#[test]
+fn navigate_no_side_effect() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "select.navigate",
+        json!({"topic": r, "direction": "right"}),
+    );
+    assert!(!s.can_undo());
+    assert!(!s.is_dirty());
+}
+#[test]
+fn navigate_invalid_direction() {
+    let mut s = Session::blank_seeded(1);
+    let result = run(
+        &mut s,
+        "select.navigate",
+        json!({
+            "direction": "diagonal"
+        }),
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn navigate_no_topic_returns_center() {
+    let mut s = Session::blank_seeded(1);
+    let root = root(&mut s, 0);
+    let _a = add(&mut s, &root, "A");
+
+    // 无 topic 参数应回中心
+    let v = ok(
+        &mut s,
+        "select.navigate",
+        json!({
+            "direction": "down"
+        }),
+    );
+    assert_eq!(v["focus"], json!(root));
+}
+
+#[test]
+fn navigate_rejects_other_sheet_and_bad_topic() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let r = root(&mut s, 1);
+    assert!(
+        run(
+            &mut s,
+            "select.navigate",
+            json!({"topic":r,"sheet":0,"direction":"right"})
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "select.navigate",
+            json!({"topic":"missing","direction":"right"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        ok(
+            &mut s,
+            "select.navigate",
+            json!({"topic":r,"direction":"right"})
+        )["sheetIndex"],
+        1
+    );
+}

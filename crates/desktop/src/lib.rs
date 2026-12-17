@@ -635,7 +635,26 @@ impl App {
             ) {
                 args.entry("sheet").or_insert(json!(self.sheet));
             }
-            let result = self.session.run(id, &args)?;
+            let result = if id == "select.navigate" {
+                if !args.contains_key("topic") && !args.contains_key("sheet") {
+                    if let Some(topic) = self.selected_id() {
+                        args.insert("topic".into(), json!(topic));
+                    } else {
+                        args.insert("sheet".into(), json!(self.sheet));
+                    }
+                }
+                if let Some(layout) = self.layout.as_ref().filter(|_| {
+                    self.layout_stamp.is_some_and(|(revision, sheet, _)| {
+                        revision == self.session.doc().revision() && sheet == self.sheet
+                    })
+                }) {
+                    mm_session::commands::navigate_with_layout(&self.session, &args, layout)?
+                } else {
+                    self.session.run(id, &args)?
+                }
+            } else {
+                self.session.run(id, &args)?
+            };
             if let Some(page) = result["sheetIndex"].as_u64() {
                 self.switch_sheet(page as usize);
             }
@@ -651,7 +670,10 @@ impl App {
             {
                 self.select_one(self.id_of(key));
             }
-            if let (Some(topic), Some(focus)) = (
+            if id == "select.navigate" {
+                self.reveal = self.selected.clone();
+                self.center_root = false;
+            } else if let (Some(topic), Some(focus)) = (
                 args.get("topic").and_then(Value::as_str),
                 result["focus"].as_str(),
             ) {
@@ -1607,16 +1629,16 @@ impl App {
             }
         }
         for (key, direction) in [
-            (Key::ArrowUp, canvas::Direction::Up),
-            (Key::ArrowDown, canvas::Direction::Down),
-            (Key::ArrowLeft, canvas::Direction::Left),
-            (Key::ArrowRight, canvas::Direction::Right),
+            (Key::ArrowUp, "up"),
+            (Key::ArrowDown, "down"),
+            (Key::ArrowLeft, "left"),
+            (Key::ArrowRight, "right"),
         ] {
             if ctx.input_mut(|i| i.consume_key(none, key)) {
                 if self.session.view().outliner && matches!(key, Key::ArrowUp | Key::ArrowDown) {
                     self.outline_step(key == Key::ArrowDown);
                 } else {
-                    self.navigate(direction);
+                    self.run("select.navigate", json!({"direction":direction}));
                 }
             }
         }
@@ -1640,22 +1662,6 @@ impl App {
             {
                 self.start_edit(&id, Some(&typed));
             }
-        }
-    }
-
-    fn navigate(&mut self, direction: canvas::Direction) {
-        let Some(layout) = &self.layout else { return };
-        let current = self
-            .selected_key()
-            .and_then(|key| layout.nodes.iter().position(|n| n.topic == key));
-        let target = match current {
-            Some(index) => canvas::neighbour(layout, index, direction),
-            None => Some(0),
-        };
-        if let Some(node) = target.and_then(|i| layout.nodes.get(i)) {
-            let id = self.id_of(node.topic);
-            self.reveal = id.clone();
-            self.select_one(id);
         }
     }
 
