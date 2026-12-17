@@ -122,3 +122,13 @@ fn align_center() {
         },
     );
 }
+
+#[test]
+fn align_right() {
+    check_alignment(
+        "topic.alignRight",
+        "x",
+        |r| r.right(),
+        |rs| rs.iter().map(|r| r.right()).fold(f32::MIN, f32::max),
+    );
+}

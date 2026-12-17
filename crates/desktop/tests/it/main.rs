@@ -3900,3 +3900,8 @@ fn align_left_uses_window_layout() {
 fn align_center_uses_window_layout() {
     check_window_alignment(Action::AlignCenter, |r| r.x + r.w / 2.0);
 }
+
+#[test]
+fn align_right_uses_window_layout() {
+    check_window_alignment(Action::AlignRight, |r| r.right());
+}

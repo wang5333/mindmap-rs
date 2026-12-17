@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(crate) enum Alignment {
+    Right,
     Center,
     Left,
 }
@@ -17,6 +18,7 @@ pub(crate) fn mode(id: &str) -> Option<Alignment> {
     match id {
         "topic.alignLeft" => Some(Alignment::Left),
         "topic.alignCenter" => Some(Alignment::Center),
+        "topic.alignRight" => Some(Alignment::Right),
         _ => None,
     }
 }
@@ -88,6 +90,7 @@ pub(crate) fn align(
     for (key, mut pos, old_x, half) in pending {
         let new_x = match mode {
             Alignment::Left => min + half,
+            Alignment::Right => max - half,
             Alignment::Center => (min + max) / 2.0,
         };
         if new_x.abs() > 1e7 {

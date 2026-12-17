@@ -54,6 +54,7 @@ pub enum Action {
     Redo,
     AlignLeft,
     AlignCenter,
+    AlignRight,
     AddFloating,
     AddChild,
     AddSibling {
@@ -1009,6 +1010,7 @@ impl App {
                 | Action::Paste
                 | Action::AlignLeft
                 | Action::AlignCenter
+                | Action::AlignRight
                 | Action::KeepTextOnly
         ) && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
@@ -1141,7 +1143,11 @@ impl App {
                     }
                 }
             }
-            Action::AlignCenter | Action::AlignLeft | Action::PasteStyle | Action::KeepTextOnly => {
+            Action::AlignCenter
+            | Action::AlignLeft
+            | Action::PasteStyle
+            | Action::AlignRight
+            | Action::KeepTextOnly => {
                 if let Some(command) = action.command() {
                     if !self.multiple.is_empty() {
                         self.run(command, json!({"topic":self.multiple_ids()}));
