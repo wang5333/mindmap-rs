@@ -170,6 +170,27 @@ fn tab_inserts_a_child_and_typing_names_it() {
     );
 }
 
+/// 新主题带着默认标题进入编辑：什么都不输入就确认，默认标题要留下；
+/// 输入框从空开始，打的字不能接在默认标题后面。
+#[test]
+fn a_new_topic_keeps_its_default_title_unless_something_is_typed() {
+    let mut harness = harness();
+    let root = root_id(&harness);
+    harness.state_mut().select(Some(&root));
+
+    press(&mut harness, Key::Tab);
+    assert!(harness.state().is_editing());
+    press(&mut harness, Key::Enter);
+    assert!(!harness.state().is_editing());
+    assert_eq!(titles(&harness), ["中心主题", "分支主题 1"]);
+
+    harness.state_mut().select(Some(&root));
+    press(&mut harness, Key::Tab);
+    type_text(&mut harness, "乙");
+    press(&mut harness, Key::Enter);
+    assert_eq!(titles(&harness), ["中心主题", "分支主题 1", "乙"]);
+}
+
 #[test]
 fn enter_inserts_a_sibling_after_and_shift_enter_before() {
     let mut harness = harness();

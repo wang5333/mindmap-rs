@@ -257,6 +257,42 @@ fn building_a_map_from_the_keyboard_commands() {
     ));
 }
 
+/// 不给标题时按原版起默认标题（docs/observed/01 第二节）；明确给空字符串仍然留空，
+/// 否则调用方没有办法建一个空标题的主题。
+#[test]
+fn a_topic_added_without_a_title_gets_the_default_one() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    let first = ok(&mut s, "topic.addChild", json!({ "parent": r }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&mut s, "topic.addSibling", json!({ "topic": first }));
+    ok(
+        &mut s,
+        "topic.addSibling",
+        json!({ "topic": first, "before": true }),
+    );
+    ok(&mut s, "topic.addChild", json!({ "parent": first }));
+    ok(
+        &mut s,
+        "topic.addChild",
+        json!({ "parent": first, "title": "" }),
+    );
+    assert_eq!(
+        tree(&mut s, 0),
+        "中心主题\n  分支主题 3\n  分支主题 1\n    细分主题 1\n    \n  分支主题 2"
+    );
+
+    // 默认标题是命令的一部分，撤销一步就连主题一起没了。
+    ok(&mut s, "edit.undo", json!({}));
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        tree(&mut s, 0),
+        "中心主题\n  分支主题 3\n  分支主题 1\n  分支主题 2"
+    );
+}
+
 #[test]
 fn launch_plan_survives_edit_move_undo_redo_and_two_saves() {
     let dir = TempDir::new("plan");

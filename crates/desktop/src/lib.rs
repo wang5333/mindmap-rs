@@ -77,6 +77,8 @@ struct Editing {
     text: String,
     /// 刚开始编辑，下一帧要把焦点交给输入框。
     focus: bool,
+    /// 刚新建的主题：输入框是空的，什么都没输入就结束时保留默认标题。
+    fresh: bool,
 }
 
 /// 有未保存的修改时，被拦下来等用户决定的动作。
@@ -416,6 +418,7 @@ impl App {
             topic: id.to_string(),
             text: replace_with.map_or(current, str::to_string),
             focus: true,
+            fresh: false,
         });
     }
 
@@ -430,7 +433,7 @@ impl App {
             .find(&edit.topic)
             .and_then(|key| self.session.doc().topic(key))
             .is_none_or(|topic| topic.title_str() == edit.text);
-        if !unchanged {
+        if !unchanged && !(edit.fresh && edit.text.is_empty()) {
             self.run(
                 "topic.setTitle",
                 json!({ "topic": edit.topic, "title": edit.text }),
@@ -631,7 +634,11 @@ impl App {
         if let Some(id) = result.get("id").and_then(Value::as_str) {
             let id = id.to_string();
             self.reveal = Some(id.clone());
-            self.start_edit(&id, None);
+            // 新主题带着默认标题。输入框从空开始，打字就是替换，和原版直接打字的效果一样。
+            self.start_edit(&id, Some(""));
+            if let Some(edit) = self.editing.as_mut() {
+                edit.fresh = true;
+            }
         }
     }
 

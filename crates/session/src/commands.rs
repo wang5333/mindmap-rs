@@ -271,7 +271,11 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[
             req("parent", ParamKind::Topic, "父主题 ID"),
-            opt("title", ParamKind::Text, "标题，默认为空"),
+            opt(
+                "title",
+                ParamKind::Text,
+                "标题。不给时用默认标题：中心主题下是「分支主题 N」，其余是「细分主题 N」；给空字符串则留空",
+            ),
             opt("index", ParamKind::Index, "插入位置，默认排在最后"),
         ],
         run: topic_add_child,
@@ -282,7 +286,11 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[
             TOPIC,
-            opt("title", ParamKind::Text, "标题，默认为空"),
+            opt(
+                "title",
+                ParamKind::Text,
+                "标题。不给时用默认标题：中心主题下是「分支主题 N」，其余是「细分主题 N」；给空字符串则留空",
+            ),
             opt("before", ParamKind::Bool, "插在前面，默认插在后面"),
         ],
         run: topic_add_sibling,
@@ -1199,12 +1207,32 @@ fn edit_redo(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
 
 // ---- 主题 ----
 
+/// 新主题的标题。没给标题时按原版的做法起一个默认标题（docs/observed/01 第二节，
+/// 中文界面）：挂在中心主题下叫「分支主题 N」，其余叫「细分主题 N」。
+///
+/// N 取「父主题现有的子主题数 + 1」。原版记录只有两个点：已有 4 个分支时得到 5，
+/// 没有子主题时得到 1；中间删过主题、或标题已被占用时原版怎么编号，未经原版确认。
+/// 原版还会给这样的主题写 `titleUnedited`，这个字段还没有建模，这里不写。
+fn title_or_default(session: &Session, parent: TopicKey, given: Option<&str>) -> String {
+    if let Some(title) = given {
+        return title.to_string();
+    }
+    let node = session.doc().topic(parent);
+    let number = node.map_or(0, |t| t.children().len()) + 1;
+    if node.is_some_and(|t| t.parent().is_none()) {
+        format!("分支主题 {number}")
+    } else {
+        format!("细分主题 {number}")
+    }
+}
+
 fn topic_add_child(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let parent = required_topic(session, args, "parent")?;
     let node = session.doc().topic(parent);
     let len = node.map_or(0, |t| t.children().len());
     let folded = node.is_some_and(|t| t.folded);
-    let (key, id) = session.new_topic(text(args, "title").unwrap_or_default().to_string())?;
+    let title = title_or_default(session, parent, text(args, "title"));
+    let (key, id) = session.new_topic(title)?;
     session.apply(Op::Attach {
         topic: key,
         parent,
@@ -1234,7 +1262,8 @@ fn topic_add_sibling(session: &mut Session, args: &Args) -> Result<Value, Comman
     }
     let at = position(session, parent, anchor)
         .ok_or_else(|| CommandError::Internal("主题不在父主题的子项里".into()))?;
-    let (key, id) = session.new_topic(text(args, "title").unwrap_or_default().to_string())?;
+    let title = title_or_default(session, parent, text(args, "title"));
+    let (key, id) = session.new_topic(title)?;
     session.apply(Op::Attach {
         topic: key,
         parent,

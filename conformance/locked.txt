@@ -1,5 +1,8 @@
 # 这些用例已经和原版记录一致，以后不许退步。由 `cargo xtask conform --lock` 追加，不要手删。
+addChild.defaultTitle
 addParent.leaf
+addSibling.after
+addSibling.before
 clearText.branch
 delete.branch
 deleteSingleTopic.leaf

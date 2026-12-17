@@ -8,10 +8,10 @@
 
 | 结果 | 用例数 | 含义 |
 |---|---:|---|
-| 一致 | 6 | 步骤都能执行，预期全部成立 |
-| 不一致 | 3 | 命令都在，结果和原版记录不同，或命令拒绝执行 |
+| 一致 | 9 | 步骤都能执行，预期全部成立 |
+| 不一致 | 0 | 命令都在，结果和原版记录不同，或命令拒绝执行 |
 | 未接通 | 4 | 用到的命令还没有登记 |
-| 合计 | 13 | 其中 6 个已锁定，退步会让总检查失败 |
+| 合计 | 13 | 其中 9 个已锁定，退步会让总检查失败 |
 
 可信度一栏：A 是命令前后文档差分得出的；B 是冒烟测试看到的（只知道主题数、标题、撤销）；D 是界面探针；「量」是直接量到的数值。来源一栏指向实测记录里的章节。
 
@@ -21,9 +21,9 @@
 
 | 用例 | 做什么 | 原版命令 | 可信度 | 结果 | 差在哪 | 来源 |
 |---|---|---|---|---|---|---|
-| `addChild.defaultTitle` | 给分支主题插入子主题，不给标题 | `editor.addSubTopic` | B | 不一致 | 大纲不同。原版：Central Topic /   Main Topic 1 /     细分主题 1 /   Main Topic 2 /   Main Topic 3 /   Main Topic 4；我们：Central Topic /   Main Topic 1 /      /   Main Topic 2 /   Main Topic 3 /   Main Topic 4。备注：默认标题是中文界面下的值 | observed/01 第二节 |
-| `addSibling.after` | 在分支主题之后插入同级主题，不给标题 | `editor.addTopic` | B | 不一致 | 大纲不同。原版：Central Topic /   Main Topic 1 /   分支主题 5 /   Main Topic 2 /   Main Topic 3 /   Main Topic 4；我们：Central Topic /   Main Topic 1 /    /   Main Topic 2 /   Main Topic 3 /   Main Topic 4。备注：默认标题是中文界面下的值；编号 5 是「中心主题下第 5 个分支」 | observed/01 第二节 |
-| `addSibling.before` | 在分支主题之前插入同级主题，不给标题 | `editor.addTopicBefore` | B | 不一致 | 大纲不同。原版：Central Topic /   分支主题 5 /   Main Topic 1 /   Main Topic 2 /   Main Topic 3 /   Main Topic 4；我们：Central Topic /    /   Main Topic 1 /   Main Topic 2 /   Main Topic 3 /   Main Topic 4 | observed/01 第二节 |
+| `addChild.defaultTitle` | 给分支主题插入子主题，不给标题 | `editor.addSubTopic` | B | 一致（已锁定） | 备注：默认标题是中文界面下的值 | observed/01 第二节 |
+| `addSibling.after` | 在分支主题之后插入同级主题，不给标题 | `editor.addTopic` | B | 一致（已锁定） | 备注：默认标题是中文界面下的值；编号 5 是「中心主题下第 5 个分支」 | observed/01 第二节 |
+| `addSibling.before` | 在分支主题之前插入同级主题，不给标题 | `editor.addTopicBefore` | B | 一致（已锁定） |  | observed/01 第二节 |
 | `addParent.leaf` | 给叶子主题插入上级主题 | `editor.addParentTopic` | A | 一致（已锁定） | 备注：新主题占原主题的位置，原主题成为它唯一的子主题。新主题的默认标题记录里有矛盾，这里不核对 | observed/01 §1.1 和第五节第 1 条 |
 | `duplicate.branch` | 复制一个分支主题 | `duplicate` | B | 一致（已锁定） |  | observed/01 第二节 |
 | `delete.branch` | 删除一个分支主题 | `delete` | B | 一致（已锁定） |  | observed/01 第二节 |
