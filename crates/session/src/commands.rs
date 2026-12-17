@@ -206,6 +206,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "outline.moveToNextSameLevel",
+        title: "跳过子树定位下一个兄弟主题，返回目标 topic 和画布序号。到末尾时报错",
+        effect: Effect::Query,
+        params: &[TOPIC],
+        run: outline_next_sibling,
+    },
+    CommandSpec {
         id: "outline.quickDelete",
         title: "快速删除大纲行及其子树，返回下一选中主题 ID。优先下一个同级，其次上一个，最后回到父主题",
         effect: Effect::Edit,
@@ -1930,4 +1937,18 @@ fn outline_delete(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let mut result = topic_delete(s, args)?;
     result["next"] = json!(next);
     Ok(result)
+}
+
+fn outline_next_sibling(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let doc = s.doc();
+    let target = doc
+        .topic(key)
+        .and_then(|t| t.parent())
+        .and_then(|parent| {
+            let index = position(s, parent, key)?;
+            doc.topic(parent)?.children().get(index + 1)
+        })
+        .ok_or_else(|| CommandError::BadArgs("没有下一个同级主题".into()))?;
+    Ok(json!({"topic":id_of(s,*target),"sheetIndex":doc.sheet_of(*target)}))
 }

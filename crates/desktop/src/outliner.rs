@@ -37,6 +37,15 @@ impl App {
     pub(super) fn outliner(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("大纲视图");
+            if ui.button("下一个同级").clicked()
+                && let Some(id) = self.selected.clone()
+            {
+                self.commit_edit();
+                self.run(
+                    "outline.moveToNextSameLevel",
+                    serde_json::json!({"topic":id}),
+                );
+            }
             if ui.button("返回画布").clicked() {
                 self.commit_edit();
                 self.perform(Action::MindMap);

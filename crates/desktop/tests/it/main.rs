@@ -1368,3 +1368,16 @@ fn outline_backspace_selects_adjacent_topic() {
     assert_eq!(h.state().selected(), Some(id_by_title(&h, "B").as_str()));
     assert!(h.query_by_label("A1").is_none());
 }
+
+#[test]
+fn outline_peer_button_jumps_over_children() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("A").click();
+    h.run();
+    h.get_by_label("下一个同级").click();
+    h.run();
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "B").as_str()));
+}

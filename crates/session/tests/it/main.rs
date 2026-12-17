@@ -1089,3 +1089,19 @@ fn outline_delete_restores_whole_branch_and_protects_references() {
     assert!(run(&mut s, "outline.quickDelete", json!({"topic":locked})).is_err());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn next_peer_skips_descendants_and_stops_at_last_sibling() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    add(&mut s, &a, "子");
+    let b = add(&mut s, &r, "乙");
+    let rev = s.doc().revision();
+    assert_eq!(
+        ok(&mut s, "outline.moveToNextSameLevel", json!({"topic":a}))["topic"],
+        b
+    );
+    assert!(run(&mut s, "outline.moveToNextSameLevel", json!({"topic":b})).is_err());
+    assert_eq!(s.doc().revision(), rev);
+}

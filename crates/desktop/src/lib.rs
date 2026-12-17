@@ -402,6 +402,19 @@ impl App {
             }
             return Ok(result);
         }
+        if id == "outline.moveToNextSameLevel" {
+            if self.editing.is_some() {
+                return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
+            }
+            let result = self.session.run(id, args)?;
+            if let Some(index) = result["sheetIndex"].as_u64() {
+                self.switch_sheet(index as usize);
+            }
+            self.selected = result["topic"].as_str().map(str::to_owned);
+            self.reveal = self.selected.clone();
+            self.center_root = false;
+            return Ok(result);
+        }
         if matches!(id, "edit.undo" | "edit.redo") {
             let active = self
                 .session
