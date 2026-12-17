@@ -38,6 +38,8 @@ pub enum Effect {
 pub enum ParamKind {
     /// 主题 ID。
     Topic,
+    /// 单个主题 ID 或一组主题 ID。
+    TopicSelection,
     /// 画布 ID，或从 0 开始的序号。
     Sheet,
     Text,
@@ -83,7 +85,10 @@ impl CommandSpec {
                 (Some(Value::String(_)), ParamKind::Topic | ParamKind::Text | ParamKind::Path) => {
                     true
                 }
-                (Some(Value::String(_)), ParamKind::Sheet) => true,
+                (Some(Value::String(_)), ParamKind::Sheet | ParamKind::TopicSelection) => true,
+                (Some(Value::Array(ids)), ParamKind::TopicSelection) => {
+                    !ids.is_empty() && ids.iter().all(Value::is_string)
+                }
                 (Some(value), ParamKind::Sheet | ParamKind::Index) => value.as_u64().is_some(),
                 (Some(Value::Bool(_)), ParamKind::Bool) => true,
                 _ => false,
@@ -120,6 +125,7 @@ impl CommandSpec {
                 "name": p.name,
                 "kind": match p.kind {
                     ParamKind::Topic => "topic",
+                    ParamKind::TopicSelection => "topicSelection",
                     ParamKind::Sheet => "sheet",
                     ParamKind::Text => "text",
                     ParamKind::Bool => "bool",
@@ -345,6 +351,17 @@ static REGISTRY: &[CommandSpec] = &[
             opt("title", ParamKind::Text, "新上级主题的标题，默认为空"),
         ],
         run: topic_edit::add_parent,
+    },
+    CommandSpec {
+        id: "topic.addCallout",
+        title: "给每个选中的主题插入一个标注，按输入顺序返回标注 ID 数组 ids",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "主题 ID 或同一画布上不重复的主题 ID 非空数组。任一目标已有标注则整批拒绝。可用 topic.setTitle 修改标注标题",
+        )],
+        run: topic_edit::add_callout,
     },
     CommandSpec {
         id: "edit.duplicate",
@@ -1278,6 +1295,7 @@ fn topic_set_title(session: &mut Session, args: &Args) -> Result<Value, CommandE
         topic: key,
         title: text(args, "title").map(str::to_string),
     })?;
+    topic_edit::clear_callout_placeholder(session, key)?;
     Ok(Value::Null)
 }
 

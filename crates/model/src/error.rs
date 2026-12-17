@@ -19,6 +19,7 @@ pub enum ModelError {
     /// 只有普通子主题支持移动和删除，概要、标注、自由主题暂不支持。
     NotAttached,
     AlreadyAttached,
+    CalloutExists(String),
     DuplicateId(String),
     NoSuchSheet,
     LastSheet,
@@ -53,6 +54,7 @@ impl fmt::Display for ModelError {
             }
             Self::NotAttached => write!(f, "概要、标注和自由主题暂不支持移动或删除"),
             Self::AlreadyAttached => write!(f, "主题已经在文档中"),
+            Self::CalloutExists(id) => write!(f, "主题 {id} 已有标注，不能重复插入"),
             Self::DuplicateId(id) => write!(f, "ID 重复或为空：{id:?}"),
             Self::NoSuchSheet => write!(f, "画布不存在"),
             Self::LastSheet => write!(f, "文档至少要保留一张画布"),

@@ -3,8 +3,9 @@
 use super::fields::{Owner, set_field};
 use super::{Args, flag, id_of, index, required_topic, sheet, text, topic};
 use crate::{CommandError, Session};
-use mm_model::{Op, Slot, TopicKey};
+use mm_model::{Op, Slot, Topic, TopicKey};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// 普通子主题在父主题里的位置。中心主题和自由主题、概要、标注这类子项没有。
 fn place(session: &Session, key: TopicKey, what: &str) -> Result<(TopicKey, usize), CommandError> {
@@ -57,6 +58,103 @@ pub(super) fn add_parent(session: &mut Session, args: &Args) -> Result<Value, Co
     Ok(json!({ "id": id }))
 }
 
+/// 树型表格和网格不能插入标注（docs/format/05 §10、§11）。
+/// 沿普通分支向上找最近的显式结构，独立的附属主题不继承宿主结构。
+fn check_callout_structure(session: &Session, mut key: TopicKey) -> Result<(), CommandError> {
+    while let Some(node) = session.doc().topic(key) {
+        if let Some(structure) = &node.structure {
+            if matches!(
+                structure
+                    .strip_prefix("org.xmind.ui.")
+                    .and_then(|s| s.split('.').next()),
+                Some("grid" | "treetable")
+            ) {
+                return Err(CommandError::BadArgs("网格和树型表格不支持标注".into()));
+            }
+            break;
+        }
+        let Some(parent) = node.parent().filter(|_| node.slot() == &Slot::Attached) else {
+            break;
+        };
+        key = parent;
+    }
+    Ok(())
+}
+
+/// 标注是独立的附属主题。先检查整组选区，再分配 ID，避免失败时留下无用的主题。
+pub(super) fn add_callout(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let input = args
+        .get("topic")
+        .ok_or_else(|| CommandError::BadArgs("缺少主题".into()))?;
+    let targets = match input {
+        Value::Array(ids) => ids.as_slice(),
+        id => std::slice::from_ref(id),
+    };
+    let doc = session.doc();
+    let mut seen = HashSet::new();
+    let mut sheet = None;
+    let mut parents = Vec::new();
+    for target in targets {
+        let id = target
+            .as_str()
+            .ok_or_else(|| CommandError::BadArgs("需要主题 ID".into()))?;
+        let key = doc
+            .find(id)
+            .ok_or_else(|| CommandError::BadArgs(format!("找不到主题 {id}")))?;
+        if !seen.insert(key) {
+            return Err(CommandError::BadArgs(format!("重复选择了主题 {id}")));
+        }
+        let current = doc.sheet_of(key).ok_or(mm_model::ModelError::NoSuchSheet)?;
+        if sheet
+            .replace(current)
+            .is_some_and(|previous| previous != current)
+        {
+            return Err(CommandError::BadArgs("多选主题必须在同一张画布上".into()));
+        }
+        let node = doc.topic(key).ok_or(mm_model::ModelError::NoSuchTopic)?;
+        // docs/inventory/01 插入菜单：标注自身不能再插入标注。
+        if matches!(node.slot(), Slot::Aux(kind) if !matches!(kind.as_str(), "detached" | "summary"))
+        {
+            return Err(CommandError::BadArgs(format!(
+                "主题 {id} 的类别不支持插入标注"
+            )));
+        }
+        check_callout_structure(session, key)?;
+        parents.push((key, doc.callout_insert_index(key)?));
+    }
+
+    let mut ids = Vec::with_capacity(parents.len());
+    for (parent, group) in parents {
+        // docs/observed/01 §1.2、03 §4。样本只存 id 和标题，默认标题标志来自实测记录。
+        let mut callout = Topic::new("", Some("标注".into()));
+        callout
+            .extra
+            .insert("titleUnedited".into(), Value::Bool(true));
+        let topic = session.new_detached(callout)?;
+        session.apply(Op::AttachCallout {
+            topic,
+            parent,
+            group,
+        })?;
+        ids.push(id_of(session, topic));
+    }
+    Ok(json!({ "ids": ids, "warning": "标注已写入文档，当前画布暂不显示标注" }))
+}
+
+/// 改过的标注不再是默认标题。去掉标志的写法未经原版确认，未知取值原样保留。
+pub(super) fn clear_callout_placeholder(
+    session: &mut Session,
+    key: TopicKey,
+) -> Result<(), CommandError> {
+    if session.doc().topic(key).is_some_and(|node| {
+        matches!(node.slot(), Slot::Aux(kind) if kind == "callout")
+            && node.extra.get("titleUnedited") == Some(&Value::Bool(true))
+    }) {
+        set_field(session, Owner::Topic(key), "titleUnedited", None)?;
+    }
+    Ok(())
+}
+
 /// 原地复制主题（连同子树），副本紧跟在原主题之后。
 pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
@@ -99,6 +197,7 @@ pub(super) fn clear_text(session: &mut Session, args: &Args) -> Result<Value, Co
             title: Some(String::new()),
         })?;
     }
+    clear_callout_placeholder(session, key)?;
     set_field(session, Owner::Topic(key), "attributedTitle", None)?;
     Ok(Value::Null)
 }

@@ -368,7 +368,17 @@ fn evaluate(case: &Case, fixtures: &BTreeMap<String, Vec<Step>>) -> Result<Verdi
 fn resolve_args(session: &Session, args: &Args) -> std::result::Result<Args, String> {
     let mut out = Args::new();
     for (name, value) in args {
-        out.insert(name.clone(), resolve(session, value)?);
+        // 多选参数里的每个主题都按本步执行前的文档解析。
+        let resolved = match value {
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| resolve(session, item))
+                    .collect::<std::result::Result<_, _>>()?,
+            ),
+            _ => resolve(session, value)?,
+        };
+        out.insert(name.clone(), resolved);
     }
     Ok(out)
 }

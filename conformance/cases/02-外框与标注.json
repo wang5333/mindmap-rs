@@ -58,7 +58,21 @@
       "expect": [
         {"outline": ["Central Topic", "  Main Topic 1", "    标注 [callout]", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]}
       ],
-      "note": "标注默认标题是中文界面下的值。命令还没做，参数名是暂定的"
+      "note": "标注默认标题是中文界面下的值。未核对选区。"
+    },
+    {
+      "id": "callout.add.multiple",
+      "title": "同时选中两个分支，各生成一个带默认标题的标注",
+      "original": "editor.addCallout",
+      "source": "observed/01 §1.2、§5.1，observed/03 §4",
+      "trust": "A",
+      "fixture": "default5",
+      "steps": [{"run": "topic.addCallout", "args": {"topic": ["@Main Topic 1", "@Main Topic 2"]}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 1", "    标注 [callout]", "  Main Topic 2", "    标注 [callout]", "  Main Topic 3", "  Main Topic 4"]},
+        {"field": "titleUnedited", "of": "@标注", "equals": true}
+      ],
+      "note": "默认标题取中文界面下的值。只核对文档，未核对选区。"
     }
   ]
 }

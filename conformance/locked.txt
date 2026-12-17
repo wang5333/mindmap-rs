@@ -3,6 +3,8 @@ addChild.defaultTitle
 addParent.leaf
 addSibling.after
 addSibling.before
+callout.add.branch
+callout.add.multiple
 clearText.branch
 delete.branch
 deleteSingleTopic.leaf

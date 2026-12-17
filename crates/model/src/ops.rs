@@ -1,4 +1,4 @@
-use crate::{Document, Extra, ModelError, Sheet, Slot, TopicKey};
+use crate::{AuxGroup, Document, Extra, ModelError, Sheet, Slot, TopicKey};
 use serde_json::Value;
 
 /// 主题上由专门的操作负责的字段。概要和外框按子主题的序号划范围，
@@ -34,6 +34,16 @@ pub enum Op {
     },
     /// 把子树从文档里摘下来。主题本身保留，撤销时原样接回。
     Detach {
+        topic: TopicKey,
+    },
+    /// 在附属子项的第 group 个位置插入独立的标注组，不改变普通子主题的顺序。
+    AttachCallout {
+        topic: TopicKey,
+        parent: TopicKey,
+        group: usize,
+    },
+    /// 撤销标注插入，连同子树一起摘下。
+    DetachCallout {
         topic: TopicKey,
     },
     /// 移动子树。`index` 是把它从原位置取走之后、在新父主题下的位置。
@@ -96,6 +106,12 @@ impl Document {
                 index,
             } => self.attach(topic, parent, index)?,
             Op::Detach { topic } => self.detach(topic)?,
+            Op::AttachCallout {
+                topic,
+                parent,
+                group,
+            } => self.attach_callout(topic, parent, group)?,
+            Op::DetachCallout { topic } => self.detach_callout(topic)?,
             Op::Move {
                 topic,
                 parent,
@@ -217,6 +233,64 @@ impl Document {
             topic,
             parent,
             index,
+        })
+    }
+
+    /// 原版只读第一个标注（docs/format/02 §2.1）。保留已有组，拒绝覆盖或追加。
+    /// 允许命令在为多选分配新主题之前先检查所有目标。
+    pub fn callout_insert_index(&self, parent: TopicKey) -> Result<usize, ModelError> {
+        let node = self.require_live(parent)?;
+        self.require_unlocked(parent)?;
+        if node.aux.iter().any(|g| g.kind == "callout") {
+            return Err(ModelError::CalloutExists(node.id.clone()));
+        }
+        Ok(node.aux.len())
+    }
+
+    fn attach_callout(
+        &mut self,
+        topic: TopicKey,
+        parent: TopicKey,
+        group: usize,
+    ) -> Result<Op, ModelError> {
+        let len = self.callout_insert_index(parent)?;
+        if group > len {
+            return Err(ModelError::IndexOutOfRange { index: group, len });
+        }
+        if self.get(topic)?.parent.is_some() || self.is_live(topic) {
+            return Err(ModelError::AlreadyAttached);
+        }
+        self.index_subtree(topic)?;
+        self.topic_mut(parent)?.aux.insert(
+            group,
+            AuxGroup {
+                kind: "callout".into(),
+                items: vec![topic],
+            },
+        );
+        let node = self.topic_mut(topic)?;
+        node.parent = Some(parent);
+        node.slot = Slot::Aux("callout".into());
+        Ok(Op::DetachCallout { topic })
+    }
+
+    fn detach_callout(&mut self, topic: TopicKey) -> Result<Op, ModelError> {
+        let parent = self.require_live(topic)?.parent.ok_or(ModelError::IsRoot)?;
+        self.require_unlocked(parent)?;
+        self.require_unpinned(topic)?;
+        let group = self
+            .get(parent)?
+            .aux
+            .iter()
+            .position(|g| g.kind == "callout" && g.items == [topic])
+            .ok_or(ModelError::NotAttached)?;
+        self.topic_mut(parent)?.aux.remove(group);
+        self.topic_mut(topic)?.parent = None;
+        self.unindex_subtree(topic);
+        Ok(Op::AttachCallout {
+            topic,
+            parent,
+            group,
         })
     }
 

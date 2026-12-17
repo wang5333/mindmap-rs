@@ -417,3 +417,113 @@ fn reset_position_drops_a_dragged_offset_but_not_a_floating_position() {
         "bad-args"
     );
 }
+
+#[test]
+fn callouts_are_aux_topics_in_selection_order_and_undo_together() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{
+        "attached":[{"id":"a","title":"甲","branch":"folded"}],
+        "detached":[{"id":"d","title":"自由","unknown":{"v":1}}]
+    }}"#,
+    );
+    let before = s.doc().clone();
+    let result = ok(&mut s, "topic.addCallout", json!({"topic":["d","r","a"]}));
+    let ids = result["ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 3);
+    for (id, parent) in ids.iter().zip(["d", "r", "a"]) {
+        let topic = ok(&mut s, "topic.get", json!({"topic":id}));
+        assert_eq!(topic["kind"], "callout");
+        assert_eq!(topic["parent"], parent);
+        assert_eq!(topic["title"], "标注");
+        assert_eq!(
+            field(&s, id.as_str().unwrap(), "titleUnedited"),
+            Some(json!(true))
+        );
+    }
+    let root = ok(&mut s, "topic.get", json!({"topic":"r"}));
+    assert_eq!(root["children"], json!(["a"]));
+    assert_eq!(
+        root["other"],
+        json!([
+            {"kind":"detached","topics":["d"]},
+            {"kind":"callout","topics":[ids[1]]}
+        ])
+    );
+    let after = s.doc().clone();
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    assert!(!s.can_undo());
+    assert!(
+        ids.iter()
+            .all(|id| s.doc().find(id.as_str().unwrap()).is_none())
+    );
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(s.doc().content_eq(&after));
+    s.doc().check().unwrap();
+
+    let dir = TempDir::new("callouts");
+    let path = dir.path("added.xmind");
+    ok(&mut s, "file.saveAs", json!({"path":path}));
+    let reopened = Session::open(path.as_ref()).unwrap();
+    assert!(reopened.doc().content_eq(&after));
+    assert_eq!(field(&reopened, "d", "unknown"), Some(json!({"v":1})));
+}
+
+#[test]
+fn callout_title_editing_clears_the_default_flag_and_undo_restores_it() {
+    let mut s = Session::blank_seeded(4);
+    let central = root(&mut s, 0);
+    let result = ok(&mut s, "topic.addCallout", json!({"topic":central}));
+    let id = result["ids"][0].as_str().unwrap();
+    for (cmd, args) in [
+        ("topic.setTitle", json!({"topic":id,"title":"补充说明"})),
+        ("edit.clearText", json!({"topic":id})),
+    ] {
+        ok(&mut s, cmd, args);
+        assert_eq!(field(&s, id, "titleUnedited"), None);
+        ok(&mut s, "edit.undo", json!({}));
+        assert_eq!(field(&s, id, "titleUnedited"), Some(json!(true)));
+        assert_eq!(
+            ok(&mut s, "topic.get", json!({"topic":id}))["title"],
+            "标注"
+        );
+    }
+}
+
+#[test]
+fn callout_rejects_an_invalid_selection_without_partial_changes() {
+    let mut s = from_content(
+        r#"[
+        {"id":"s","rootTopic":{"id":"r","children":{"attached":[
+            {"id":"a","children":{"callout":[{"id":"old","title":"旧标注"}]}},
+            {"id":"locked","boundaries":[{"range":"(0,0)"}],"children":{"attached":[{"id":"child"}]}},
+            {"id":"grid","structureClass":"org.xmind.ui.grid"},
+            {"id":"table","structureClass":"org.xmind.ui.treetable.toptitle","children":{"attached":[{"id":"cell"}]}}
+        ]}}},
+        {"id":"s2","rootTopic":{"id":"other"}}
+    ]"#,
+    );
+    let before = s.doc().clone();
+    for selection in [
+        json!([]),
+        json!(["r", 1]),
+        json!(["r", "r"]),
+        json!(["r", "missing"]),
+        json!(["r", "other"]),
+        json!(["r", "a"]),
+        json!(["r", "old"]),
+        json!(["r", "locked"]),
+        json!(["r", "grid"]),
+        json!(["r", "cell"]),
+    ] {
+        let err = run(&mut s, "topic.addCallout", json!({"topic":selection})).unwrap_err();
+        assert!(
+            matches!(err.code(), "refused" | "bad-args"),
+            "{selection}: {err}"
+        );
+        assert!(s.doc().content_eq(&before));
+        assert_eq!(s.doc().revision(), before.revision());
+        assert!(!s.is_dirty() && !s.can_undo());
+    }
+    ok(&mut s, "topic.addCallout", json!({"topic":"r"}));
+}

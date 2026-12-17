@@ -313,7 +313,19 @@ fn random_edits_undo_to_initial_and_redo_to_final() {
             let pick = live[rng.below(live.len())];
             let other = live[rng.below(live.len())];
             let slots = doc.topic(other).unwrap().children().len() + 1;
-            let op = match rng.below(11) {
+            let op = match rng.below(13) {
+                11 => {
+                    let fresh = doc
+                        .create(Topic::new(format!("c{seed}-{step}"), None))
+                        .unwrap();
+                    all.push(fresh);
+                    Op::AttachCallout {
+                        topic: fresh,
+                        parent: other,
+                        group: rng.below(doc.topic(other).unwrap().aux().len() + 1),
+                    }
+                }
+                12 => Op::DetachCallout { topic: pick },
                 8 => Op::SetTopicField {
                     topic: pick,
                     key: ["labels", "markers", "notes"][rng.below(3)].to_string(),
