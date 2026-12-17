@@ -10,3 +10,4 @@ delete.branch
 deleteSingleTopic.leaf
 duplicate.branch
 moveDown.first
+view.zoomIn.step

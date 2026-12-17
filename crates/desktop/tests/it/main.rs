@@ -1141,3 +1141,14 @@ fn duplicate_sheet_from_another_tab_and_from_agent_tracks_current_sheet() {
         .unwrap();
     assert_eq!(h.state().sheet(), 1);
 }
+
+#[test]
+fn zoom_menu_and_agent_share_scale() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ZoomIn);
+    assert_eq!(h.state().view().zoom, 1.2);
+    h.state_mut()
+        .run_for_agent("view.zoomIn", &Default::default())
+        .unwrap();
+    assert_eq!(h.state().view().zoom, 1.44);
+}

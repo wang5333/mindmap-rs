@@ -29,6 +29,8 @@ pub type Args = Map<String, Value>;
 pub enum Effect {
     /// 只读取，不改变任何东西。
     Query,
+    /// 临时交互状态，不写入文档或撤销历史。
+    View,
     /// 修改文档，记入撤销历史。只读文件会拒绝。
     Edit,
     /// 撤销或重做。
@@ -120,6 +122,7 @@ impl CommandSpec {
             "title": self.title,
             "effect": match self.effect {
                 Effect::Query => "query",
+                Effect::View => "view",
                 Effect::Edit => "edit",
                 Effect::History => "history",
                 Effect::File => "file",
@@ -202,6 +205,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 ];
 
 static REGISTRY: &[CommandSpec] = &[
+    CommandSpec {
+        id: "view.zoomIn",
+        title: "以视口中心放大至当前的 1.2 倍，最高 400%",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| Ok(set_zoom(s, s.zoom * 1.2)),
+    },
     CommandSpec {
         id: "file.new",
         title: "新建",
@@ -1619,6 +1629,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "access": access,
         "readOnlyReason": reason,
         "readable": session.is_readable(),
+        "zoom": session.zoom,
         "dirty": session.is_dirty(),
         "canUndo": session.can_undo(),
         "canRedo": session.can_redo(),
@@ -1695,4 +1706,9 @@ fn topic_get(session: &mut Session, args: &Args) -> Result<Value, CommandError> 
         "childOrderLocked": node.order_locked,
         "referenced": node.pinned,
     }))
+}
+
+fn set_zoom(s: &mut Session, zoom: f64) -> Value {
+    s.zoom = zoom.clamp(0.1, 4.0);
+    json!({"zoom":s.zoom})
 }

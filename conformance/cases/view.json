@@ -1,0 +1,26 @@
+{
+  "title": "视图与交互",
+  "cases": [
+    {
+      "id": "view.zoomIn.step",
+      "title": "从原始大小放大到 120%",
+      "original": "editor.zoomIn",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "view.zoomIn"
+        }
+      ],
+      "expect": [
+        {
+          "query": "doc.stats",
+          "at": "/zoom",
+          "equals": 1.2
+        }
+      ],
+      "note": ""
+    }
+  ]
+}

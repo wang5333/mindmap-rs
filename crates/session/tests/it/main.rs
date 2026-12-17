@@ -868,3 +868,14 @@ fn sheet_next_respects_the_edge_and_sheet_ids() {
     assert!(run(&mut s, "sheet.next", json!({"sheet":"missing"})).is_err());
     assert_eq!(s.doc().revision(), before);
 }
+
+#[test]
+fn zoom_in_caps_without_editing() {
+    let mut s = Session::blank();
+    assert_eq!(ok(&mut s, "view.zoomIn", json!({}))["zoom"], 1.2);
+    for _ in 0..12 {
+        ok(&mut s, "view.zoomIn", json!({}));
+    }
+    assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], 4.0);
+    assert!(!s.is_dirty() && !s.can_undo());
+}

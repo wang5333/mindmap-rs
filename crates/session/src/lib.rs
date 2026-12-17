@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub struct Session {
+    zoom: f64,
     doc: Document,
     package: Package,
     /// 文件内容无法识别时为 `false`：文档是空的，只能原样另存。
@@ -53,6 +54,7 @@ impl Session {
             let _ = doc.push_sheet(sheet);
         }
         Self {
+            zoom: 1.0,
             doc,
             package: Package::blank(),
             readable: true,
@@ -79,6 +81,7 @@ impl Session {
         } = mm_format_xmind::open(bytes)?;
         Ok(Self {
             readable: document.is_some(),
+            zoom: 1.0,
             doc: document.unwrap_or_default(),
             package,
             diagnostics,
@@ -93,6 +96,13 @@ impl Session {
     /// 让之后生成的 ID 可复现，供测试使用。
     pub fn reseed(&mut self, seed: u64) {
         self.ids = IdSource::seeded(seed);
+    }
+
+    /// 同步窗口手势产生的比例，连续命令之间保留双精度计算结果。
+    pub fn sync_zoom(&mut self, zoom: f32) {
+        if zoom.is_finite() && self.zoom as f32 != zoom {
+            self.zoom = f64::from(zoom).clamp(0.1, 4.0);
+        }
     }
 
     pub fn doc(&self) -> &Document {
