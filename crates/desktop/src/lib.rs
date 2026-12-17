@@ -820,6 +820,13 @@ impl App {
             return;
         };
         let Some(id) = self.id_of(key) else { return };
+        if self.session.view().outliner {
+            if let Some(result) = self.run("outline.quickDelete", json!({"topic":id})) {
+                self.selected = result["next"].as_str().map(str::to_owned);
+                self.reveal = self.selected.clone();
+            }
+            return;
+        }
         // 删除后选中相邻的主题，方便连续操作。
         let doc = self.session.doc();
         let next = doc.topic(key).and_then(|topic| {

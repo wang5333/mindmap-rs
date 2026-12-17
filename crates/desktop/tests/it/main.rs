@@ -1355,3 +1355,16 @@ fn enter_creates_outline_row_and_starts_editing() {
     press(&mut h, Key::Enter);
     assert_eq!(h.state().selected(), Some(id_by_title(&h, "新行").as_str()));
 }
+
+#[test]
+fn outline_backspace_selects_adjacent_topic() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("A").click();
+    h.run();
+    press(&mut h, Key::Backspace);
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "B").as_str()));
+    assert!(h.query_by_label("A1").is_none());
+}

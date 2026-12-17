@@ -1070,3 +1070,22 @@ fn outline_create_inserts_after_anchor_and_respects_order_locks() {
     assert!(run(&mut s, "outline.createTopic", json!({"topic":locked})).is_err());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn outline_delete_restores_whole_branch_and_protects_references() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    add(&mut s, &a, "子");
+    let b = add(&mut s, &r, "乙");
+    let before = ok(&mut s, "doc.outline", json!({}));
+    let result = ok(&mut s, "outline.quickDelete", json!({"topic":a}));
+    assert_eq!(result["removed"], 2);
+    assert_eq!(result["next"], b);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(ok(&mut s, "doc.outline", json!({})), before);
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let locked = id(&mut s, "演示");
+    assert!(run(&mut s, "outline.quickDelete", json!({"topic":locked})).is_err());
+    assert!(!s.is_dirty());
+}

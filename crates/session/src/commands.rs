@@ -206,6 +206,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "outline.quickDelete",
+        title: "快速删除大纲行及其子树，返回下一选中主题 ID。优先下一个同级，其次上一个，最后回到父主题",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: outline_delete,
+    },
+    CommandSpec {
         id: "outline.createTopic",
         title: "在大纲当前行后新增同级主题，中心主题下追加子主题",
         effect: Effect::Edit,
@@ -1899,4 +1906,28 @@ fn outline_create(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
         return topic_add_child(s, &child);
     }
     topic_add_sibling(s, args)
+}
+
+fn outline_delete(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let parent = s
+        .doc()
+        .topic(key)
+        .and_then(|t| t.parent())
+        .ok_or_else(|| CommandError::BadArgs("不能删除大纲根主题".into()))?;
+    let at = position(s, parent, key).ok_or(mm_model::ModelError::NotAttached)?;
+    let siblings = s
+        .doc()
+        .topic(parent)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?
+        .children();
+    let next = siblings
+        .get(at + 1)
+        .or_else(|| at.checked_sub(1).and_then(|i| siblings.get(i)))
+        .copied()
+        .unwrap_or(parent);
+    let next = id_of(s, next);
+    let mut result = topic_delete(s, args)?;
+    result["next"] = json!(next);
+    Ok(result)
 }
