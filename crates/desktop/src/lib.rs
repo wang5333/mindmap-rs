@@ -99,6 +99,7 @@ struct Editing {
     focus: bool,
     /// 刚新建的主题：输入框是空的，什么都没输入就结束时保留默认标题。
     fresh: bool,
+    caret: Option<usize>,
 }
 
 /// 有未保存的修改时，被拦下来等用户决定的动作。
@@ -402,6 +403,41 @@ impl App {
             }
             return Ok(result);
         }
+        if id == "outline.moveToEnd" {
+            if !self.session.view().outliner || !matches!(self.session.access(), Access::Editable) {
+                return Err(mm_session::CommandError::BadArgs(
+                    "请打开可编辑的大纲".into(),
+                ));
+            }
+            let mut args = args.clone();
+            if let Some(edit) = &self.editing {
+                if args.get("topic").and_then(Value::as_str) != Some(&edit.topic) {
+                    return Err(mm_session::CommandError::BadArgs(
+                        "请先结束当前标题编辑".into(),
+                    ));
+                }
+                args.insert("draft".into(), json!(edit.text));
+            } else if args.contains_key("draft") {
+                return Err(mm_session::CommandError::BadArgs(
+                    "窗口中请直接编辑标题".into(),
+                ));
+            }
+            let result = self.session.run(id, &args)?;
+            if self.editing.is_none()
+                && let Some(topic) = result["topic"].as_str()
+            {
+                if let Some(index) = result["sheetIndex"].as_u64() {
+                    self.switch_sheet(index as usize);
+                }
+                self.start_edit(topic, None);
+                self.reveal = Some(topic.into());
+            }
+            if let Some(edit) = &mut self.editing {
+                edit.focus = true;
+                edit.caret = result["offset"].as_u64().map(|n| n as usize);
+            }
+            return Ok(result);
+        }
         if id == "outline.moveToNextSameLevel" {
             if self.editing.is_some() {
                 return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
@@ -542,6 +578,7 @@ impl App {
             text: replace_with.map_or(current, str::to_string),
             focus: true,
             fresh: false,
+            caret: None,
         });
     }
 
@@ -1603,6 +1640,21 @@ impl App {
             }
             Some(false) => {}
             None => self.rename = Some(rename),
+        }
+    }
+}
+
+impl Editing {
+    fn apply_caret(&mut self, ctx: &egui::Context, id: egui::Id) {
+        use egui::text::{CCursor, CCursorRange};
+        if let Some(index) = self.caret.take() {
+            let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(
+                    index.min(self.text.chars().count()),
+                ))));
+            state.store(ctx, id);
         }
     }
 }

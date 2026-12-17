@@ -1381,3 +1381,17 @@ fn outline_peer_button_jumps_over_children() {
     h.run();
     assert_eq!(h.state().selected(), Some(id_by_title(&h, "B").as_str()));
 }
+
+#[test]
+fn outline_end_appends_to_title() {
+    let mut h = harness();
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("中心主题").click();
+    h.run();
+    h.get_by_label("标题末尾").click();
+    h.run();
+    type_text(&mut h, "追加");
+    press(&mut h, Key::Enter);
+    id_by_title(&h, "中心主题追加");
+}

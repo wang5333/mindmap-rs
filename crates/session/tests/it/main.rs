@@ -1105,3 +1105,24 @@ fn next_peer_skips_descendants_and_stops_at_last_sibling() {
     assert!(run(&mut s, "outline.moveToNextSameLevel", json!({"topic":b})).is_err());
     assert_eq!(s.doc().revision(), rev);
 }
+
+#[test]
+fn outline_end_counts_unicode_instead_of_bytes() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲🦀");
+    let rev = s.doc().revision();
+    assert_eq!(
+        ok(&mut s, "outline.moveToEnd", json!({"topic":a}))["offset"],
+        2
+    );
+    assert_eq!(
+        ok(
+            &mut s,
+            "outline.moveToEnd",
+            json!({"topic":a,"draft":"甲🦀乙"})
+        )["offset"],
+        3
+    );
+    assert_eq!(s.doc().revision(), rev);
+}

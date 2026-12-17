@@ -206,6 +206,20 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "outline.moveToEnd",
+        title: "定位大纲标题末尾，返回字符偏移；在大纲窗口中进入编辑",
+        effect: Effect::Query,
+        params: &[
+            TOPIC,
+            opt(
+                "draft",
+                ParamKind::Text,
+                "计算用的未提交标题，省略时取当前标题",
+            ),
+        ],
+        run: |s, args| caret_target(s, args, true),
+    },
+    CommandSpec {
         id: "outline.moveToNextSameLevel",
         title: "跳过子树定位下一个兄弟主题，返回目标 topic 和画布序号。到末尾时报错",
         effect: Effect::Query,
@@ -1951,4 +1965,15 @@ fn outline_next_sibling(s: &mut Session, args: &Args) -> Result<Value, CommandEr
         })
         .ok_or_else(|| CommandError::BadArgs("没有下一个同级主题".into()))?;
     Ok(json!({"topic":id_of(s,*target),"sheetIndex":doc.sheet_of(*target)}))
+}
+
+fn caret_target(s: &Session, args: &Args, end: bool) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let topic = s
+        .doc()
+        .topic(key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let value = text(args, "draft").unwrap_or_else(|| topic.title_str());
+    let offset = if end { value.chars().count() } else { 0 };
+    Ok(json!({"topic":topic.id,"offset":offset,"sheetIndex":s.doc().sheet_of(key)}))
 }

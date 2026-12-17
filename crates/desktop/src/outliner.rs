@@ -37,6 +37,11 @@ impl App {
     pub(super) fn outliner(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("大纲视图");
+            if ui.button("标题末尾").clicked()
+                && let Some(id) = self.selected.clone()
+            {
+                self.run("outline.moveToEnd", serde_json::json!({"topic":id}));
+            }
             if ui.button("下一个同级").clicked()
                 && let Some(id) = self.selected.clone()
             {
@@ -69,6 +74,7 @@ impl App {
                 r.request_focus();
                 edit.focus = false;
             }
+            edit.apply_caret(ui.ctx(), r.id);
             if esc {
                 self.cancel_edit();
             } else if enter || r.lost_focus() {
