@@ -1866,3 +1866,58 @@ fn quit_clean_desktop() {
     assert!(r.is_err());
     assert_eq!(Action::Quit.command(), Some("app.quit"));
 }
+
+#[test]
+fn new_tab_and_activate_and_quit_guard() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let before = titles(&h);
+
+    // 新建标签页
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+
+    assert!(!h.state().session().is_dirty());
+    assert_ne!(titles(&h), before);
+    h.state_mut()
+        .run_for_agent(
+            "file.newTab",
+            &serde_json::from_value(serde_json::json!({"activateIndex": 0})).unwrap(),
+        )
+        .unwrap();
+
+    // 检查恢复：标题应与之前一致
+    let after = titles(&h);
+    assert_eq!(before, after);
+
+    // 后台脏页保护：退出时若有未保存标签应弹出确认
+    h.state_mut().perform(Action::ActivateTab(1));
+    h.state_mut().perform(Action::Quit);
+    assert_eq!(titles(&h), before);
+    h.run();
+    h.get_by_label("取消").click();
+    h.run();
+    assert!(!h.state().should_quit());
+}
+
+#[test]
+fn cancelling_second_quit_prompt_preserves_both_tabs() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::Quit);
+    h.run();
+    assert_eq!(h.state().session().tab_index(), 0);
+    h.get_by_label("不保存").click();
+    h.run();
+    assert_eq!(h.state().session().tab_index(), 1);
+    h.get_by_label("取消").click();
+    h.run();
+    assert!(!h.state().should_quit());
+    assert_eq!(
+        h.state().session().tabs().filter(|s| s.is_dirty()).count(),
+        2
+    );
+}

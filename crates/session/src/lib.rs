@@ -49,6 +49,9 @@ impl Default for ViewState {
 }
 
 pub struct Session {
+    // 只有活动页持有其他会话，按标签顺序存放，跳过自身位置。
+    inactive: Vec<Session>,
+    active: usize,
     view: ViewState,
     zoom: f64,
     doc: Document,
@@ -92,6 +95,8 @@ impl Session {
             saved_state: 0,
             ids,
             txn: None,
+            inactive: Vec::new(),
+            active: 0,
         }
     }
 
@@ -119,6 +124,8 @@ impl Session {
             saved_state: 0,
             ids: IdSource::from_clock(),
             txn: None,
+            inactive: Vec::new(),
+            active: 0,
         })
     }
 
@@ -360,8 +367,55 @@ impl Session {
         Ok(label)
     }
 
+    /// 返回当前激活标签的零基下标。
+    pub fn tab_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn tabs(&self) -> impl Iterator<Item = &Session> {
+        let (left, right) = self.inactive.split_at(self.active);
+        left.iter().chain(std::iter::once(self)).chain(right.iter())
+    }
+
+    fn take_tabs(&mut self, next: Session) -> Vec<Session> {
+        let mut inactive = std::mem::take(&mut self.inactive);
+        let old_active = std::mem::take(&mut self.active);
+        inactive.insert(old_active, std::mem::replace(self, next));
+        inactive
+    }
+
+    pub(crate) fn add_tab(&mut self) {
+        let tabs = self.take_tabs(Session::blank());
+        self.active = tabs.len();
+        self.inactive = tabs;
+    }
+
+    pub(crate) fn activate_tab(&mut self, index: usize) -> Result<(), CommandError> {
+        if index > self.inactive.len() {
+            return Err(CommandError::BadArgs(format!("标签页索引越界: {}", index)));
+        }
+        if index == self.active {
+            return Ok(());
+        }
+        let target = if index > self.active {
+            self.inactive.remove(index - 1)
+        } else {
+            self.inactive.remove(index)
+        };
+        if index < self.active {
+            self.active -= 1;
+        }
+        self.inactive = self.take_tabs(target);
+        self.active = index;
+        Ok(())
+    }
+    /// 仅替换当前文档内容，保留标签结构不变。
     pub(crate) fn replace_with(&mut self, other: Session) {
+        let old_inactive = std::mem::take(&mut self.inactive);
+        let old_active = self.active;
         *self = other;
+        self.inactive = old_inactive;
+        self.active = old_active;
     }
 
     /// 保存到 `path`。返回是否真的写了磁盘。

@@ -32,6 +32,8 @@ pub use menu::{Menu, MenuEntry, MenuItem, Shortcut};
 /// 界面上能触发的全部动作。菜单、快捷键和按钮都先变成它，再由 [`App::perform`] 执行。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
+    ActivateTab(usize),
+    NewTab,
     New,
     Open,
     OpenPath(PathBuf),
@@ -206,7 +208,20 @@ impl Dialogs for SystemDialogs {
     }
 }
 
+#[derive(Default)]
+struct TabUi {
+    sheet: usize,
+    selected: Option<String>,
+    multiple: std::collections::HashSet<TopicKey>,
+    outline_range: Option<(String, String)>,
+    view: View,
+    center_root: bool,
+    search: Option<Search>,
+    highlight: Option<highlight::Highlight>,
+    reveal: Option<String>,
+}
 pub struct App {
+    tabs: Vec<TabUi>,
     session: Session,
     dialogs: Box<dyn Dialogs>,
     sheet: usize,
@@ -261,6 +276,7 @@ impl Default for App {
 impl App {
     pub fn new(session: Session, dialogs: Box<dyn Dialogs>) -> Self {
         Self {
+            tabs: Vec::new(),
             session,
             dialogs,
             sheet: 0,
@@ -413,6 +429,14 @@ impl App {
         if self.quit {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
         }
+        if id == "file.newTab" {
+            if self.editing.is_some() || self.rename.is_some() || self.pending.is_some() {
+                return Err(mm_session::CommandError::BadArgs(
+                    "请先结束编辑或处理对话框".into(),
+                ));
+            }
+            return self.change_tab(id, args);
+        }
         if id == "app.quit" {
             let mut value = self.session.run(id, args)?;
             if self.editing.is_some() || self.rename.is_some() || self.pending.is_some() {
@@ -420,7 +444,7 @@ impl App {
                     "请先结束编辑或处理对话框".into(),
                 ));
             }
-            self.guarded(Pending::Quit);
+            self.confirm_quit_from(0);
             value["quitRequested"] = json!(self.quit);
             return Ok(value);
         }
@@ -765,10 +789,19 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
+        if self.pending.is_some() || self.quit {
+            return;
+        }
         if !matches!(action, Action::StartEdit) {
             self.commit_edit();
         }
         match action {
+            Action::NewTab => {
+                self.run("file.newTab", json!({}));
+            }
+            Action::ActivateTab(index) => {
+                self.run("file.newTab", json!({"activateIndex":index}));
+            }
             Action::New => self.guarded(Pending::New),
             Action::Open => self.guarded(Pending::Open(None)),
             Action::OpenPath(path) => self.guarded(Pending::Open(Some(path))),
@@ -1129,7 +1162,7 @@ impl App {
                     }
                 }
             }
-            Pending::Quit => self.quit = true,
+            Pending::Quit => self.confirm_quit_from(self.session.tab_index() + 1),
         }
     }
 
@@ -1323,6 +1356,9 @@ impl App {
 
         if !self.native_menu {
             egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        }
+        if self.session.tabs().count() > 1 {
+            egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         }
         if let Access::ReadOnly(reason) = self.session.access() {
             let reason = reason.clone();
@@ -1966,5 +2002,127 @@ impl Editing {
                 let span = r.as_sorted_char_range();
                 span.start.0..span.end.0
             });
+    }
+}
+
+impl App {
+    /// 切换标签页：执行命令后调整 tabs 长度，
+    /// 索引变化时保存旧页 UI 并恢复新页，首次新页 center_root=true。
+    fn change_tab(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
+        let old = self.session.tab_index();
+        let result = self.session.run(id, args)?;
+        let new = self.session.tab_index();
+
+        if old != new {
+            self.tabs
+                .resize_with(self.session.tabs().count(), || TabUi {
+                    center_root: true,
+                    ..Default::default()
+                });
+            self.tabs[old] = TabUi {
+                sheet: std::mem::take(&mut self.sheet),
+                selected: std::mem::take(&mut self.selected),
+                multiple: std::mem::take(&mut self.multiple),
+                outline_range: std::mem::take(&mut self.outline_range),
+                view: std::mem::take(&mut self.view),
+                center_root: std::mem::take(&mut self.center_root),
+                search: std::mem::take(&mut self.search),
+                highlight: std::mem::take(&mut self.highlight),
+                reveal: std::mem::take(&mut self.reveal),
+            };
+            let page = std::mem::take(&mut self.tabs[new]);
+            self.sheet = page.sheet;
+            self.selected = page.selected;
+            self.multiple = page.multiple;
+            self.outline_range = page.outline_range;
+            self.view = page.view;
+            self.center_root = page.center_root;
+            self.search = page.search;
+            self.highlight = page.highlight;
+            self.reveal = page.reveal;
+            self.drag = None;
+            self.layout = None;
+            self.layout_stamp = None;
+            self.counts = None;
+            self.epoch += 1;
+            self.session.sync_full_screen(self.full_screen);
+        }
+        Ok(result)
+    }
+    /// 标签栏：横向滚动，每页显示带序号标题和脏标记，
+    /// 点击触发 ActivateTab，末尾加号触发 NewTab。
+    fn tab_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            // 收集标签信息（避免迭代器借用冲突）
+            let tab_infos: Vec<(String, bool)> = self
+                .session
+                .tabs()
+                .enumerate()
+                .map(|(i, s)| {
+                    let title = s
+                        .path()
+                        .and_then(|p| p.file_name())
+                        .map(|f| f.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "未命名".to_owned());
+                    (format!("{} · {title}", i + 1), s.is_dirty())
+                })
+                .collect();
+
+            let current = self.session.tab_index();
+
+            // 横向滚动区域
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (i, (title, dirty)) in tab_infos.into_iter().enumerate() {
+                        let label = if dirty {
+                            format!("{} ●", title)
+                        } else {
+                            title
+                        };
+
+                        let response = ui.selectable_label(i == current, label);
+                        if response.clicked() && i != current {
+                            self.perform(Action::ActivateTab(i));
+                        }
+                    }
+
+                    // 加号按钮：新建标签页
+                    if ui.button("+").clicked() {
+                        self.perform(Action::NewTab);
+                    }
+                });
+            });
+        });
+    }
+
+    /// 从指定序号（含自身）向后查找第一个脏页，
+    /// 找到则激活该页并设置 pending quit，
+    /// 没有脏页则直接退出。
+    fn confirm_quit_from(&mut self, start: usize) {
+        // 借用结束后再调用 run，避免双重借用
+        let dirty_index = self
+            .session
+            .tabs()
+            .enumerate()
+            .skip(start)
+            .find(|(_, s)| s.is_dirty())
+            .map(|(i, _)| i);
+
+        match dirty_index {
+            Some(index) => {
+                // 激活脏页并挂起退出
+                if self
+                    .run("file.newTab", json!({"activateIndex": index}))
+                    .is_none()
+                {
+                    return;
+                }
+                self.pending = Some(Pending::Quit);
+            }
+            None => {
+                // 所有页均无脏修改，直接退出
+                self.quit = true;
+            }
+        }
     }
 }

@@ -1543,3 +1543,25 @@ fn quit_session() {
     assert!(run(&mut s, "app.quit", json!({"discardChanges":true})).is_err());
     assert!(s.is_dirty() && s.can_undo());
 }
+
+#[test]
+fn test_tabs_order_and_switch() {
+    let mut s = Session::blank();
+    ok(&mut s, "sheet.add", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    assert_eq!(s.tabs().count(), 3);
+    ok(&mut s, "file.newTab", json!({ "activateIndex": 0 }));
+    assert_eq!(s.doc().sheets().len(), 2);
+    ok(&mut s, "file.newTab", json!({ "activateIndex": 1 }));
+    ok(&mut s, "file.new", json!({}));
+    ok(&mut s, "file.newTab", json!({ "activateIndex": 0 }));
+    assert_eq!(s.doc().sheets().len(), 2);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc().sheets().len(), 1);
+    let info = ok(&mut s, "doc.stats", json!({}));
+    assert_eq!(info["active"], 0);
+    assert_eq!(info["tabs"].as_array().map_or(0, |a| a.len()), 3);
+    let err = run(&mut s, "file.newTab", json!({ "activateIndex": 5 }));
+    assert!(err.is_err());
+}

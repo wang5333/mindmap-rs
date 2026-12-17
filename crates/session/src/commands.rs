@@ -466,11 +466,33 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, args| Ok(navigation(s, args, "topic")),
     },
     CommandSpec {
+        id: "file.newTab",
+        title: "新建并激活未命名标签页，或指定 activateIndex 切换到已有页",
+        effect: Effect::View,
+        params: &[opt(
+            "activateIndex",
+            ParamKind::Index,
+            "只激活已有标签页，不新建。序号从 0 开始，见 doc.stats 的 tabs",
+        )],
+        run: |s, args| {
+            if let Some(i) = index(args, "activateIndex") {
+                s.activate_tab(i)?;
+            } else {
+                s.add_tab();
+            }
+            Ok(tab_info(s))
+        },
+    },
+    CommandSpec {
         id: "app.quit",
         title: "请求退出连接的应用，有未保存的修改时由用户确认。无窗口时仅检查是否需要确认",
         effect: Effect::View,
         params: &[],
-        run: |s, _| Ok(json!({"needsConfirmation": s.is_dirty(), "quitRequested": false})),
+        run: |s, _| {
+            Ok(
+                json!({"needsConfirmation": s.tabs().any(Session::is_dirty), "quitRequested": false}),
+            )
+        },
     },
     CommandSpec {
         id: "window.minimize",
@@ -1993,6 +2015,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "access": access,
         "readOnlyReason": reason,
         "readable": session.is_readable(),
+        "active":session.tab_index(), "tabs":tab_info(session)["tabs"].take(),
         "zoom": session.zoom,
         "navigation": session.view.navigation,
         "outliner":session.view.outliner,
@@ -2220,4 +2243,14 @@ fn line_break(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
         topic_edit::clear_callout_placeholder(s, key)?;
     }
     Ok(json!({"title":title,"offset":start+1}))
+}
+
+fn tab_info(s: &Session) -> Value {
+    json!({
+        "active": s.tab_index(),
+        "tabs": s.tabs().map(|t| json!({
+            "untitled": t.path().is_none(),
+            "dirty": t.is_dirty(),
+        })).collect::<Vec<_>>(),
+    })
 }

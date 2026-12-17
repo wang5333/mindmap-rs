@@ -1,0 +1,19 @@
+{
+  "title": "编辑器标签页",
+  "cases": [
+    {
+      "id": "file.newTab.untitled",
+      "title": "增加一个未命名的编辑器标签页",
+      "original": "frame.addNewTab",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [{"run":"file.newTab"}],
+      "expect": [
+        {"query":"doc.stats","at":"/tabs","length":2},
+        {"query":"doc.stats","at":"/tabs/1/untitled","equals":true}
+      ],
+      "note": "仅核对增加未命名页。窗口尺寸与界面文字未验证。"
+    }
+  ]
+}

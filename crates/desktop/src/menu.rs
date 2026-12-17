@@ -75,6 +75,8 @@ impl Action {
     /// 这个动作调用的引擎命令。纯窗口动作返回 `None`。
     pub fn command(&self) -> Option<&'static str> {
         Some(match self {
+            Action::NewTab => "file.newTab",
+            Action::ActivateTab(_) => "file.newTab",
             Action::New => "file.new",
             Action::Open | Action::OpenPath(_) => "file.open",
             Action::Save => "file.save",
@@ -181,6 +183,7 @@ impl App {
                 title: "文件",
                 items: vec![
                     entry("新建", Action::New, key(CMD, Key::N), true, true),
+                    entry("新建标签页", Action::NewTab, key(CMD, Key::T), true, true),
                     entry("打开…", Action::Open, key(CMD, Key::O), true, true),
                     MenuItem::Separator,
                     entry("保存", Action::Save, key(CMD, Key::S), editable, true),
