@@ -68,6 +68,7 @@ pub enum Action {
     Bold,
     Italic,
     Underline,
+    CopyStyle,
     ResetStyle,
     StartEdit,
     PreviousSheet,
@@ -1057,6 +1058,7 @@ impl App {
             | Action::Bold
             | Action::Italic
             | Action::Underline
+            | Action::CopyStyle
             | Action::ResetStyle => {
                 if let Some(id) = self.selected_id()
                     && let Some(command) = action.command()

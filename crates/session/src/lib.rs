@@ -61,6 +61,7 @@ pub struct Session {
     // 未手动切换时，仅多页显示。显隐选择属于整个窗口。
     tab_bar: Option<bool>,
     prefs: Preferences,
+    style_clipboard: Option<serde_json::Map<String, Value>>,
     toolbar_text: bool,
     view: ViewState,
     zoom: f64,
@@ -110,6 +111,7 @@ impl Session {
             tab_bar: None,
             prefs: Preferences::default(),
             toolbar_text: false,
+            style_clipboard: None,
         }
     }
 
@@ -142,6 +144,7 @@ impl Session {
             tab_bar: None,
             prefs: Preferences::default(),
             toolbar_text: false,
+            style_clipboard: None,
         })
     }
 
@@ -406,9 +409,15 @@ impl Session {
         self.toolbar_text
     }
 
-    fn inherit_window_settings(&self, mut next: Session) -> Session {
+    /// 仅窗口内共享，不读写系统剪贴板。空样式同样可以粘贴。
+    pub fn has_copied_style(&self) -> bool {
+        self.style_clipboard.is_some()
+    }
+
+    fn inherit_window_settings(&mut self, mut next: Session) -> Session {
         next.prefs = self.prefs.clone();
         next.tab_bar = self.tab_bar;
+        next.style_clipboard = self.style_clipboard.take();
         next.toolbar_text = self.toolbar_text;
         next
     }

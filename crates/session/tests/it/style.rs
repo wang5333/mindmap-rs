@@ -376,3 +376,71 @@ fn text_color_writes_fo_color_and_refuses_none() {
     ok(&mut s, "text.color", json!({ "topic": "n" }));
     assert_eq!(field(&s, "n", "style"), None, "清除后不留空样式");
 }
+
+#[test]
+fn copy_style_no_side_effect_and_empty() {
+    let mut s = styled();
+
+    let before = props(&s, "m");
+    for topic in ["m", "n"] {
+        assert_eq!(
+            ok(&mut s, "edit.copyStyle", json!({"topic":topic})),
+            json!({"properties":{}})
+        );
+        assert!(s.has_copied_style());
+    }
+    assert_eq!(props(&s, "m"), before);
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn copy_style_filters_unknown_inherited_id() {
+    let mut s = styled();
+    ok(
+        &mut s,
+        "style.fillColor",
+        json!({"topic":"m","value":"#123456"}),
+    );
+    let before = props(&s, "m");
+    assert_eq!(
+        ok(&mut s, "edit.copyStyle", json!({"topic":"m"})),
+        json!({"properties":{"svg:fill":"#123456"}})
+    );
+    assert_eq!(props(&s, "m"), before);
+    assert!(run(&mut s, "edit.copyStyle", json!({"topic":"zzz"})).is_err());
+    assert!(s.has_copied_style());
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn copy_style_rejects_malformed_values() {
+    for style in [
+        json!(42),
+        json!({"properties":"bad"}),
+        json!({"properties":{"svg:fill":123,"fo:font-size":"12px"}}),
+    ] {
+        let mut s = from_content(
+            &json!([{"id":"s","class":"sheet","rootTopic":{"id":"r","title":"根","style":style}}])
+                .to_string(),
+        );
+        assert!(run(&mut s, "edit.copyStyle", json!({"topic":"r"})).is_err());
+        assert!(!s.has_copied_style());
+    }
+}
+
+#[test]
+fn copy_style_includes_callout_shape() {
+    let mut s = styled();
+    ok(
+        &mut s,
+        "style.callout.shape",
+        json!({"topic":"co","value":"rect"}),
+    );
+    let copied = ok(&mut s, "edit.copyStyle", json!({"topic":"co"}));
+    assert_eq!(
+        copied["properties"],
+        json!({"callout-shape-class":"org.xmind.calloutTopicShape.balloon.rectangle"})
+    );
+}

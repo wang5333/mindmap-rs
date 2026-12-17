@@ -9,7 +9,7 @@ use super::fields::{
 use super::{Args, flag, required_topic, text};
 use crate::{CommandError, Session};
 use mm_model::TopicKey;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 type Check = fn(&str) -> Result<String, CommandError>;
 
@@ -509,4 +509,63 @@ pub(super) fn reset_style(session: &mut Session, args: &Args) -> Result<Value, C
     let key = required_topic(session, args, "topic")?;
     let changed = set_field(session, Owner::Topic(key), "style", None)?;
     Ok(json!({ "changed": changed }))
+}
+
+/// 主题样式可拷贝属性白名单（仅字符串值）
+const COPY_STYLE_PROPS: &[&str] = &[
+    "fo:font-family",
+    "fo:font-size",
+    "fo:font-weight",
+    "fo:font-style",
+    "fo:text-decoration",
+    "fo:text-transform",
+    "fo:text-align",
+    "fo:color",
+    "callout-shape-class",
+    "shape-class",
+    "svg:fill",
+    "svg:opacity",
+    "fill-pattern",
+    "border-line-color",
+    "border-line-width",
+    "border-line-pattern",
+    "line-class",
+    "line-color",
+    "line-pattern",
+    "arrow-end-class",
+];
+
+fn copyable(s: &Session, key: TopicKey) -> Result<Map<String, Value>, CommandError> {
+    let mut out = Map::new();
+    let Some(style) = field(s, Owner::Topic(key), "style") else {
+        return Ok(out);
+    };
+    let style = style.as_object().ok_or_else(|| unknown_shape("style"))?;
+    let Some(props) = style.get("properties") else {
+        return Ok(out);
+    };
+    let props = props
+        .as_object()
+        .ok_or_else(|| unknown_shape("style.properties"))?;
+    for prop in COPY_STYLE_PROPS {
+        if let Some(v) = props.get(*prop) {
+            out.insert(
+                prop.to_string(),
+                v.as_str().ok_or_else(|| unknown_shape(prop))?.into(),
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// 复制主题样式到内部剪贴板。
+///
+/// 仅拷贝白名单中主题自身明确设置的字符串属性；
+/// 不拷贝样式 id、未知属性、class、主题内容或继承样式。
+/// 空样式同样有效。成功才替换。
+pub(super) fn copy_style(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let copyable = copyable(s, key)?;
+    s.style_clipboard = Some(copyable.clone());
+    Ok(json!({ "properties": copyable }))
 }

@@ -1656,6 +1656,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: style::preset,
     },
     CommandSpec {
+        id: "edit.copyStyle",
+        title: "拷贝单个主题自身的文本、形状、填充、边框和分支线属性到窗口内，返回 properties，不含继承样式和快速样式类别",
+        effect: Effect::View,
+        params: &[TOPIC],
+        run: style::copy_style,
+    },
+    CommandSpec {
         id: "edit.resetStyle",
         title: "重设样式",
         effect: Effect::Edit,

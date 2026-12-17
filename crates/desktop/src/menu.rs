@@ -105,6 +105,7 @@ impl Action {
             Action::Bold => "text.bold",
             Action::Italic => "text.italic",
             Action::Underline => "text.underline",
+            Action::CopyStyle => "edit.copyStyle",
             Action::ResetStyle => "edit.resetStyle",
             Action::StartEdit => "topic.setTitle",
             Action::PreviousSheet => "sheet.prev",
@@ -263,6 +264,13 @@ impl App {
                         Action::StartEdit,
                         key(NONE, Key::Space),
                         edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "拷贝样式",
+                        Action::CopyStyle,
+                        key(mods(true, false, true), Key::C),
+                        selected && self.selection_count() == 1,
                         false,
                     ),
                     entry(

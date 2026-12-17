@@ -720,6 +720,7 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         "text.bold",
         "text.italic",
         "text.underline",
+        "edit.copyStyle",
         "edit.resetStyle",
         "view.toggleFoldAll",
         "sheet.add",
@@ -3334,4 +3335,21 @@ fn floating_toolbar_desktop() {
     h.get_by_label("始终").click();
     h.run();
     assert!(h.query_by_label("快捷样式").is_some());
+}
+
+#[test]
+fn desktop_copy_style_shortcut_survives_new_tab() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let b = id_by_title(&h, "B");
+    h.state_mut().select(Some(&b));
+    h.run();
+    assert!(!h.state().session().has_copied_style());
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::C);
+    assert!(h.state().session().has_copied_style());
+
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    assert_eq!(h.state().session().tab_index(), 1);
+    assert!(h.state().session().has_copied_style());
 }
