@@ -313,7 +313,7 @@ pub struct SheetLayout {
     pub background: Color,
     /// 文件没有带主题配色，用的是本软件自己的默认外观。
     pub builtin_theme: bool,
-    /// 概要、标注、自由主题目前不参与布局，这里是被跳过的数量。
+    /// 未排版的附属主题及其后代数量，包括缺少有效坐标的自由分支。
     pub skipped_aux: usize,
 }
 

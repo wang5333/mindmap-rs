@@ -91,7 +91,7 @@ pub(crate) fn build(root: Value) -> Result<Built, String> {
     note(
         "aux-topics",
         stats.aux_topics,
-        "个概要、标注或自由主题目前只能改标题，画布上暂不显示",
+        "个附属主题。画布可显示根下有有效坐标的自由分支，概要和标注暂不显示",
     );
     note(
         "opaque-children",

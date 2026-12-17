@@ -92,6 +92,7 @@ impl Action {
             Action::ExportOpml => "export.opml",
             Action::Undo => "edit.undo",
             Action::Redo => "edit.redo",
+            Action::AddFloating => "topic.addFloating",
             Action::AddChild => "topic.addChild",
             Action::AddSibling { .. } => "topic.addSibling",
             Action::AddParent => "topic.addParent",
@@ -396,6 +397,13 @@ impl App {
                         Action::AddSibling { before: true },
                         key(SHIFT, Key::Enter),
                         editable,
+                        false,
+                    ),
+                    entry(
+                        "自由主题",
+                        Action::AddFloating,
+                        None,
+                        editable && !self.session.view().outliner,
                         false,
                     ),
                     entry(

@@ -400,3 +400,48 @@ pub(super) fn reset_position(session: &mut Session, args: &Args) -> Result<Value
     let changed = set_field(session, Owner::Topic(key), "position", None)?;
     Ok(json!({ "changed": changed }))
 }
+
+pub(super) fn add_floating(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let page = sheet(session, args)?;
+    let parent = session.doc().sheets()[page].root;
+
+    let root = session
+        .doc()
+        .topic(parent)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    if root.order_locked {
+        return Err(mm_model::ModelError::OrderLocked(root.id.clone()).into());
+    }
+    let aux = root.aux();
+
+    let (group, index) = match aux.iter().position(|g| g.kind == "detached") {
+        Some(gi) => (gi, aux[gi].items.len()),
+        None => (aux.len(), 0),
+    };
+
+    for key in ["x", "y"] {
+        if !args
+            .get(key)
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n.abs() <= 1e7)
+        {
+            return Err(CommandError::BadArgs(format!(
+                "{key} 需要绝对值不超过一千万的坐标"
+            )));
+        }
+    }
+    // corpus/real 的三个样本均将锚点写入 position，保留原数字精度。
+    let title = text(args, "title").unwrap_or("自由主题").to_owned();
+    let mut node = Topic::new("", Some(title));
+    node.extra
+        .insert("position".into(), json!({"x":args["x"],"y":args["y"]}));
+    let topic = session.new_detached(node)?;
+    session.apply(Op::AttachFloating {
+        topic,
+        parent,
+        group,
+        index,
+    })?;
+
+    Ok(json!({ "id": id_of(session, topic) }))
+}

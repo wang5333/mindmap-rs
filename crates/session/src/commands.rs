@@ -1020,6 +1020,26 @@ static REGISTRY: &[CommandSpec] = &[
         run: topic_edit::add_parent,
     },
     CommandSpec {
+        id: "topic.addFloating",
+        title: "在画布指定位置插入自由主题，返回新主题 id",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req(
+                "x",
+                ParamKind::Number,
+                "相对中心主题的横坐标，向右为正，绝对值不超过一千万",
+            ),
+            req(
+                "y",
+                ParamKind::Number,
+                "相对中心主题的纵坐标，向下为正，绝对值不超过一千万",
+            ),
+            opt("title", ParamKind::Text, "默认标题为自由主题"),
+        ],
+        run: topic_edit::add_floating,
+    },
+    CommandSpec {
         id: "topic.addCallout",
         title: "给每个选中的主题插入一个标注，按输入顺序返回标注 ID 数组 ids",
         effect: Effect::Edit,

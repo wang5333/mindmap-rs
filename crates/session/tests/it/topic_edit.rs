@@ -527,3 +527,108 @@ fn callout_rejects_an_invalid_selection_without_partial_changes() {
     }
     ok(&mut s, "topic.addCallout", json!({"topic":"r"}));
 }
+
+#[test]
+fn session_add_floating() {
+    let mut s = launch_plan();
+    let v = ok(
+        &mut s,
+        "topic.addFloating",
+        json!({"sheet":1,"title":"甲","x":-44.5,"y":195.75}),
+    );
+    let id = v["id"].as_str().unwrap().to_owned();
+    let pos = field(&s, &id, "position");
+    assert_eq!(pos, Some(json!({"x":-44.5,"y":195.75})));
+    let sel = ok(&mut s, "select.floating", json!({"sheet":1}));
+    assert_eq!(sel["topics"], json!([id]));
+
+    let v2 = ok(
+        &mut s,
+        "topic.addFloating",
+        json!({"sheet":1,"title":"乙","x":10.0,"y":20.0}),
+    );
+    let id2 = v2["id"].as_str().unwrap().to_owned();
+
+    ok(&mut s, "edit.undo", json!({}));
+    let sel = ok(&mut s, "select.floating", json!({"sheet":1}));
+    assert_eq!(sel["topics"], json!([id]));
+
+    ok(&mut s, "edit.redo", json!({}));
+    let sel = ok(&mut s, "select.floating", json!({"sheet":1}));
+    assert_eq!(sel["topics"], json!([id, id2]));
+
+    let sel0 = ok(&mut s, "select.floating", json!({"sheet":0}));
+    assert!(sel0["topics"].as_array().unwrap().is_empty());
+
+    ok(&mut s, "edit.undo", json!({}));
+    ok(&mut s, "edit.undo", json!({}));
+    let sel = ok(&mut s, "select.floating", json!({"sheet":1}));
+    assert_eq!(sel["topics"], json!([]));
+
+    let dir = TempDir::new("floating");
+    let path = dir.path("two.xmind");
+    ok(&mut s, "edit.redo", json!({}));
+    ok(&mut s, "edit.redo", json!({}));
+    ok(&mut s, "file.saveAs", json!({"path": path}));
+    let mut reopened = Session::open(path.as_ref()).unwrap();
+    let sel = ok(&mut reopened, "select.floating", json!({"sheet":1}));
+    assert_eq!(sel["topics"], json!([id, id2]));
+    assert_eq!(
+        field(&reopened, &id, "position"),
+        Some(json!({"x":-44.5,"y":195.75}))
+    );
+    assert_eq!(
+        field(&reopened, &id2, "position"),
+        Some(json!({"x":10.0,"y":20.0}))
+    );
+}
+
+#[test]
+fn floating_rejects_invalid_coordinates_and_page_before_editing() {
+    let mut s = Session::blank();
+    let rev = s.doc().revision();
+    for args in [
+        json!({"x":0}),
+        json!({"x":"x","y":"x"}),
+        json!({"x":null,"y":0}),
+        json!({"x":1,"y":-2e7}),
+        json!({"sheet":99,"x":0,"y":1}),
+    ] {
+        assert!(run(&mut s, "topic.addFloating", args).is_err());
+    }
+    assert_eq!(s.doc().revision(), rev);
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn floating_branch_stays_visible_beside_folded_root_and_preserves_unknown_data() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","branch":"folded","children":{"attached":[{"id":"a","title":"隐藏"}],"detached":[{"id":"f","title":"原有","position":{"x":-80,"y":155},"unknown":[42]},{"id":"bad","position":{"x":"未知","y":2}}]}}"#,
+    );
+    let before = s.doc().clone();
+    let result = ok(&mut s, "topic.addFloating", json!({"x":250,"y":90}));
+    let layout = mm_layout::layout_sheet(
+        s.doc(),
+        0,
+        &mm_layout::EstimateMeasurer,
+        &mm_layout::Metrics::default(),
+    )
+    .unwrap();
+    assert_eq!(layout.nodes.len(), 3);
+    assert_eq!(layout.nodes[0].hidden, 2);
+    assert_eq!(layout.nodes[1].topic, s.doc().find("f").unwrap());
+    assert_eq!(
+        layout.nodes[2].topic,
+        s.doc().find(result["id"].as_str().unwrap()).unwrap()
+    );
+    assert_eq!(field(&s, "f", "unknown"), Some(json!([42])));
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+}
+#[test]
+fn floating_protects_unparsed_children() {
+    let mut s = from_root(r#"{"id":"r","title":"根","children":{"detached":{"unknown":true}}}"#);
+    let before = s.doc().clone();
+    assert!(run(&mut s, "topic.addFloating", json!({"x":2,"y":3})).is_err());
+    assert!(s.doc().content_eq(&before));
+}

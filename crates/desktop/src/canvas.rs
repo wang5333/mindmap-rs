@@ -277,6 +277,29 @@ impl App {
             self.drag = None;
         }
 
+        // egui 的连续点击计数跨画布共享，必须确认两次都命中同页空白。
+        let mut insert_at = None;
+        if ui.input(|i| i.pointer.any_click()) {
+            let previous = self.blank_click.take();
+            if editable
+                && response.clicked()
+                && hit.is_none()
+                && on_badge.is_none()
+                && let Some(pointer) = pointer
+            {
+                if response.double_clicked()
+                    && previous.is_some_and(|(prev_epoch, prev_sheet, prev_pos)| {
+                        prev_epoch == self.epoch
+                            && prev_sheet == self.sheet
+                            && prev_pos.distance(pointer) <= 6.0
+                    })
+                {
+                    insert_at = Some(pointer);
+                } else {
+                    self.blank_click = Some((self.epoch, self.sheet, pointer));
+                }
+            }
+        }
         response.context_menu(|ui| {
             let mut chosen = None;
             let has = self.selected.is_some();
@@ -305,6 +328,13 @@ impl App {
                 && ui.button("另存主题图片…").clicked()
             {
                 chosen = Some(Action::SaveTopicImage);
+                ui.close();
+            }
+            if !has && editable && ui.button("插入自由主题").clicked() {
+                insert_at = egui::Popup::position_of_id(
+                    ui.ctx(),
+                    egui::Popup::context_menu(&response).get_id(),
+                );
                 ui.close();
             }
             for (label, enabled, action) in [
@@ -351,6 +381,11 @@ impl App {
             map.paint(ui, &layout);
         }
         self.layout = Some(layout);
+        // 等本帧旧布局的标题编辑器结束，再开始编辑新主题。
+        if let Some(at) = insert_at {
+            self.add_floating(at);
+            ui.ctx().request_repaint();
+        }
         // 布局归还后再调用命令，使用实际量字的主题边界。
         if response.drag_stopped_by(egui::PointerButton::Primary)
             && let Some(rect) = marquee.filter(Rect::is_positive)

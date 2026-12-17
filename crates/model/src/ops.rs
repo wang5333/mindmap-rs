@@ -36,6 +36,16 @@ pub enum Op {
     Detach {
         topic: TopicKey,
     },
+    /// 自由主题在画布根的附属组内独立排序，撤销时保留两级下标。
+    AttachFloating {
+        topic: TopicKey,
+        parent: TopicKey,
+        group: usize,
+        index: usize,
+    },
+    DetachFloating {
+        topic: TopicKey,
+    },
     /// 在附属子项的第 group 个位置插入独立的标注组，不改变普通子主题的顺序。
     AttachCallout {
         topic: TopicKey,
@@ -106,6 +116,13 @@ impl Document {
                 index,
             } => self.attach(topic, parent, index)?,
             Op::Detach { topic } => self.detach(topic)?,
+            Op::AttachFloating {
+                topic,
+                parent,
+                group,
+                index,
+            } => self.attach_floating(topic, parent, group, index)?,
+            Op::DetachFloating { topic } => self.detach_floating(topic)?,
             Op::AttachCallout {
                 topic,
                 parent,
@@ -291,6 +308,96 @@ impl Document {
             topic,
             parent,
             group,
+        })
+    }
+
+    fn attach_floating(
+        &mut self,
+        topic: TopicKey,
+        parent: TopicKey,
+        group: usize,
+        index: usize,
+    ) -> Result<Op, ModelError> {
+        if self.require_live(parent)?.parent.is_some() {
+            return Err(ModelError::NoSuchSheet);
+        }
+        self.require_unlocked(parent)?;
+
+        let t = self.get(topic)?;
+        if t.parent.is_some() || self.is_live(topic) {
+            return Err(ModelError::AlreadyAttached);
+        }
+
+        let aux = self.get(parent)?.aux();
+
+        let existing = aux.iter().position(|g| g.kind == "detached");
+
+        let len = if let Some(gi) = existing {
+            if group != gi {
+                return Err(ModelError::NotAttached);
+            }
+            aux[gi].items.len()
+        } else {
+            if group > aux.len() {
+                return Err(ModelError::IndexOutOfRange {
+                    index: group,
+                    len: aux.len(),
+                });
+            }
+            0
+        };
+        if index > len {
+            return Err(ModelError::IndexOutOfRange { index, len });
+        }
+
+        self.index_subtree(topic)?;
+        let aux = &mut self.topic_mut(parent)?.aux;
+        if existing.is_some() {
+            aux[group].items.insert(index, topic);
+        } else {
+            aux.insert(
+                group,
+                AuxGroup {
+                    kind: "detached".into(),
+                    items: vec![topic],
+                },
+            );
+        }
+        let node = self.topic_mut(topic)?;
+        node.parent = Some(parent);
+        node.slot = Slot::Aux("detached".into());
+        Ok(Op::DetachFloating { topic })
+    }
+
+    fn detach_floating(&mut self, topic: TopicKey) -> Result<Op, ModelError> {
+        let parent = self.require_live(topic)?.parent.ok_or(ModelError::IsRoot)?;
+        if self.get(parent)?.parent.is_some() {
+            return Err(ModelError::NotAttached);
+        }
+        self.require_unpinned(topic)?;
+        self.require_unlocked(parent)?;
+
+        let aux = self.get(parent)?.aux();
+        let (group, index) = aux
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.kind == "detached")
+            .find_map(|(gi, g)| g.items.iter().position(|&t| t == topic).map(|ii| (gi, ii)))
+            .ok_or(ModelError::NotAttached)?;
+
+        let aux = &mut self.topic_mut(parent)?.aux;
+        aux[group].items.remove(index);
+        if aux[group].items.is_empty() {
+            aux.remove(group);
+        }
+        self.topic_mut(topic)?.parent = None;
+        self.unindex_subtree(topic);
+
+        Ok(Op::AttachFloating {
+            topic,
+            parent,
+            group,
+            index,
         })
     }
 

@@ -538,6 +538,20 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         }
         match tree.nodes[index].parent {
             None => {
+                if index != 0 {
+                    // 独立分支没有指定结构时按锚点左右生长（docs/format/05 §0.5）。
+                    if let Some((_, f, left, up)) = parsed {
+                        family[index] = f;
+                        flip[index] = left;
+                        flop[index] = up;
+                    } else {
+                        flip[index] = doc
+                            .topic(tree.nodes[index].topic)
+                            .and_then(crate::tidy::floating_position)
+                            .is_some_and(|(x, _)| x < 0.0);
+                    }
+                    continue;
+                }
                 let (s, f, left, up) = parsed.unwrap_or((
                     Structure::MindMap,
                     Family::Map {
@@ -838,8 +852,6 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
     let mut flipped = vec![false; n];
     let mut flopped = vec![false; n];
     let mut route = vec![Route::Side; n];
-    flipped[0] = flip[0];
-    flopped[0] = flop[0];
     for index in 0..n {
         if let Some(parent) = tree.nodes[index].parent {
             flipped[index] = flipped[parent] ^ flip[index];
@@ -863,6 +875,16 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 Family::FishHead => Route::Bone,
                 Family::Bone => Route::Rib,
             };
+        } else {
+            flipped[index] = flip[index];
+            flopped[index] = flop[index];
+            if index != 0
+                && let Some(pos) = doc
+                    .topic(tree.nodes[index].topic)
+                    .and_then(crate::tidy::floating_position)
+            {
+                anchor[index] = pos;
+            }
         }
         let own = match family[index] {
             Family::Org { up: true }

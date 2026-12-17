@@ -3699,3 +3699,145 @@ fn desktop_keep_text_only_handles_multiple_topics_in_one_edit() {
     h.state_mut().perform(Action::Undo);
     assert!(doc(&h).content_eq(&before));
 }
+
+#[test]
+fn add_floating_from_insert_menu_undo_and_redo() {
+    let mut h = harness();
+    let before = doc(&h).live_count();
+    h.get_by_label("插入").click();
+    h.run();
+    h.get_by_label_contains("自由主题").click();
+    h.run();
+    assert!(h.state().is_editing());
+    press(&mut h, Key::Enter);
+    let pos = center_of(&h, "自由主题");
+    assert!(pos.distance(center_of(&h, "中心主题")) > 60.0);
+
+    let action = Action::Undo;
+    h.state_mut().perform(action);
+    h.run();
+    assert_eq!(doc(&h).live_count(), before);
+
+    let action = Action::Redo;
+    h.state_mut().perform(action);
+    h.run();
+    assert_eq!(doc(&h).live_count(), before + 1);
+}
+
+#[test]
+fn add_floating_double_click_after_zoom_and_pan() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ZoomIn);
+    h.run();
+    let center_pos = center_of(&h, "中心主题");
+    h.hover_at(center_pos);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(35., 25.),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    // 等待滚轮的平滑滚动结束，再按最终视口坐标双击。
+    h.run_steps(20);
+    h.run();
+    assert!(h.state().view().zoom > 1.0);
+    assert!(h.state().view().pan != egui::Vec2::ZERO);
+
+    let at = center_of(&h, "中心主题") + egui::vec2(-170., -140.);
+    h.hover_at(at);
+    for pressed in [true, false, true, false] {
+        pointer(&mut h, at, pressed);
+        h.step();
+    }
+    h.run();
+    assert!(h.state().is_editing());
+
+    let actual = center_of(&h, "自由主题");
+    let expected = at;
+    assert!((actual.x - expected.x).abs() < 1.0);
+    assert!((actual.y - expected.y).abs() < 1.0);
+
+    press(&mut h, Key::Enter);
+
+    h.state_mut().select(None);
+    h.run();
+    click_at(&mut h, at);
+    assert_eq!(
+        h.state().selected(),
+        Some(id_by_title(&h, "自由主题").as_str())
+    );
+}
+
+#[test]
+fn floating_real_branch() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    ));
+    h.run();
+
+    let doc = doc(&h);
+    let sheet = &doc.sheets()[0];
+    let root = sheet.root;
+
+    let root_topic = doc.topic(root).unwrap();
+    let aux = root_topic.aux();
+    let detached_group = aux
+        .iter()
+        .find(|g| g.kind == "detached")
+        .expect("应有 detached 组");
+    let floating_key = &detached_group.items[0];
+
+    let layout = h.state().layout().unwrap();
+
+    let (floating_idx, floating_node) = layout
+        .nodes
+        .iter()
+        .enumerate()
+        .find(|(_, node)| node.topic == *floating_key)
+        .expect("布局中应有自由主题节点");
+
+    assert!(floating_node.parent.is_none());
+    let anchor_x = floating_node.rect.x + floating_node.rect.w / 2.0;
+    assert!((anchor_x + 44.5).abs() < 0.01);
+    assert!((floating_node.rect.center_y() - 195.75).abs() < 0.01);
+    assert!(!layout.links.iter().any(|link| link.node == floating_idx));
+    let children: Vec<_> = layout
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.parent == Some(floating_idx))
+        .collect();
+    assert_eq!(children.len(), 3);
+    for (index, node) in children {
+        assert!(node.rect.right() < floating_node.rect.x);
+        assert!(layout.links.iter().any(|link| link.node == index));
+        assert!(layout.bounds.x <= node.rect.x);
+    }
+}
+
+#[test]
+fn add_floating_context_menu_uses_blank_click_position_on_current_sheet() {
+    let mut h = harness();
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    let at = h.state().topic_screen_rect(&root_id(&h)).unwrap().center() + egui::vec2(-130., -115.);
+    h.hover_at(at);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run();
+    }
+    h.get_by_label("插入自由主题").click();
+    h.run();
+    assert!(h.state().is_editing());
+    assert!(center_of(&h, "自由主题").distance(at) < 1.0);
+    let key = doc(&h).find(h.state().selected().unwrap()).unwrap();
+    assert_eq!(doc(&h).sheet_of(key), Some(1));
+}

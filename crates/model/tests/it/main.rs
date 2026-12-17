@@ -313,7 +313,27 @@ fn random_edits_undo_to_initial_and_redo_to_final() {
             let pick = live[rng.below(live.len())];
             let other = live[rng.below(live.len())];
             let slots = doc.topic(other).unwrap().children().len() + 1;
-            let op = match rng.below(13) {
+            let op = match rng.below(15) {
+                13 => {
+                    let t = doc
+                        .create(Topic::new(format!("f{seed}-{step}"), None))
+                        .unwrap();
+                    all.push(t);
+
+                    let root = doc.sheets()[0].root;
+                    let aux = doc.topic(root).unwrap().aux();
+                    let (group, index) = match aux.iter().position(|g| g.kind == "detached") {
+                        Some(gi) => (gi, aux[gi].items.len()),
+                        None => (aux.len(), 0),
+                    };
+                    Op::AttachFloating {
+                        topic: t,
+                        parent: root,
+                        group,
+                        index: rng.below(index + 1),
+                    }
+                }
+                14 => Op::DetachFloating { topic: pick },
                 11 => {
                     let fresh = doc
                         .create(Topic::new(format!("c{seed}-{step}"), None))
@@ -473,4 +493,41 @@ fn reserved_fields_cannot_be_set_as_plain_fields() {
         result,
         Err(ModelError::ReservedField("relationships".into()))
     );
+}
+
+#[test]
+fn restoring_last_floating_keeps_callout_group_and_pinned_topics_safe() {
+    let (mut doc, [root, ..]) = sample();
+
+    let f = doc.create(Topic::new("f", None)).unwrap();
+    let inv = doc
+        .apply(Op::AttachFloating {
+            topic: f,
+            parent: root,
+            group: 0,
+            index: 0,
+        })
+        .unwrap();
+    assert!(matches!(inv, Op::DetachFloating { .. }));
+
+    let c = doc.create(Topic::new("c", None)).unwrap();
+    let inv2 = doc
+        .apply(Op::AttachCallout {
+            topic: c,
+            parent: root,
+            group: 1,
+        })
+        .unwrap();
+    assert!(matches!(inv2, Op::DetachCallout { .. }));
+
+    let before = doc.clone();
+
+    let restore = doc.apply(inv).unwrap();
+    doc.apply(restore).unwrap();
+    assert!(doc.content_eq(&before));
+
+    assert!(doc.apply(Op::DetachFloating { topic: c }).is_err());
+
+    doc.mark_pinned(f).unwrap();
+    assert!(doc.apply(Op::DetachFloating { topic: f }).is_err());
 }

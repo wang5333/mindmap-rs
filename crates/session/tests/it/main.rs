@@ -812,6 +812,7 @@ fn every_edit_command_is_refused_on_a_read_only_file() {
             if param["required"] == true {
                 let dummy = match param["kind"].as_str().unwrap() {
                     "bool" => json!(true),
+                    "number" => json!(-44.5),
                     "index" | "sheet" => json!(1),
                     _ => json!("x"),
                 };

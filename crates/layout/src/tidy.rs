@@ -12,6 +12,17 @@ pub(crate) struct Tree {
     pub skipped_aux: usize,
 }
 
+pub(crate) fn floating_position(topic: &mm_model::Topic) -> Option<(f32, f32)> {
+    let pos = topic.extra.get("position")?;
+    let x = pos.get("x")?.as_f64()?;
+    let y = pos.get("y")?.as_f64()?;
+    if x.abs() <= 1e7 && y.abs() <= 1e7 {
+        Some((x as f32, y as f32))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn measure(
     doc: &Document,
     root: TopicKey,
@@ -49,17 +60,33 @@ pub(crate) fn measure(
             ..r
         };
         let index = tree.nodes.len();
-        let hidden = if topic.folded {
-            doc.walk(key).count() - 1
-        } else {
-            tree.skipped_aux += topic
-                .aux()
+        // 自由分支不受中心主题折叠影响。先入栈，让它们在主树之后绘制和命中。
+        let mut hidden = if topic.folded {
+            topic
+                .children()
                 .iter()
-                .flat_map(|g| &g.items)
                 .map(|&k| doc.walk(k).count())
-                .sum::<usize>();
+                .sum::<usize>()
+        } else {
             0
         };
+        for group in topic.aux().iter().rev() {
+            for child_key in group.items.iter().rev() {
+                if key == root
+                    && group.kind == "detached"
+                    && doc.topic(*child_key).and_then(floating_position).is_some()
+                {
+                    stack.push((*child_key, None, 0));
+                } else {
+                    let subtree_count = doc.walk(*child_key).count();
+                    if topic.folded {
+                        hidden += subtree_count;
+                    } else {
+                        tree.skipped_aux += subtree_count;
+                    }
+                }
+            }
+        }
         tree.nodes.push(Placed {
             topic: key,
             rect: Rect {

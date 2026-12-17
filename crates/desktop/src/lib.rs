@@ -52,6 +52,7 @@ pub enum Action {
     ExportOpml,
     Undo,
     Redo,
+    AddFloating,
     AddChild,
     AddSibling {
         before: bool,
@@ -281,6 +282,7 @@ pub struct App {
     native_menu: bool,
     /// 上一帧光标是否在输入框里。
     typing: bool,
+    blank_click: Option<(u64, usize, egui::Pos2)>,
     drag: Option<canvas::Drag>,
     /// 画布上一帧在窗口里的位置。
     canvas_area: egui::Rect,
@@ -336,6 +338,7 @@ impl App {
             pending_full_screen: None,
             native_menu: false,
             typing: false,
+            blank_click: None,
             drag: None,
             canvas_area: egui::Rect::NOTHING,
             close_window: false,
@@ -819,6 +822,7 @@ impl App {
         if !matches!(
             id,
             "edit.goToCentral"
+                | "topic.addFloating"
                 | "sheet.duplicate"
                 | "sheet.prev"
                 | "sheet.next"
@@ -1047,6 +1051,11 @@ impl App {
             }
             Action::Redo => {
                 self.run("edit.redo", json!({}));
+            }
+            Action::AddFloating => {
+                if !self.session.view().outliner {
+                    self.add_floating(self.floating_menu_point());
+                }
             }
             Action::AddChild => self.add_child(),
             Action::AddSibling { before } => self.add_sibling(before),
@@ -1320,6 +1329,7 @@ impl App {
 
     fn switch_sheet(&mut self, index: usize) {
         if index < self.session.doc().sheets().len() && index != self.sheet {
+            self.blank_click = None;
             self.drag = None;
             self.sheet = index;
             self.highlight = None;
@@ -1327,6 +1337,48 @@ impl App {
             self.center_root = true;
             self.view = View::default();
         }
+    }
+
+    fn add_floating(&mut self, at: egui::Pos2) {
+        let point = (at - self.canvas_area.center() - self.view.pan) / self.view.zoom;
+        let result = self.run(
+            "topic.addFloating",
+            json!({"sheet":self.sheet,"x":point.x,"y":point.y}),
+        );
+        if let Some(value) = result {
+            self.edit_new(&value);
+        }
+    }
+
+    fn floating_menu_point(&self) -> egui::Pos2 {
+        let center = self.canvas_area.center();
+        let layout = match self.layout.as_ref() {
+            Some(l) => l,
+            None => return center,
+        };
+        let offset = 120.0 * self.view.zoom;
+        let max_attempts = 48usize;
+        for attempt in 0..max_attempts {
+            let angle = (attempt as f32) * std::f32::consts::FRAC_PI_4;
+            let radius = offset * (1 + attempt / 8) as f32;
+            let candidate = egui::pos2(
+                center.x + angle.cos() * radius,
+                center.y + angle.sin() * radius,
+            );
+            let target =
+                egui::Rect::from_center_size(candidate, egui::vec2(120., 60.) * self.view.zoom);
+            if !self.canvas_area.contains_rect(target) {
+                continue;
+            }
+            if !layout
+                .nodes
+                .iter()
+                .any(|node| self.view.to_screen(center, node.rect).intersects(target))
+            {
+                return candidate;
+            }
+        }
+        self.view.to_screen(center, layout.bounds).right_center() + egui::vec2(offset, 0.)
     }
 
     fn add_child(&mut self) {
@@ -2069,7 +2121,9 @@ impl App {
                     ui.label(egui::RichText::new(status).weak());
                 }
                 if let Some(layout) = &self.layout {
-                    if !self.multiple.is_empty() {
+                    if self.single_visible_floating() {
+                        ui.label("已选附属主题 1");
+                    } else if !self.multiple.is_empty() {
                         ui.label(format!("已选 {} 个主题", self.multiple.len()));
                     }
                     let label = self
@@ -2131,6 +2185,16 @@ impl App {
         }
     }
 
+    // 画布上能直接点选的自由主题在状态栏显示选区，避免插入时顶部面板把落点推开。
+    fn single_visible_floating(&self) -> bool {
+        self.multiple.is_empty()
+            && !self.session.view().outliner
+            && self.selected_topic().is_some_and(|t| {
+                matches!(t.slot(),mm_model::Slot::Aux(k) if k=="detached")
+                    && self.topic_screen_rect(&t.id).is_some()
+            })
+    }
+
     // 附属对象没有画布节点时仍显示可见的选区，便于在多选中定位单个对象。
     fn auxiliary_selection(&mut self, ui: &mut egui::Ui) {
         let doc = self.session.doc();
@@ -2141,7 +2205,7 @@ impl App {
             .filter_map(|k| doc.topic(k))
             .filter(|t| matches!(t.slot(), mm_model::Slot::Aux(_)))
             .collect();
-        if objects.is_empty() {
+        if objects.is_empty() || self.single_visible_floating() {
             return;
         }
         objects.sort_by_key(|t| &t.id);
