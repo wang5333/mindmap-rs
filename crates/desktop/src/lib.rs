@@ -100,6 +100,7 @@ struct Editing {
     /// 刚新建的主题：输入框是空的，什么都没输入就结束时保留默认标题。
     fresh: bool,
     caret: Option<usize>,
+    selection: Option<std::ops::Range<usize>>,
 }
 
 /// 有未保存的修改时，被拦下来等用户决定的动作。
@@ -449,6 +450,29 @@ impl App {
             }
             return Ok(result);
         }
+        if id == "edit.lineBreak"
+            && let Some(edit) = &mut self.editing
+        {
+            if args.get("topic").and_then(Value::as_str) != Some(edit.topic.as_str()) {
+                return Err(mm_session::CommandError::BadArgs(
+                    "请先结束当前标题编辑".into(),
+                ));
+            }
+            let mut args = args.clone();
+            args.insert("draft".into(), json!(edit.text));
+            if !args.contains_key("start")
+                && let Some(range) = &edit.selection
+            {
+                args.insert("start".into(), json!(range.start));
+                args.entry("end").or_insert(json!(range.end));
+            }
+            let result = self.session.run(id, &args)?;
+            if let Some(title) = result["title"].as_str() {
+                edit.text = title.into();
+                edit.caret = result["offset"].as_u64().map(|n| n as usize);
+            }
+            return Ok(result);
+        }
         if id == "outline.moveToNextSameLevel" {
             if self.editing.is_some() {
                 return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
@@ -590,6 +614,7 @@ impl App {
             focus: true,
             fresh: false,
             caret: None,
+            selection: None,
         });
     }
 
@@ -1181,6 +1206,7 @@ impl App {
         // macOS 上挂了系统菜单时，这些键先被系统菜单接走，到不了这里；
         // 菜单项不可用时才落到这里，结果一样。
         for (key, cmd) in [
+            (Key::Enter, "edit.lineBreak"),
             (Key::ArrowLeft, "edit.moveCaretStart"),
             (Key::ArrowRight, "edit.moveCaretEnd"),
         ] {
@@ -1678,5 +1704,11 @@ impl Editing {
                 ))));
             state.store(ctx, id);
         }
+        self.selection = egui::TextEdit::load_state(ctx, id)
+            .and_then(|s| s.cursor.char_range())
+            .map(|r| {
+                let span = r.as_sorted_char_range();
+                span.start.0..span.end.0
+            });
     }
 }

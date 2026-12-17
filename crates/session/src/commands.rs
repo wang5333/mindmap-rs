@@ -206,6 +206,30 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "edit.lineBreak",
+        title: "在标题指定字符位置插入换行，可替换选区。窗口编辑中作用于草稿，提交标题后写入文档",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "start",
+                ParamKind::Index,
+                "从 0 开始的字符偏移，默认末尾，编辑中取光标",
+            ),
+            opt(
+                "end",
+                ParamKind::Index,
+                "选区结束位置，不含，默认与 start 相同",
+            ),
+            opt(
+                "draft",
+                ParamKind::Text,
+                "传入草稿时仅返回新草稿和光标位置，不写文档",
+            ),
+        ],
+        run: line_break,
+    },
+    CommandSpec {
         id: "edit.moveCaretEnd",
         title: "定位整个标题末尾，返回字符偏移，窗口内要求正在编辑该主题",
         effect: Effect::Query,
@@ -1997,4 +2021,31 @@ fn caret_target(s: &Session, args: &Args, end: bool) -> Result<Value, CommandErr
     let value = text(args, "draft").unwrap_or_else(|| topic.title_str());
     let offset = if end { value.chars().count() } else { 0 };
     Ok(json!({"topic":topic.id,"offset":offset,"sheetIndex":s.doc().sheet_of(key)}))
+}
+
+fn line_break(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let topic = s
+        .doc()
+        .topic(key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let draft = text(args, "draft");
+    let value = draft.unwrap_or_else(|| topic.title_str());
+    let len = value.chars().count();
+    let start = index(args, "start").unwrap_or(len);
+    let end = index(args, "end").unwrap_or(start);
+    if start > end || end > len {
+        return Err(CommandError::BadArgs("换行选区超出标题范围".into()));
+    }
+    let mut title: String = value.chars().take(start).collect();
+    title.push('\n');
+    title.extend(value.chars().skip(end));
+    if draft.is_none() {
+        s.apply(Op::SetTitle {
+            topic: key,
+            title: Some(title.clone()),
+        })?;
+        topic_edit::clear_callout_placeholder(s, key)?;
+    }
+    Ok(json!({"title":title,"offset":start+1}))
 }

@@ -1153,3 +1153,25 @@ fn end_of_multiline_draft_leaves_saved_title_intact() {
     );
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn line_break_replaces_unicode_range_atomically() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲🦀乙");
+    assert!(run(&mut s, "edit.lineBreak", json!({"topic":a,"start":4})).is_err());
+    ok(
+        &mut s,
+        "edit.lineBreak",
+        json!({"topic":a,"start":1,"end":2}),
+    );
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({"topic":a}))["title"],
+        "甲\n乙"
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({"topic":a}))["title"],
+        "甲🦀乙"
+    );
+}

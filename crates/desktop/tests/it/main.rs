@@ -1421,3 +1421,21 @@ fn command_right_uses_live_draft() {
     press(&mut h, Key::Enter);
     id_by_title(&h, "首中心主题尾");
 }
+
+#[test]
+fn command_enter_edits_draft_without_adding_parent() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    let rev = doc(&h).revision();
+    for key in [Key::Escape, Key::Enter] {
+        press(&mut h, Key::F2);
+        press_with(&mut h, Modifiers::COMMAND, Key::ArrowLeft);
+        press_with(&mut h, Modifiers::COMMAND, Key::Enter);
+        assert!(h.state().is_editing());
+        assert_eq!(doc(&h).revision(), rev);
+        press(&mut h, key);
+    }
+    id_by_title(&h, "\nA");
+}
