@@ -3497,3 +3497,41 @@ fn update_subtopics_desktop() {
             .contains_key("style")
     );
 }
+
+#[test]
+fn copy_event_triggers_clipboard() {
+    let mut h = harness();
+
+    // 全选后触发复制事件
+    h.state_mut().perform(Action::SelectAll);
+    h.run();
+    h.event(egui::Event::Copy);
+    h.run();
+
+    assert!(h.state().session().has_copied_topics());
+}
+
+#[test]
+fn copy_event_not_stolen_during_edit() {
+    let mut h = harness();
+
+    // 进入编辑模式
+    let root = root_id(&h);
+    h.state_mut().select(Some(&root));
+    h.run();
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+
+    // 编辑中触发 Copy 事件，不应抢占（剪贴板不更新）
+    assert!(h.state().is_typing());
+    let before = h.state().session().has_copied_topics();
+    h.event(egui::Event::Copy);
+    h.run();
+
+    // 编辑中事件不抢：剪贴板状态不变
+    assert_eq!(
+        h.state().session().has_copied_topics(),
+        before,
+        "编辑中 Copy 事件不应抢占剪贴板"
+    );
+}

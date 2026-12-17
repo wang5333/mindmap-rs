@@ -68,6 +68,7 @@ pub enum Action {
     Bold,
     Italic,
     Underline,
+    Copy,
     CopyStyle,
     PasteStyle,
     UpdateSameLevel,
@@ -967,7 +968,7 @@ impl App {
         if self.pending.is_some() || self.note_draft.is_some() || self.quit || self.close_window {
             return;
         }
-        if matches!(action, Action::PrevTab | Action::NextTab)
+        if matches!(action, Action::PrevTab | Action::NextTab | Action::Copy)
             && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
             return;
@@ -1061,6 +1062,13 @@ impl App {
                     None => json!({ "sheet": self.sheet }),
                 };
                 self.run("view.toggleFoldAll", args);
+            }
+            Action::Copy => {
+                if !self.multiple.is_empty() {
+                    self.run("edit.copy", json!({"topic":self.multiple_ids()}));
+                } else if let Some(id) = self.selected_id() {
+                    self.run("edit.copy", json!({"topic":id}));
+                }
             }
             Action::PasteStyle => {
                 if !self.multiple.is_empty() {
@@ -1716,6 +1724,11 @@ impl App {
             }
         }
         let typing = self.typing_text(ctx);
+        // 部分后端只发送剪贴板事件。文本框自行处理，画布不访问系统剪贴板。
+        if !typing && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+            self.perform(Action::Copy);
+            return;
+        }
         let mut global: Vec<(Shortcut, Action, bool)> = self
             .modifier_shortcuts()
             .into_iter()

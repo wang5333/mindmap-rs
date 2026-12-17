@@ -105,6 +105,7 @@ impl Action {
             Action::Bold => "text.bold",
             Action::Italic => "text.italic",
             Action::Underline => "text.underline",
+            Action::Copy => "edit.copy",
             Action::CopyStyle => "edit.copyStyle",
             Action::PasteStyle => "edit.pasteStyle",
             Action::UpdateSameLevel => "style.updateSameLevel",
@@ -268,6 +269,13 @@ impl App {
                         Action::StartEdit,
                         key(NONE, Key::Space),
                         edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "拷贝",
+                        Action::Copy,
+                        key(CMD, Key::C),
+                        self.selection_count() > 0,
                         false,
                     ),
                     entry(

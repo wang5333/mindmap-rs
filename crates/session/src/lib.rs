@@ -54,6 +54,12 @@ impl Default for ViewState {
     }
 }
 
+// 快照保留原主题键，只在快照内部用于恢复父子关系。
+struct TopicClipboard {
+    roots: Vec<TopicKey>,
+    nodes: Vec<(TopicKey, Topic)>,
+}
+
 pub struct Session {
     // 只有活动页持有其他会话，按标签顺序存放，跳过自身位置。
     inactive: Vec<Session>,
@@ -61,6 +67,7 @@ pub struct Session {
     // 未手动切换时，仅多页显示。显隐选择属于整个窗口。
     tab_bar: Option<bool>,
     prefs: Preferences,
+    topic_clipboard: Option<TopicClipboard>,
     style_clipboard: Option<serde_json::Map<String, Value>>,
     toolbar_text: bool,
     view: ViewState,
@@ -111,6 +118,7 @@ impl Session {
             tab_bar: None,
             prefs: Preferences::default(),
             toolbar_text: false,
+            topic_clipboard: None,
             style_clipboard: None,
         }
     }
@@ -144,6 +152,7 @@ impl Session {
             tab_bar: None,
             prefs: Preferences::default(),
             toolbar_text: false,
+            topic_clipboard: None,
             style_clipboard: None,
         })
     }
@@ -414,9 +423,14 @@ impl Session {
         self.style_clipboard.is_some()
     }
 
+    pub fn has_copied_topics(&self) -> bool {
+        self.topic_clipboard.is_some()
+    }
+
     fn inherit_window_settings(&mut self, mut next: Session) -> Session {
         next.prefs = self.prefs.clone();
         next.tab_bar = self.tab_bar;
+        next.topic_clipboard = self.topic_clipboard.take();
         next.style_clipboard = self.style_clipboard.take();
         next.toolbar_text = self.toolbar_text;
         next

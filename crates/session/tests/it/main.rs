@@ -4,6 +4,7 @@ use mm_session::{Access, CommandError, Session, commands};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+mod clipboard;
 mod elements;
 mod find_replace;
 mod resources;
