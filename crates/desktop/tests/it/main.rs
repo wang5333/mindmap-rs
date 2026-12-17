@@ -965,3 +965,34 @@ fn visible_counts_refresh_on_edit_and_sheet_switch() {
     h.run();
     h.get_by_label("可见 1 个主题");
 }
+
+#[test]
+fn label_highlight_updates_after_edits_and_can_be_cleared() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    let b = id_by_title(&h, "B");
+    for id in [&a, &b] {
+        h.state_mut()
+            .run_for_agent(
+                "insert.label",
+                serde_json::json!({"topic":id,"label":"待验"})
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+    h.state_mut().select(Some(&a));
+    h.run();
+    let rev = doc(&h).revision();
+    h.get_by_label("高亮标签 · 待验").click();
+    h.run();
+    h.get_by_label("匹配 2 个主题");
+    assert_eq!(doc(&h).revision(), rev);
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    h.get_by_label("匹配 1 个主题");
+    h.get_by_label("取消高亮").click();
+    h.run();
+    assert!(h.query_by_label("取消高亮").is_none());
+}

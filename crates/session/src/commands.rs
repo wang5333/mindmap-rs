@@ -604,6 +604,24 @@ static REGISTRY: &[CommandSpec] = &[
         run: elements::insert_label,
     },
     CommandSpec {
+        id: "label.highlight",
+        title: "在画布上突出带指定标签的主题，其他主题变淡。按大纲顺序返回匹配的主题 ID，含折叠分支",
+        effect: Effect::Query,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，连接窗口默认当前画布，无窗口默认第一张",
+            ),
+            opt(
+                "label",
+                ParamKind::Text,
+                "标签原文，区分大小写。省略则关闭高亮",
+            ),
+        ],
+        run: elements::highlight_label,
+    },
+    CommandSpec {
         id: "label.delete",
         title: "删除标签",
         effect: Effect::Edit,

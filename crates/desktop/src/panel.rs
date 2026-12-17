@@ -221,6 +221,7 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
+                self.highlight_controls(ui);
                 ui.add_enabled_ui(editable, |ui| match self.selected_key() {
                     Some(key) => pick = self.topic_controls(ui, key),
                     None => pick = self.sheet_controls(ui),

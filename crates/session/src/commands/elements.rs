@@ -667,3 +667,41 @@ pub(super) fn apply_to_siblings(session: &mut Session, args: &Args) -> Result<Va
     }
     Ok(json!({ "changed": changed }))
 }
+
+/// 高亮只影响视图。匹配范围是单张画布，包括折叠分支和附属主题。
+fn highlight(
+    session: &Session,
+    args: &Args,
+    name: &str,
+    matches: impl Fn(&mm_model::Topic, &str) -> bool,
+) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let doc = session.doc();
+    let sheet = &doc.sheets()[index];
+    let value = text(args, name);
+    let mut ids = Vec::new();
+    if let Some(filter) = value {
+        if filter.trim().is_empty() {
+            return Err(CommandError::BadArgs(
+                "高亮条件不能为空，取消高亮请省略条件".into(),
+            ));
+        }
+        for key in doc.walk(sheet.root) {
+            if let Some(node) = doc.topic(key)
+                && matches(node, filter)
+            {
+                ids.push(&node.id);
+            }
+        }
+    }
+    Ok(json!({"sheetIndex":index,"sheet":sheet.id,"value":value,"topics":ids}))
+}
+
+pub(super) fn highlight_label(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    highlight(session, args, "label", |node, label| {
+        node.extra
+            .get("labels")
+            .and_then(Value::as_array)
+            .is_some_and(|labels| labels.iter().any(|item| item.as_str() == Some(label)))
+    })
+}

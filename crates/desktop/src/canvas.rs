@@ -291,6 +291,7 @@ impl App {
         response.context_menu(|ui| {
             let mut chosen = None;
             let has = self.selected.is_some();
+            self.highlight_controls(ui);
             for (label, enabled, action) in [
                 ("定位中心主题", true, Action::GoToCentral),
                 ("插入子主题", editable, Action::AddChild),
@@ -481,11 +482,18 @@ impl App {
             }
         }
 
+        let mut faded = painter.clone();
+        faded.multiply_opacity(0.28);
         for node in &layout.nodes {
             let rect = view.to_screen(center, node.rect);
             if !area.intersects(rect.expand(24.0 * view.zoom)) {
                 continue;
             }
+            let painter = if self.is_dimmed(node.topic) {
+                &faded
+            } else {
+                painter
+            };
             let style = &node.style;
             let color = color32(style.line_color);
             let fill = style.fill.map_or(Color32::TRANSPARENT, color32);

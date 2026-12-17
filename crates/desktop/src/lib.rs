@@ -7,6 +7,7 @@
 //! [`App::ui`] 不依赖真实窗口，测试里用 `egui_kittest` 直接驱动。
 
 mod canvas;
+mod highlight;
 mod measure;
 mod menu;
 #[cfg(target_os = "macos")]
@@ -201,6 +202,7 @@ pub struct App {
     pending: Option<Pending>,
     rename: Option<Rename>,
     search: Option<Search>,
+    highlight: Option<highlight::Highlight>,
     show_outline: bool,
     /// 只在文档、画布或版本变化时重新统计隐藏分支。
     counts: Option<((u64, usize, u64), String)>,
@@ -247,6 +249,7 @@ impl App {
             pending: None,
             rename: None,
             search: None,
+            highlight: None,
             show_outline: false,
             counts: None,
             show_panel: true,
@@ -366,7 +369,7 @@ impl App {
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
         if !matches!(
             id,
-            "edit.goToCentral" | "sheet.prev" | "sheet.next" | "map.topicCount"
+            "edit.goToCentral" | "sheet.prev" | "sheet.next" | "map.topicCount" | "label.highlight"
         ) {
             return self.session.run(id, args);
         }
@@ -378,6 +381,9 @@ impl App {
         let result = self.session.run(id, &args)?;
         if let Some(index) = result["sheetIndex"].as_u64() {
             self.switch_sheet(index as usize);
+        }
+        if id == "label.highlight" {
+            self.set_highlight("label.highlight", &result);
         }
         if id == "map.topicCount" {
             self.cache_counts(&result);
@@ -624,6 +630,7 @@ impl App {
     fn switch_sheet(&mut self, index: usize) {
         if index < self.session.doc().sheets().len() && index != self.sheet {
             self.sheet = index;
+            self.highlight = None;
             self.selected = None;
             self.center_root = true;
             self.view = View::default();
@@ -874,6 +881,7 @@ impl App {
             egui::Panel::top("search").show(ui, |ui| self.search_bar(ui));
         }
 
+        self.highlight_bar(ui);
         self.refresh_layout(&ctx);
         egui::Panel::right("format")
             .resizable(false)

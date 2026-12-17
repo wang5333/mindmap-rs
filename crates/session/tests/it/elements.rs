@@ -479,3 +479,30 @@ fn numbering_applies_to_siblings_keeping_their_restart_points() {
     assert_eq!(numbering(&s, "a"), None);
     assert_eq!(numbering(&s, "b").unwrap()["pattern"], "numeral-roman");
 }
+
+#[test]
+fn label_highlight_matches_exact_labels_once_on_one_sheet() {
+    let mut s = from_content(
+        r#"[{"id":"one","rootTopic":{"id":"r","labels":["QA","QA"],"branch":"folded","children":{"attached":[
+        {"id":"a","labels":["qa","QAX"]},{"id":"b","labels":["待办","QA"]}]}}},
+        {"id":"two","rootTopic":{"id":"c","labels":["QA"]}}]"#,
+    );
+    assert_eq!(
+        ok(&mut s, "label.highlight", json!({"label":"QA"}))["topics"],
+        json!(["r", "b"])
+    );
+    assert_eq!(
+        ok(
+            &mut s,
+            "label.highlight",
+            json!({"label":"QA","sheet":"two"})
+        )["topics"],
+        json!(["c"])
+    );
+    assert_eq!(
+        ok(&mut s, "label.highlight", json!({}))["topics"],
+        json!([])
+    );
+    assert!(run(&mut s, "label.highlight", json!({"label":" "})).is_err());
+    assert!(!s.is_dirty() && !s.can_undo());
+}
