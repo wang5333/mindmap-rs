@@ -34,7 +34,10 @@ impl Default for View {
 impl View {
     /// 缩放。`anchor` 是相对画布中心的屏幕位置，缩放前后它指向文档里的同一点。
     pub fn zoom_by(&mut self, factor: f32, anchor: Option<Vec2>) {
-        let zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.set_zoom(self.zoom * factor, anchor);
+    }
+    pub(crate) fn set_zoom(&mut self, zoom: f32, anchor: Option<Vec2>) {
+        let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         let anchor = anchor.unwrap_or(Vec2::ZERO);
         self.pan = anchor - (anchor - self.pan) * (zoom / self.zoom);
         self.zoom = zoom;

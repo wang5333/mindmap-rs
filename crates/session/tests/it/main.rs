@@ -902,3 +902,14 @@ fn zoom_percent_rejects_out_of_range_without_changing_scale() {
     assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], 1.37);
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn actual_size_does_not_consume_history() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    add(&mut s, &r, "待撤销");
+    ok(&mut s, "view.zoomScale", json!({"percent":314}));
+    assert_eq!(ok(&mut s, "view.actualSize", json!({}))["zoom"], 1.0);
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(!s.is_dirty());
+}

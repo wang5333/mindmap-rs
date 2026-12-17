@@ -373,7 +373,7 @@ impl App {
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
         if matches!(
             id,
-            "view.zoomIn" | "view.zoomOut" | "view.zoomScale" | "doc.stats"
+            "view.zoomIn" | "view.zoomOut" | "view.zoomScale" | "view.actualSize" | "doc.stats"
         ) {
             self.session.sync_zoom(self.view.zoom);
             let result = self.session.run(id, args)?;
@@ -381,7 +381,7 @@ impl App {
                 && let Some(zoom) = result["zoom"].as_f64()
             {
                 self.view.fit_requested = false;
-                self.view.zoom_by(zoom as f32 / self.view.zoom, None);
+                self.view.set_zoom(zoom as f32, None);
             }
             return Ok(result);
         }
@@ -672,7 +672,9 @@ impl App {
             Action::ZoomOut => {
                 self.run("view.zoomOut", json!({}));
             }
-            Action::ZoomReset => self.view.zoom = 1.0,
+            Action::ZoomReset => {
+                self.run("view.actualSize", json!({}));
+            }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));

@@ -206,6 +206,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.actualSize",
+        title: "以视口中心为基准恢复到 100%",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| Ok(set_zoom(s, 1.0)),
+    },
+    CommandSpec {
         id: "view.zoomScale",
         title: "按整数百分比设置当前视图缩放",
         effect: Effect::View,

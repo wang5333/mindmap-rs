@@ -1170,3 +1170,11 @@ fn zoom_preset_sets_canvas_scale() {
     h.run();
     assert_eq!(h.state().view().zoom, 1.5);
 }
+
+#[test]
+fn reset_shortcut_restores_exact_scale() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ZoomOut);
+    press_with(&mut h, Modifiers::COMMAND, Key::Num0);
+    assert_eq!(h.state().view().zoom, 1.0);
+}

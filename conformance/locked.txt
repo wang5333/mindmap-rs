@@ -10,5 +10,6 @@ delete.branch
 deleteSingleTopic.leaf
 duplicate.branch
 moveDown.first
+view.actualSize.reset
 view.zoomIn.step
 view.zoomOut.step

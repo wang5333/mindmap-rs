@@ -45,6 +45,33 @@
         }
       ],
       "note": ""
+    },
+    {
+      "id": "view.actualSize.reset",
+      "title": "从约 314% 恢复到原始大小",
+      "original": "editor.resetZoom",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "view.zoomScale",
+          "args": {
+            "percent": 314
+          }
+        },
+        {
+          "run": "view.actualSize"
+        }
+      ],
+      "expect": [
+        {
+          "query": "doc.stats",
+          "at": "/zoom",
+          "equals": 1.0
+        }
+      ],
+      "note": "用输入比例重建近似起点，只比较复位结果。"
     }
   ]
 }
