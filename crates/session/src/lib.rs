@@ -566,3 +566,18 @@ impl Session {
         rows
     }
 }
+
+impl Session {
+    /// 关闭已确认可丢弃的当前页。没有其他页时由桌面处理窗口关闭，保留会话。
+    pub fn confirm_close_tab(&mut self) -> bool {
+        if self.inactive.is_empty() {
+            return false;
+        }
+        let mut rest = std::mem::take(&mut self.inactive);
+        let next = self.active.min(rest.len() - 1);
+        *self = rest.remove(next);
+        self.active = next;
+        self.inactive = rest;
+        true
+    }
+}

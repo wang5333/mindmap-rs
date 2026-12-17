@@ -1565,3 +1565,46 @@ fn test_tabs_order_and_switch() {
     let err = run(&mut s, "file.newTab", json!({ "activateIndex": 5 }));
     assert!(err.is_err());
 }
+
+#[test]
+fn close_middle_tab() {
+    let mut s = Session::blank();
+    ok(&mut s, "sheet.add", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "sheet.add", json!({}));
+    ok(&mut s, "sheet.add", json!({}));
+    ok(&mut s, "file.newTab", json!({"activateIndex": 1}));
+    let v = ok(&mut s, "file.closeWindow", json!({}));
+    assert_eq!(v["tabClosed"], true);
+    assert_eq!(s.tab_index(), 1);
+    assert_eq!(s.doc().sheets().len(), 3);
+    ok(&mut s, "file.newTab", json!({"activateIndex": 0}));
+    assert_eq!(s.doc().sheets().len(), 2);
+}
+
+#[test]
+fn test_close_window_session() {
+    // 创建带脏页的会话
+    let mut s = Session::blank();
+    let _ = ok(&mut s, "sheet.add", json!({}));
+    assert!(s.is_dirty(), "sheet.add 后应为脏页");
+
+    // 新建第二个干净标签
+    let _ = ok(&mut s, "file.newTab", json!({}));
+    assert!(!s.is_dirty(), "新标签应为干净页");
+
+    // 关闭干净页，原脏页保留
+    let r = ok(&mut s, "file.closeWindow", json!({}));
+    assert_eq!(r["tabClosed"], json!(true));
+    assert_eq!(r["needsConfirmation"], json!(false));
+    assert_eq!(r["windowCloseRequested"], json!(false));
+    assert!(s.is_dirty(), "关闭干净页后原脏页应保留");
+
+    // 拒绝 discardChanges 参数（脏页时不自动关闭）
+    assert!(run(&mut s, "file.closeWindow", json!({"discardChanges":true})).is_err());
+    let r2 = ok(&mut s, "file.closeWindow", json!({}));
+    assert_eq!(r2["tabClosed"], json!(false), "脏页应拒绝关闭");
+    assert_eq!(r2["needsConfirmation"], json!(true));
+    assert!(s.is_dirty(), "未保存内容受保护");
+}

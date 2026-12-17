@@ -1921,3 +1921,91 @@ fn cancelling_second_quit_prompt_preserves_both_tabs() {
         2
     );
 }
+
+#[test]
+fn test_close_window_multi_tab() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let before = titles(&h);
+    assert!(before.len() >= 2, "至少需要两个主题");
+
+    // 多标签关闭：关闭当前干净标签，其他标签保留
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    let count_before = h.state().session().tabs().count();
+    h.state_mut()
+        .run_for_agent("file.closeWindow", &Default::default())
+        .unwrap();
+    h.run();
+    assert!(
+        h.state().session().tabs().count() + 1 == count_before,
+        "关闭后标签数应减少"
+    );
+    assert_eq!(titles(&h), before);
+    assert!(!h.state().should_quit(), "多标签时不应退出");
+    assert!(!h.state().should_close_window(), "多标签时不应关闭窗口");
+}
+
+#[test]
+fn test_close_window_last_tab_vs_quit() {
+    let mut h = harness();
+    // 末页关闭请求关闭窗口，与退出不同
+    h.state_mut()
+        .run_for_agent("file.closeWindow", &Default::default())
+        .unwrap();
+    h.run();
+    assert!(h.state().should_close_window(), "末页关闭应请求关闭窗口");
+    assert!(
+        !h.state().should_quit(),
+        "末页关闭与退出不同，不应触发 quit"
+    );
+}
+
+#[test]
+fn test_close_window_dirty_confirm_cancel() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    // 制造脏页
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::CloseWindow);
+    h.run();
+    // 脏页弹框确认
+    h.run();
+    assert!(
+        h.state_mut()
+            .run_for_agent("file.newTab", &Default::default())
+            .is_err()
+    );
+    h.get_by_label("取消").click();
+    h.run();
+    h.state_mut().perform(Action::CloseWindow);
+    h.run();
+    h.get_by_label("保存").click();
+    h.run();
+    // 取消后标签保留
+    assert!(h.state().session().tabs().count() == 2, "取消后标签应保留");
+    assert!(!h.state().should_close_window(), "取消后不应关闭窗口");
+}
+
+#[test]
+fn test_close_window_dirty_discard() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    // 制造脏页
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::CloseWindow);
+    h.run();
+    // 脏页弹框选择不保存
+    h.run();
+    h.get_by_label("不保存").click();
+    h.run();
+    // 不保存后标签关闭
+    assert!(
+        h.state().session().tabs().count() == 1 && !h.state().should_close_window(),
+        "不保存后应关闭标签或请求关闭窗口"
+    );
+}

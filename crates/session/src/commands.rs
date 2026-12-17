@@ -484,6 +484,22 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "file.closeWindow",
+        title: "关闭当前页（末页请求关闭窗口，无窗口保留末页，未保存的修改需用户确认）",
+        effect: Effect::View,
+        params: &[],
+        run: |s: &mut Session, _args: &Args| -> Result<Value, CommandError> {
+            let dirty = s.is_dirty();
+            let closed = !dirty && s.confirm_close_tab();
+            Ok(json!({
+                "needsConfirmation": dirty,
+                "tabClosed": closed,
+                "windowCloseRequested": false,
+                "active": s.tab_index()
+            }))
+        },
+    },
+    CommandSpec {
         id: "app.quit",
         title: "请求退出连接的应用，有未保存的修改时由用户确认。无窗口时仅检查是否需要确认",
         effect: Effect::View,

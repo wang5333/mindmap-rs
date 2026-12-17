@@ -20,7 +20,10 @@ impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // 点窗口的关闭按钮：有未保存的修改就先拦下来问。
-        if ctx.input(|i| i.viewport().close_requested()) && !self.app.request_quit() {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.app.should_close_window()
+            && !self.app.request_quit()
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         #[cfg(target_os = "macos")]
@@ -35,7 +38,7 @@ impl eframe::App for Shell {
         if let Some(menu) = &mut self.menu {
             menu.update(&self.app);
         }
-        if self.app.should_quit() {
+        if self.app.should_quit() || self.app.should_close_window() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         let title = self.app.window_title();

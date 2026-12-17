@@ -77,6 +77,7 @@ impl Action {
         Some(match self {
             Action::NewTab => "file.newTab",
             Action::ActivateTab(_) => "file.newTab",
+            Action::CloseWindow => "file.closeWindow",
             Action::New => "file.new",
             Action::Open | Action::OpenPath(_) => "file.open",
             Action::Save => "file.save",
@@ -183,6 +184,13 @@ impl App {
                 title: "文件",
                 items: vec![
                     entry("新建", Action::New, key(CMD, Key::N), true, true),
+                    entry(
+                        "关闭当前标签页或窗口",
+                        Action::CloseWindow,
+                        key(CMD, Key::W),
+                        true,
+                        true,
+                    ),
                     entry("新建标签页", Action::NewTab, key(CMD, Key::T), true, true),
                     entry("打开…", Action::Open, key(CMD, Key::O), true, true),
                     MenuItem::Separator,

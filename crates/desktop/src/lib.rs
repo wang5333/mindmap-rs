@@ -32,6 +32,7 @@ pub use menu::{Menu, MenuEntry, MenuItem, Shortcut};
 /// 界面上能触发的全部动作。菜单、快捷键和按钮都先变成它，再由 [`App::perform`] 执行。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
+    CloseWindow,
     ActivateTab(usize),
     NewTab,
     New,
@@ -117,6 +118,7 @@ struct Editing {
 /// 有未保存的修改时，被拦下来等用户决定的动作。
 #[derive(Clone, Debug, PartialEq)]
 enum Pending {
+    CloseTab,
     New,
     Open(Option<PathBuf>),
     Quit,
@@ -258,6 +260,7 @@ pub struct App {
     drag: Option<canvas::Drag>,
     /// 画布上一帧在窗口里的位置。
     canvas_area: egui::Rect,
+    close_window: bool,
     quit: bool,
     /// AI Agent 连进来的通道。
     agent: Option<mm_agent::bridge::Bridge>,
@@ -304,6 +307,7 @@ impl App {
             typing: false,
             drag: None,
             canvas_area: egui::Rect::NOTHING,
+            close_window: false,
             quit: false,
             agent: None,
             textures: Default::default(),
@@ -426,8 +430,11 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
-        if self.quit {
+        if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
+        }
+        if id == "file.closeWindow" {
+            return self.close_current(args);
         }
         if id == "file.newTab" {
             if self.editing.is_some() || self.rename.is_some() || self.pending.is_some() {
@@ -789,7 +796,7 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
-        if self.pending.is_some() || self.quit {
+        if self.pending.is_some() || self.quit || self.close_window {
             return;
         }
         if !matches!(action, Action::StartEdit) {
@@ -801,6 +808,9 @@ impl App {
             }
             Action::ActivateTab(index) => {
                 self.run("file.newTab", json!({"activateIndex":index}));
+            }
+            Action::CloseWindow => {
+                self.run("file.closeWindow", json!({}));
             }
             Action::New => self.guarded(Pending::New),
             Action::Open => self.guarded(Pending::Open(None)),
@@ -1162,6 +1172,14 @@ impl App {
                     }
                 }
             }
+            Pending::CloseTab => {
+                let old = self.session.tab_index();
+                if self.session.confirm_close_tab() {
+                    self.after_close(old);
+                } else {
+                    self.close_window = true;
+                }
+            }
             Pending::Quit => self.confirm_quit_from(self.session.tab_index() + 1),
         }
     }
@@ -1282,8 +1300,10 @@ impl App {
 
     /// 执行 Agent 发来的命令。和菜单、快捷键走的是同一个引擎，能撤销。
     pub fn run_for_agent(&mut self, id: &str, args: &Args) -> Result<Value, mm_agent::Failure> {
-        if self.pending == Some(Pending::Quit) {
-            return Err(mm_session::CommandError::BadArgs("请等待用户确认退出".into()).into());
+        if matches!(self.pending, Some(Pending::Quit | Pending::CloseTab)) {
+            return Err(
+                mm_session::CommandError::BadArgs("请等待用户确认关闭或退出".into()).into(),
+            );
         }
         let result = self.run_window(id, args)?;
         if mm_session::commands::find(id).is_some_and(|c| c.effect == mm_session::Effect::File)
@@ -2030,22 +2050,7 @@ impl App {
                 highlight: std::mem::take(&mut self.highlight),
                 reveal: std::mem::take(&mut self.reveal),
             };
-            let page = std::mem::take(&mut self.tabs[new]);
-            self.sheet = page.sheet;
-            self.selected = page.selected;
-            self.multiple = page.multiple;
-            self.outline_range = page.outline_range;
-            self.view = page.view;
-            self.center_root = page.center_root;
-            self.search = page.search;
-            self.highlight = page.highlight;
-            self.reveal = page.reveal;
-            self.drag = None;
-            self.layout = None;
-            self.layout_stamp = None;
-            self.counts = None;
-            self.epoch += 1;
-            self.session.sync_full_screen(self.full_screen);
+            self.restore_tab(new);
         }
         Ok(result)
     }
@@ -2124,5 +2129,58 @@ impl App {
                 self.quit = true;
             }
         }
+    }
+}
+
+impl App {
+    pub fn should_close_window(&self) -> bool {
+        self.close_window
+    }
+    fn restore_tab(&mut self, new: usize) {
+        let page = std::mem::take(&mut self.tabs[new]);
+        self.sheet = page.sheet;
+        self.selected = page.selected;
+        self.multiple = page.multiple;
+        self.outline_range = page.outline_range;
+        self.view = page.view;
+        self.center_root = page.center_root;
+        self.search = page.search;
+        self.highlight = page.highlight;
+        self.reveal = page.reveal;
+        self.drag = None;
+        self.layout = None;
+        self.layout_stamp = None;
+        self.counts = None;
+        self.epoch += 1;
+        self.session.sync_full_screen(self.full_screen);
+    }
+    fn after_close(&mut self, old: usize) {
+        self.tabs
+            .resize_with(self.session.tabs().count() + 1, || TabUi {
+                center_root: true,
+                ..Default::default()
+            });
+        self.tabs.remove(old);
+        self.restore_tab(self.session.tab_index());
+    }
+    fn close_current(&mut self, args: &Args) -> Result<Value, mm_session::CommandError> {
+        if self.pending.is_some() || self.rename.is_some() || self.editing.is_some() {
+            return Err(mm_session::CommandError::BadArgs(String::from(
+                "存在待确认操作、重命名或编辑状态",
+            )));
+        }
+        let old = self.session.tab_index();
+        let mut result = self.session.run("file.closeWindow", args)?;
+        if result["needsConfirmation"] == true {
+            self.pending = Some(Pending::CloseTab);
+            return Ok(result);
+        }
+        if result["tabClosed"] == true {
+            self.after_close(old);
+        } else {
+            self.close_window = true;
+            result["windowCloseRequested"] = json!(true);
+        }
+        Ok(result)
     }
 }
