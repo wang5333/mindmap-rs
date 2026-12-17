@@ -331,6 +331,16 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, args| caret_target(s, args, true),
     },
     CommandSpec {
+        id: "outline.multiSelectUp",
+        title: "大纲多选焦点上移一行，跳过折叠内容，到首行停止。返回选中行 topics、焦点 focus 和画布序号",
+        effect: Effect::Query,
+        params: &[
+            req("topic", ParamKind::Topic, "固定起点 ID"),
+            opt("focus", ParamKind::Topic, "当前焦点 ID，默认从起点开始"),
+        ],
+        run: selection::outline_up,
+    },
+    CommandSpec {
         id: "outline.moveToNextSameLevel",
         title: "跳过子树定位下一个兄弟主题，返回目标 topic 和画布序号。到末尾时报错",
         effect: Effect::Query,

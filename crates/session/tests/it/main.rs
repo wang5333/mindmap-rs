@@ -1363,3 +1363,48 @@ fn summaries_empty_on_new_sheet() {
     assert_eq!(val["topics"], json!([]));
     assert_eq!(val["sheetIndex"], json!(1));
 }
+
+#[test]
+fn outline_multi_select_up() {
+    let mut s = Session::blank();
+    let root = root(&mut s, 0);
+    let a = add(&mut s, &root, "甲");
+    let b = add(&mut s, &root, "乙");
+    let rev = s.doc().revision();
+    let v = ok(
+        &mut s,
+        "outline.multiSelectUp",
+        json!({
+            "topic": b, "focus": b
+        }),
+    );
+    assert_eq!(v["topics"], json!([a, b]));
+    assert_eq!(v["focus"], json!(a));
+    assert_eq!(s.doc().revision(), rev);
+    let child = add(&mut s, &a, "子");
+    let v2 = ok(
+        &mut s,
+        "outline.multiSelectUp",
+        json!({
+            "topic": b, "focus": child
+        }),
+    );
+    assert_eq!(v2["topics"], json!([a, child, b]));
+    assert_eq!(v2["focus"], json!(a));
+
+    ok(&mut s, "topic.setFolded", json!({"topic":a,"folded":true}));
+    let folded = ok(&mut s, "outline.multiSelectUp", json!({"topic":b}));
+    assert_eq!(folded["topics"], json!([a, b]));
+    assert!(
+        run(
+            &mut s,
+            "outline.multiSelectUp",
+            json!({"topic":b,"focus":child})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        ok(&mut s, "outline.multiSelectUp", json!({"topic":root}))["topics"],
+        json!([root])
+    );
+}

@@ -1,30 +1,29 @@
 //! 主工作区的大纲按文档顺序显示，不受画布的视觉排列影响。
 use crate::{Action, App};
 use eframe::egui::{self, Key, Modifiers};
-use mm_model::TopicKey;
 
 impl App {
-    fn outline_rows(&self) -> Vec<(TopicKey, usize)> {
-        let doc = self.session.doc();
-        let Some(sheet) = doc.sheets().get(self.sheet) else {
-            return Vec::new();
+    pub(super) fn outline_extend_up(&mut self) {
+        let (topic, focus) = if let Some(range) = self.outline_range.clone() {
+            range
+        } else if let Some(t) = self.selected_id() {
+            (t.clone(), t)
+        } else {
+            return;
         };
-        let mut stack = vec![(sheet.root, 0)];
-        let mut rows = Vec::new();
-        while let Some((key, depth)) = stack.pop() {
-            let Some(topic) = doc.topic(key) else {
-                continue;
-            };
-            rows.push((key, depth));
-            if !topic.folded {
-                stack.extend(topic.children().iter().rev().map(|&k| (k, depth + 1)));
-            }
-        }
-        rows
+        self.run(
+            "outline.multiSelectUp",
+            serde_json::json!({"topic": topic, "focus": focus}),
+        );
     }
+
     pub(super) fn outline_step(&mut self, down: bool) {
-        let rows = self.outline_rows();
-        let selected = self.selected_key();
+        let rows = self.session.outline_rows(self.sheet);
+        let selected = self
+            .outline_range
+            .as_ref()
+            .and_then(|(_, focus)| self.session.doc().find(focus))
+            .or_else(|| self.selected_key());
         let index = rows
             .iter()
             .position(|(k, _)| Some(*k) == selected)
@@ -81,7 +80,7 @@ impl App {
                 self.commit_edit();
             }
         }
-        let rows = self.outline_rows();
+        let rows = self.session.outline_rows(self.sheet);
         let selected = self.selected_key();
         let height = ui
             .spacing()

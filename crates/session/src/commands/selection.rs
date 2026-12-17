@@ -95,3 +95,53 @@ pub(super) fn floating(s: &mut Session, args: &Args) -> Result<Value, CommandErr
 pub(super) fn callouts(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     auxiliary(s, args, "callout")
 }
+
+impl Session {
+    /// 只列可见普通主题，供大纲显示、导航和连续多选共用。
+    pub fn outline_rows(&self, page: usize) -> Vec<(TopicKey, usize)> {
+        let doc = self.doc();
+        let Some(sheet) = doc.sheets().get(page) else {
+            return Vec::new();
+        };
+        let mut stack = vec![(sheet.root, 0)];
+        let mut rows = Vec::new();
+        while let Some((key, depth)) = stack.pop() {
+            let Some(topic) = doc.topic(key) else {
+                continue;
+            };
+            rows.push((key, depth));
+            if !topic.folded {
+                stack.extend(topic.children().iter().rev().map(|&k| (k, depth + 1)));
+            }
+        }
+        rows
+    }
+}
+
+pub(super) fn outline_up(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let (page, start) = anchor(s, args)?;
+    let focus = if args.contains_key("focus") {
+        super::required_topic(s, args, "focus")?
+    } else {
+        start
+    };
+    let rows = s.outline_rows(page);
+    let ti = rows
+        .iter()
+        .position(|(k, _)| *k == start)
+        .ok_or_else(|| CommandError::BadArgs("起点不在大纲可见范围内".into()))?;
+    let fi = rows
+        .iter()
+        .position(|(k, _)| *k == focus)
+        .ok_or_else(|| CommandError::BadArgs("焦点不在同一画布的大纲可见范围内".into()))?;
+    let new_fi = fi.saturating_sub(1);
+    let (lo, hi) = if ti <= new_fi {
+        (ti, new_fi)
+    } else {
+        (new_fi, ti)
+    };
+    let sel = rows[lo..=hi].iter().map(|(k, _)| *k);
+    let mut value = result(s, page, sel);
+    value["focus"] = json!(id_of(s, rows[new_fi].0));
+    Ok(value)
+}

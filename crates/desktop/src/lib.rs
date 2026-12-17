@@ -211,6 +211,8 @@ pub struct App {
     view: View,
     selected: Option<String>,
     multiple: std::collections::HashSet<TopicKey>,
+    // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
+    outline_range: Option<(String, String)>,
     editing: Option<Editing>,
     layout: Option<SheetLayout>,
     /// 布局是按哪一版文档算的；`None` 表示要重算。
@@ -260,6 +262,7 @@ impl App {
             view: View::default(),
             selected: None,
             multiple: Default::default(),
+            outline_range: None,
             editing: None,
             layout: None,
             layout_stamp: None,
@@ -290,6 +293,7 @@ impl App {
 
     fn select_one(&mut self, id: Option<String>) {
         self.multiple.clear();
+        self.outline_range = None;
         self.selected = id;
     }
     pub fn selection_count(&self) -> usize {
@@ -506,7 +510,7 @@ impl App {
             self.center_root = false;
             return Ok(result);
         }
-        if id.starts_with("select.") {
+        if id.starts_with("select.") || id == "outline.multiSelectUp" {
             if self.editing.is_some() {
                 return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
             }
@@ -532,6 +536,13 @@ impl App {
                 && let Some(&key) = self.multiple.iter().next()
             {
                 self.select_one(self.id_of(key));
+            }
+            if let (Some(topic), Some(focus)) = (
+                args.get("topic").and_then(Value::as_str),
+                result["focus"].as_str(),
+            ) {
+                self.outline_range = Some((topic.to_owned(), focus.to_owned()));
+                self.reveal = Some(focus.to_owned());
             }
             return Ok(result);
         }
@@ -1346,6 +1357,12 @@ impl App {
                 self.perform(action);
                 return;
             }
+        }
+        if self.session.view().outliner
+            && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::ArrowUp))
+        {
+            self.outline_extend_up();
+            return;
         }
         for (key, direction) in [
             (Key::ArrowUp, canvas::Direction::Up),

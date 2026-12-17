@@ -1594,3 +1594,20 @@ fn select_summaries_empty_after_add_sheet() {
     // 新画布无概要主题，选区应为空
     assert_eq!(h.state().selected(), None);
 }
+
+#[test]
+fn shift_arrow_up_selects() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("B").click();
+    h.run();
+    assert_eq!(h.state().selection_count(), 1);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(h.state().selection_count(), 2);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(h.state().selection_count(), 3);
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().selection_count(), 0);
+}
