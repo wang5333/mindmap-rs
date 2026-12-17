@@ -723,6 +723,7 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         "edit.copyStyle",
         "edit.pasteStyle",
         "style.updateSameLevel",
+        "style.updateSameType",
         "edit.resetStyle",
         "view.toggleFoldAll",
         "sheet.add",
@@ -3417,6 +3418,44 @@ fn desktop_update_same_level() {
     );
 
     // 撤销后 B 无 style
+    h.state_mut().perform(Action::Undo);
+    assert!(
+        !doc(&h)
+            .topic(doc(&h).find(&b).unwrap())
+            .unwrap()
+            .extra
+            .contains_key("style")
+    );
+}
+
+#[test]
+fn update_same_type_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    let b = id_by_title(&h, "B");
+    let a1 = id_by_title(&h, "A1");
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.state_mut().perform(Action::Bold);
+    assert_eq!(
+        doc(&h).topic(doc(&h).find(&a).unwrap()).unwrap().extra["style"]["properties"]["fo:font-weight"],
+        "bold"
+    );
+
+    h.run();
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::U);
+    assert_eq!(
+        doc(&h).topic(doc(&h).find(&b).unwrap()).unwrap().extra["style"]["properties"]["fo:font-weight"],
+        "bold"
+    );
+    assert!(
+        !doc(&h)
+            .topic(doc(&h).find(&a1).unwrap())
+            .unwrap()
+            .extra
+            .contains_key("style")
+    );
     h.state_mut().perform(Action::Undo);
     assert!(
         !doc(&h)

@@ -646,3 +646,24 @@ pub(super) fn update_same_level(s: &mut Session, args: &Args) -> Result<Value, C
     let others: Vec<TopicKey> = keys.into_iter().filter(|k| *k != key).collect();
     apply_style(s, others, clip)
 }
+
+pub(super) fn update_same_type(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let clip = copyable(s, key)?;
+    let cls = primary_class(s, key).ok_or_else(|| CommandError::BadArgs("未知主题类别".into()))?;
+    let page = s
+        .doc()
+        .sheet_of(key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let root = s.doc().sheets()[page].root;
+    let mut targets = Vec::new();
+    for tk in s.doc().walk(root) {
+        if tk == key {
+            continue;
+        }
+        if primary_class(s, tk) == Some(cls) {
+            targets.push(tk);
+        }
+    }
+    apply_style(s, targets, clip)
+}

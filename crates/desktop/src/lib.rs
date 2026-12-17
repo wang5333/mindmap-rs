@@ -71,6 +71,7 @@ pub enum Action {
     CopyStyle,
     PasteStyle,
     UpdateSameLevel,
+    UpdateSameType,
     ResetStyle,
     StartEdit,
     PreviousSheet,
@@ -1074,6 +1075,7 @@ impl App {
             | Action::Underline
             | Action::CopyStyle
             | Action::UpdateSameLevel
+            | Action::UpdateSameType
             | Action::ResetStyle => {
                 if let Some(id) = self.selected_id()
                     && let Some(command) = action.command()

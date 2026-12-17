@@ -459,6 +459,9 @@ impl App {
         if self.selection_count() == 1 && ui.button("更新样式至所有同级主题").clicked() {
             pick = Some(("style.updateSameLevel", json!({"topic":id})));
         }
+        if self.selection_count() == 1 && ui.button("更新样式至所有同类主题").clicked() {
+            pick = Some(("style.updateSameType", json!({"topic":id})));
+        }
         pick
     }
 

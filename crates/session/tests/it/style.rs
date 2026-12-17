@@ -630,3 +630,55 @@ fn update_same_level_bad() {
     assert!(field(&s, "b", "style").is_none());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn update_same_type() {
+    let mut s = batch_doc(false);
+    ok(&mut s, "edit.copyStyle", json!({"topic":"r"}));
+    let r = ok(&mut s, "style.updateSameType", json!({"topic":"a"}));
+    assert_eq!(r["changed"], 3);
+    assert_eq!(props(&s, "b"), json!({"fo:color":"#112233"}));
+    assert_eq!(props(&s, "d"), json!({"fo:color":"#112233"}));
+    assert_eq!(
+        field(&s, "c", "style"),
+        Some(json!({"id":"sc","properties":{"fo:color":"#112233","future":true}}))
+    );
+    assert!(field(&s, "A", "style").is_none());
+    assert!(field(&s, "e", "style").is_none());
+    assert!(field(&s, "co", "style").is_none());
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(!s.is_dirty());
+    ok(&mut s, "edit.redo", json!({}));
+    ok(&mut s, "edit.pasteStyle", json!({"topic":"b"}));
+    assert!(field(&s, "b", "style").is_none());
+}
+
+#[test]
+fn update_same_type_rollback() {
+    let mut s = batch_doc(true);
+    let r = run(&mut s, "style.updateSameType", json!({"topic":"a"}));
+    assert!(r.is_err());
+    assert!(field(&s, "b", "style").is_none());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn update_same_type_separates_main_topics_and_callouts() {
+    let mut s = batch_doc(false);
+    ok(
+        &mut s,
+        "style.fillColor",
+        json!({"topic":"A","value":"#123456"}),
+    );
+    assert_eq!(
+        ok(&mut s, "style.updateSameType", json!({"topic":"A"}))["changed"],
+        1
+    );
+    assert_eq!(props(&s, "B"), json!({"svg:fill":"#123456"}));
+    assert!(field(&s, "co", "style").is_none());
+    assert_eq!(
+        ok(&mut s, "style.updateSameType", json!({"topic":"co"}))["changed"],
+        0
+    );
+    assert_eq!(props(&s, "A"), json!({"svg:fill":"#123456"}));
+}
