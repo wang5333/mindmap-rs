@@ -923,3 +923,13 @@ fn toggle_sheet_bar_without_editing() {
     assert!(s.view().sheet_bar);
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn toggle_status_bar_without_editing() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.statusBar", json!({"enabled":false}));
+    assert!(!s.view().status_bar);
+    ok(&mut s, "view.statusBar", json!({}));
+    assert!(s.view().status_bar);
+    assert!(!s.is_dirty() && !s.can_undo());
+}

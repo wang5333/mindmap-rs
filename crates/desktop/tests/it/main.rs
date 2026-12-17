@@ -1196,3 +1196,19 @@ fn hiding_sheet_tabs_keeps_status_and_active_sheet() {
     h.run();
     assert!(h.query_by_label("＋").is_some());
 }
+
+#[test]
+fn status_visibility_is_independent_of_sheet_tabs() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleStatusBar);
+    h.run();
+    assert!(h.query_by_label("比例").is_none());
+    assert!(h.query_by_label("＋").is_some());
+    h.state_mut().perform(Action::ToggleSheetBar);
+    h.state_mut()
+        .run_for_agent("view.statusBar", &Default::default())
+        .unwrap();
+    h.run();
+    assert!(h.query_by_label("比例").is_some());
+    assert!(h.query_by_label("＋").is_none());
+}

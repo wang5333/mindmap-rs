@@ -73,6 +73,7 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     ToggleSheetBar,
+    ToggleStatusBar,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -679,6 +680,9 @@ impl App {
             Action::ToggleSheetBar => {
                 self.run("view.sheetBar", json!({}));
             }
+            Action::ToggleStatusBar => {
+                self.run("view.statusBar", json!({}));
+            }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
@@ -992,7 +996,18 @@ impl App {
                 );
             });
         }
-        egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_bar(ui));
+        if self.session.view().sheet_bar || self.session.view().status_bar {
+            egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_bar(ui));
+        }
+        // 隐藏状态栏时，系统菜单模式下仍须显示错误和操作结果。
+        if self.native_menu
+            && !self.session.view().status_bar
+            && let Some(message) = &self.status
+        {
+            egui::Panel::bottom("notice").show(ui, |ui| {
+                ui.label(message);
+            });
+        }
         if self.search.is_some() {
             egui::Panel::top("search").show(ui, |ui| self.search_bar(ui));
         }
@@ -1234,6 +1249,9 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !self.session.view().status_bar {
+                    return;
+                }
                 let mut percent = (self.view.zoom * 100.0).round() as u32;
                 let previous = percent;
                 ui.menu_button("比例", |ui| {

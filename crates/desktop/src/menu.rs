@@ -114,6 +114,7 @@ impl Action {
             Action::ZoomIn => "view.zoomIn",
             Action::ZoomOut => "view.zoomOut",
             Action::ZoomReset => "view.actualSize",
+            Action::ToggleStatusBar => "view.statusBar",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_)
             | Action::FitScreen
@@ -384,6 +385,13 @@ impl App {
                         true,
                     ),
                     entry("显示或隐藏画布栏", Action::ToggleSheetBar, None, true, true),
+                    entry(
+                        "显示或隐藏状态栏",
+                        Action::ToggleStatusBar,
+                        None,
+                        true,
+                        true,
+                    ),
                     entry("大纲", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

@@ -206,6 +206,16 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.statusBar",
+        title: "显示或隐藏状态栏",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            s.view.status_bar = flag(args, "enabled").unwrap_or(!s.view.status_bar);
+            Ok(json!({"enabled":s.view.status_bar}))
+        },
+    },
+    CommandSpec {
         id: "view.sheetBar",
         title: "显示或隐藏画布栏",
         effect: Effect::View,
