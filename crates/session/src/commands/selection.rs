@@ -73,24 +73,25 @@ pub(super) fn same_level(s: &mut Session, args: &Args) -> Result<Value, CommandE
     Ok(result(s, page, keys.into_iter()))
 }
 
-pub(super) fn floating(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+fn auxiliary(s: &Session, args: &Args, slot: &str) -> Result<Value, CommandError> {
     let page = sheet(s, args)?;
     let root = s.doc().sheets()[page].root;
     let keys = s.doc().walk(root).filter(|k| {
         s.doc()
             .topic(*k)
-            .is_some_and(|t| matches!(t.slot(), mm_model::Slot::Aux(v) if v == "detached"))
+            .is_some_and(|t| matches!(t.slot(), mm_model::Slot::Aux(v) if v == slot))
     });
     Ok(result(s, page, keys))
 }
 
+pub(super) fn summaries(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    auxiliary(s, args, "summary")
+}
+
+pub(super) fn floating(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    auxiliary(s, args, "detached")
+}
+
 pub(super) fn callouts(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let page = sheet(s, args)?;
-    let root = s.doc().sheets()[page].root;
-    let keys = s.doc().walk(root).filter(|k| {
-        s.doc()
-            .topic(*k)
-            .is_some_and(|t| matches!(t.slot(), mm_model::Slot::Aux(v) if v == "callout"))
-    });
-    Ok(result(s, page, keys))
+    auxiliary(s, args, "callout")
 }

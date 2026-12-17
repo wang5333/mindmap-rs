@@ -86,6 +86,7 @@ pub enum Action {
     SelectSiblings,
     SelectLevel,
     SelectFloating,
+    SelectSummaries,
     SelectCallouts,
     FitScreen,
     ToggleOutline,
@@ -510,7 +511,10 @@ impl App {
                 return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
             }
             let mut args = args.clone();
-            if matches!(id, "select.all" | "select.floating" | "select.callouts") {
+            if matches!(
+                id,
+                "select.all" | "select.floating" | "select.summaries" | "select.callouts"
+            ) {
                 args.entry("sheet").or_insert(json!(self.sheet));
             }
             let result = self.session.run(id, &args)?;
@@ -867,6 +871,9 @@ impl App {
             }
             Action::SelectFloating => {
                 self.run("select.floating", json!({}));
+            }
+            Action::SelectSummaries => {
+                self.run("select.summaries", json!({}));
             }
             Action::SelectCallouts => {
                 self.run("select.callouts", json!({}));

@@ -1556,3 +1556,41 @@ fn select_callouts_follows_current_sheet() {
     // 第二张画布无标注，选区应为空
     assert_eq!(h.state().selected(), None);
 }
+
+#[test]
+fn select_summaries_picks_summary_topic() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-2026-clockwise-summary.xmind"),
+    ));
+    h.run();
+
+    let tid = id_by_title(&h, "aaa");
+
+    h.state_mut().perform(Action::SelectSummaries);
+    h.run();
+
+    assert_eq!(h.state().selected(), Some(tid.as_str()));
+    h.get_by_label("已选附属主题 1");
+}
+
+#[test]
+fn select_summaries_empty_after_add_sheet() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-2026-clockwise-summary.xmind"),
+    ));
+    h.run();
+
+    // 新增空画布并自动切换
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+
+    h.state_mut().perform(Action::SelectSummaries);
+    h.run();
+
+    // 新画布无概要主题，选区应为空
+    assert_eq!(h.state().selected(), None);
+}

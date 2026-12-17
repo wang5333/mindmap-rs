@@ -1314,3 +1314,52 @@ fn callouts_does_not_dirty_session() {
     ok(&mut s, "select.callouts", json!({"sheet": 0}));
     assert!(!s.is_dirty());
 }
+
+fn summary_sample() -> Session {
+    Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-2026-clockwise-summary.xmind"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn summaries_selects_summary_topic() {
+    let mut s = summary_sample();
+    let tid = id(&mut s, "aaa");
+    let val = ok(&mut s, "select.summaries", json!({"sheet": 0}));
+    assert_eq!(val["topics"], json!([tid]));
+    assert_eq!(val["sheetIndex"], json!(0));
+}
+
+#[test]
+fn summaries_defaults_to_first_sheet() {
+    let mut s = summary_sample();
+    let tid = id(&mut s, "aaa");
+    let val = ok(&mut s, "select.summaries", json!({}));
+    assert_eq!(val["topics"], json!([tid]));
+    assert_eq!(val["sheetIndex"], json!(0));
+}
+
+#[test]
+fn summaries_does_not_dirty_session() {
+    let mut s = summary_sample();
+    ok(&mut s, "select.summaries", json!({"sheet": 0}));
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn summaries_rejects_invalid_sheet() {
+    let mut s = summary_sample();
+    let r = run(&mut s, "select.summaries", json!({"sheet": 99}));
+    assert!(r.is_err());
+}
+
+#[test]
+fn summaries_empty_on_new_sheet() {
+    let mut s = summary_sample();
+    ok(&mut s, "sheet.add", json!({}));
+    let val = ok(&mut s, "select.summaries", json!({"sheet": 1}));
+    assert_eq!(val["topics"], json!([]));
+    assert_eq!(val["sheetIndex"], json!(1));
+}
