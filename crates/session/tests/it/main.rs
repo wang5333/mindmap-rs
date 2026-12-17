@@ -1138,3 +1138,18 @@ fn caret_start_resolves_only_existing_titles() {
     assert!(run(&mut s, "edit.moveCaretStart", json!({"topic":"missing"})).is_err());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn end_of_multiline_draft_leaves_saved_title_intact() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    assert_eq!(
+        ok(
+            &mut s,
+            "edit.moveCaretEnd",
+            json!({"topic":r,"draft":"首\n末🦀"})
+        )["offset"],
+        4
+    );
+    assert!(!s.is_dirty());
+}

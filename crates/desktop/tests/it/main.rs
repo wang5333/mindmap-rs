@@ -1407,3 +1407,17 @@ fn command_left_inserts_at_title_start() {
     press(&mut h, Key::Enter);
     id_by_title(&h, "首中心主题");
 }
+
+#[test]
+fn command_right_uses_live_draft() {
+    let mut h = harness();
+    let r = root_id(&h);
+    h.state_mut().select(Some(&r));
+    press(&mut h, Key::F2);
+    press_with(&mut h, Modifiers::COMMAND, Key::ArrowLeft);
+    type_text(&mut h, "首");
+    press_with(&mut h, Modifiers::COMMAND, Key::ArrowRight);
+    type_text(&mut h, "尾");
+    press(&mut h, Key::Enter);
+    id_by_title(&h, "首中心主题尾");
+}

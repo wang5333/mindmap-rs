@@ -403,20 +403,20 @@ impl App {
             }
             return Ok(result);
         }
-        if matches!(id, "outline.moveToEnd" | "edit.moveCaretStart") {
-            if id == "edit.moveCaretStart" {
-                let result = self.session.run(id, args)?;
-                let Some(edit) = self.editing.as_mut().filter(|e| result["topic"] == e.topic)
-                else {
-                    return Err(mm_session::CommandError::BadArgs("请先编辑指定标题".into()));
-                };
-                edit.caret = result["offset"].as_u64().map(|n| n as usize);
-                return Ok(result);
-            }
-            if !self.session.view().outliner || !matches!(self.session.access(), Access::Editable) {
-                return Err(mm_session::CommandError::BadArgs(
-                    "请打开可编辑的大纲".into(),
-                ));
+        if matches!(
+            id,
+            "outline.moveToEnd" | "edit.moveCaretStart" | "edit.moveCaretEnd"
+        ) {
+            if id == "outline.moveToEnd" {
+                if !self.session.view().outliner
+                    || !matches!(self.session.access(), Access::Editable)
+                {
+                    return Err(mm_session::CommandError::BadArgs(
+                        "请打开可编辑的大纲".into(),
+                    ));
+                }
+            } else if self.editing.is_none() {
+                return Err(mm_session::CommandError::BadArgs("请先编辑指定标题".into()));
             }
             let mut args = args.clone();
             if let Some(edit) = &self.editing {
@@ -425,7 +425,9 @@ impl App {
                         "请先结束当前标题编辑".into(),
                     ));
                 }
-                args.insert("draft".into(), json!(edit.text));
+                if id != "edit.moveCaretStart" {
+                    args.insert("draft".into(), json!(edit.text));
+                }
             } else if args.contains_key("draft") {
                 return Err(mm_session::CommandError::BadArgs(
                     "窗口中请直接编辑标题".into(),
@@ -1178,13 +1180,16 @@ impl App {
         // 带修饰键的快捷键取自菜单（见 menu.rs），菜单上写的和实际按的一致。
         // macOS 上挂了系统菜单时，这些键先被系统菜单接走，到不了这里；
         // 菜单项不可用时才落到这里，结果一样。
-        if let Some(edit) = &self.editing
-            && ctx.input_mut(|i| {
-                i.consume_shortcut(&Shortcut::new(Modifiers::COMMAND, Key::ArrowLeft))
-            })
-        {
-            self.run("edit.moveCaretStart", json!({"topic":edit.topic}));
-            return;
+        for (key, cmd) in [
+            (Key::ArrowLeft, "edit.moveCaretStart"),
+            (Key::ArrowRight, "edit.moveCaretEnd"),
+        ] {
+            if let Some(edit) = &self.editing
+                && ctx.input_mut(|i| i.consume_shortcut(&Shortcut::new(Modifiers::COMMAND, key)))
+            {
+                self.run(cmd, json!({"topic":edit.topic}));
+                return;
+            }
         }
         let typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
         let mut global: Vec<(Shortcut, Action, bool)> = self

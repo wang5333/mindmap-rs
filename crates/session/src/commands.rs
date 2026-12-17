@@ -206,6 +206,20 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "edit.moveCaretEnd",
+        title: "定位整个标题末尾，返回字符偏移，窗口内要求正在编辑该主题",
+        effect: Effect::Query,
+        params: &[
+            TOPIC,
+            opt(
+                "draft",
+                ParamKind::Text,
+                "计算用的未提交标题，省略时取当前标题",
+            ),
+        ],
+        run: |s, args| caret_target(s, args, true),
+    },
+    CommandSpec {
         id: "edit.moveCaretStart",
         title: "定位到整个标题起始，返回字符偏移，窗口内要求正在编辑该主题",
         effect: Effect::Query,
