@@ -185,3 +185,65 @@ pub(super) fn topic_count(session: &mut Session, args: &Args) -> Result<Value, C
         json!({"sheetIndex":index,"topics":topics,"words":words,"characters":characters,"enabled":flag(args,"enabled").unwrap_or(true)}),
     )
 }
+
+/// 复制的命名、插入位置及样式 ID 的处理未经原版确认。
+/// 画布上的关系和层序可能引用主题或区域，尚不能安全重建这些引用。
+pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let doc = session.doc();
+    let source = &doc.sheets()[index];
+    for field in ["relationships", "zones", "arrangeableLayerOrder"] {
+        if source
+            .extra
+            .get(field)
+            .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err(CommandError::BadArgs(format!(
+                "画布含有 {field}，暂不能安全复制"
+            )));
+        }
+    }
+    // 插入操作的逆操作会移除整张画布。不能让副本绕过被引用主题的删除保护。
+    if doc
+        .walk(source.root)
+        .any(|k| doc.topic(k).is_some_and(|t| t.pinned))
+    {
+        return Err(CommandError::BadArgs(
+            "画布含有被引用保护的主题，暂不能安全复制".into(),
+        ));
+    }
+    let mut copy = source.clone();
+    let name = source
+        .title
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("未命名画布");
+    copy.title = Some(
+        text(args, "title")
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{name} 副本")),
+    );
+    copy.root = session.copy_subtree(copy.root)?;
+    copy.id = session.fresh_id();
+    if let Some(Value::String(id)) = copy.extra.get_mut("revisionId") {
+        *id = session.fresh_id();
+    }
+    if let Some(Value::Object(style)) = copy.extra.get_mut("style")
+        && let Some(Value::String(id)) = style.get_mut("id")
+    {
+        *id = session.fresh_id();
+    }
+    if let Some(Value::Object(theme)) = copy.extra.get_mut("theme") {
+        for category in theme.values_mut() {
+            if let Some(Value::String(id)) = category.get_mut("id") {
+                *id = session.fresh_id();
+            }
+        }
+    }
+    let result = json!({"id":copy.id,"sheetIndex":index+1,"sourceIndex":index,"rootTopic":super::id_of(session,copy.root)});
+    session.apply(Op::InsertSheet {
+        index: index + 1,
+        sheet: Box::new(copy),
+    })?;
+    Ok(result)
+}

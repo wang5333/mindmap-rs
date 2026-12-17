@@ -1075,6 +1075,20 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_add,
     },
     CommandSpec {
+        id: "sheet.duplicate",
+        title: "复制画布并插在原画布之后，返回新画布 id、sheetIndex 和 rootTopic。受保护的引用和未建模范围不支持复制",
+        effect: Effect::Edit,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "源画布 ID 或序号，连接窗口默认当前画布，无窗口默认第一张",
+            ),
+            opt("title", ParamKind::Text, "副本名称，默认在原名后加「副本」"),
+        ],
+        run: sheet_fields::duplicate,
+    },
+    CommandSpec {
         id: "sheet.prev",
         title: "切换到上一张画布，返回 sheet、sheetIndex 和 moved。到达开头不循环",
         effect: Effect::Query,

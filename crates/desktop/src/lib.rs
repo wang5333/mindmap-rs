@@ -65,6 +65,7 @@ pub enum Action {
     PreviousSheet,
     NextSheet,
     AddSheet,
+    DuplicateSheet(usize),
     RemoveSheet(usize),
     RenameSheet(usize),
     SwitchSheet(usize),
@@ -370,9 +371,33 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
+        if matches!(id, "edit.undo" | "edit.redo") {
+            let active = self
+                .session
+                .doc()
+                .sheets()
+                .get(self.sheet)
+                .map(|s| s.id.clone());
+            let result = self.session.run(id, args)?;
+            // 复制发生在中间时，撤销后同序号已是另一张画布。优先跟随原画布，
+            // 副本被撤销时回到它的左邻（源画布）。
+            if let Some(active) = active {
+                let next = self
+                    .session
+                    .doc()
+                    .sheets()
+                    .iter()
+                    .position(|s| s.id == active)
+                    .unwrap_or_else(|| self.sheet.saturating_sub(1));
+                self.switch_sheet(next);
+            }
+            self.after_history();
+            return Ok(result);
+        }
         if !matches!(
             id,
             "edit.goToCentral"
+                | "sheet.duplicate"
                 | "sheet.prev"
                 | "sheet.next"
                 | "map.topicCount"
@@ -387,6 +412,13 @@ impl App {
         let mut args = args.clone();
         args.entry("sheet").or_insert_with(|| json!(self.sheet));
         let result = self.session.run(id, &args)?;
+        // 右键复制相邻画布时，新画布的序号可能恰好等于当前序号。先定位源，
+        // 让 switch_sheet 一定能清空旧选区和高亮。
+        if id == "sheet.duplicate"
+            && let Some(source) = result["sourceIndex"].as_u64()
+        {
+            self.sheet = source as usize;
+        }
         if let Some(index) = result["sheetIndex"].as_u64() {
             self.switch_sheet(index as usize);
         }
@@ -521,11 +553,9 @@ impl App {
             Action::ExportOpml => self.export("导图.opml", "opml", "export.opml"),
             Action::Undo => {
                 self.run("edit.undo", json!({}));
-                self.after_history();
             }
             Action::Redo => {
                 self.run("edit.redo", json!({}));
-                self.after_history();
             }
             Action::AddChild => self.add_child(),
             Action::AddSibling { before } => self.add_sibling(before),
@@ -599,6 +629,9 @@ impl App {
                 if self.run("sheet.add", json!({})).is_some() {
                     self.switch_sheet(self.session.doc().sheets().len().saturating_sub(1));
                 }
+            }
+            Action::DuplicateSheet(index) => {
+                self.run("sheet.duplicate", json!({"sheet":index}));
             }
             Action::RemoveSheet(index) => {
                 if self
@@ -1151,6 +1184,16 @@ impl App {
                     chosen = Some(Action::RenameSheet(index));
                 }
                 tab.context_menu(|ui| {
+                    if ui
+                        .add_enabled(
+                            matches!(self.session.access(), Access::Editable),
+                            egui::Button::new("复制画布"),
+                        )
+                        .clicked()
+                    {
+                        chosen = Some(Action::DuplicateSheet(index));
+                        ui.close();
+                    }
                     if ui.button("重命名…").clicked() {
                         chosen = Some(Action::RenameSheet(index));
                         ui.close();

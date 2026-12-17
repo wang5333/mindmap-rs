@@ -170,3 +170,70 @@ fn counts_include_hidden_and_aux_titles_but_not_notes_or_other_sheets() {
     assert!(run(&mut s, "map.topicCount", json!({"sheet":8})).is_err());
     assert!(!s.can_undo() && !s.is_dirty());
 }
+
+#[test]
+fn sheet_duplicate_copies_tree_styles_and_resources_with_new_ids_in_one_step() {
+    let mut s = from_content(
+        r#"[{"id":"s","title":"计划","revisionId":"rev","style":{"id":"style","properties":{"a":1}},"theme":{"map":{"id":"map-style","properties":{"b":2}}},"custom":{"keep":42},
+ "rootTopic":{"id":"root","title":"中心","branch":"folded","children":{"attached":[{"id":"a","href":"xap:resources/item.bin","title":"附件"}],"callout":[{"id":"c","title":"注"}]}}},{"id":"other","rootTopic":{"id":"end"}}]"#,
+    );
+    let before = s.doc().clone();
+    let result = ok(&mut s, "sheet.duplicate", json!({"sheet":"s"}));
+    assert_eq!(result["sheetIndex"], 1);
+    assert_eq!(s.doc().sheets()[2].id, "other");
+    let copy = &s.doc().sheets()[1];
+    assert_eq!(copy.title.as_deref(), Some("计划 副本"));
+    assert_ne!(copy.id, "s");
+    assert_eq!(result["id"], copy.id);
+    assert_eq!(copy.extra["custom"], json!({"keep":42}));
+    assert_ne!(copy.extra["revisionId"], "rev");
+    assert_ne!(copy.extra["style"]["id"], "style");
+    assert_eq!(copy.extra["style"]["properties"], json!({"a":1}));
+    assert_ne!(copy.extra["theme"]["map"]["id"], "map-style");
+    let topics: Vec<_> = s
+        .doc()
+        .walk(copy.root)
+        .map(|k| s.doc().topic(k).unwrap())
+        .collect();
+    assert_eq!(topics.len(), 3);
+    assert!(topics[0].folded);
+    assert_eq!(result["rootTopic"], topics[0].id);
+    assert!(
+        topics
+            .iter()
+            .all(|t| !["root", "a", "c"].contains(&t.id.as_str()))
+    );
+    assert!(
+        topics
+            .iter()
+            .any(|t| t.title_str() == "附件" && t.extra["href"] == "xap:resources/item.bin")
+    );
+    assert!(topics.iter().any(|t| t.title_str() == "注"
+        && matches!(t.slot(),mm_model::Slot::Aux(name) if name=="callout")));
+    let after = s.doc().clone();
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    assert!(!s.can_undo() && !s.is_dirty());
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(s.doc().content_eq(&after));
+    let dir = TempDir::new("duplicate-sheet");
+    let path = dir.path("副本.xmind");
+    ok(&mut s, "file.saveAs", json!({"path":path}));
+    let saved = Session::open(PathBuf::from(path).as_path()).unwrap();
+    assert!(saved.doc().content_eq(&after));
+}
+
+#[test]
+fn sheet_duplicate_refuses_opaque_ranges_and_protected_references_atomically() {
+    for content in [
+        r#"[{"id":"s","relationships":[{"id":"edge"}],"rootTopic":{"id":"r"}}]"#,
+        r#"[{"id":"s","rootTopic":{"id":"r","children":{"attached":[{"id":"c","boundaries":[{"range":"(0,1)"}]}]}}}]"#,
+        r#"[{"id":"s","rootTopic":{"id":"r","href":"xmind:#c","children":{"attached":[{"id":"c"}]}}}]"#,
+    ] {
+        let mut s = from_content(content);
+        let before = s.doc().clone();
+        assert!(run(&mut s, "sheet.duplicate", json!({})).is_err());
+        assert!(s.doc().content_eq(&before));
+        assert!(!s.is_dirty() && !s.can_undo());
+    }
+}

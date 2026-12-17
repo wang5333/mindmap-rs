@@ -1104,3 +1104,40 @@ fn remove_attachment_on_real_topic_can_be_undone() {
     app.perform(Action::Undo);
     assert!(app.session().doc().content_eq(&before));
 }
+
+#[test]
+fn duplicate_sheet_from_another_tab_and_from_agent_tracks_current_sheet() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::AddSheet);
+    let old = doc(&h).sheets()[1].id.clone();
+    let root = doc(&h).topic(doc(&h).sheets()[1].root).unwrap().id.clone();
+    h.state_mut().select(Some(&root));
+    h.state_mut().perform(Action::DuplicateSheet(0));
+    h.run();
+    assert_eq!(h.state().sheet(), 1);
+    assert_eq!(h.state().selected(), None);
+    assert_eq!(doc(&h).sheets()[2].id, old);
+    assert_eq!(
+        doc(&h).walk(doc(&h).sheets()[1].root).count(),
+        doc(&h).walk(doc(&h).sheets()[0].root).count()
+    );
+    h.state_mut().perform(Action::Undo);
+    assert_eq!(h.state().sheet(), 0);
+    assert_eq!(doc(&h).sheets()[1].id, old);
+    h.state_mut().perform(Action::SwitchSheet(1));
+    let result = h
+        .state_mut()
+        .run_for_agent(
+            "sheet.duplicate",
+            serde_json::json!({"title":"新副本"}).as_object().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(result["sheetIndex"], 2);
+    assert_eq!(h.state().sheet(), 2);
+    assert_eq!(doc(&h).sheets()[2].title.as_deref(), Some("新副本"));
+    h.state_mut()
+        .run_for_agent("edit.undo", &mm_session::Args::new())
+        .unwrap();
+    assert_eq!(h.state().sheet(), 1);
+}
