@@ -1959,3 +1959,41 @@ fn colored_branch_toggle() {
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(sheet_field(&s, 0, "theme"), before);
 }
+
+#[test]
+fn overview_default_hidden() {
+    let s = Session::blank();
+    assert!(!s.view().overview);
+}
+
+#[test]
+fn overview_toggle_idempotent() {
+    let mut s = Session::blank();
+    ok(&mut s, "map.overview", json!({}));
+    assert!(s.view().overview);
+    ok(&mut s, "map.overview", json!({}));
+    assert!(!s.view().overview);
+}
+
+#[test]
+fn overview_error_on_bad_params() {
+    let mut s = Session::blank();
+    let r = run(&mut s, "map.overview", json!({"bad": 1}));
+    assert!(r.is_err());
+}
+
+#[test]
+fn overview_explicit_state_preserves_history() {
+    let mut s = Session::blank();
+    for _ in 0..2 {
+        assert_eq!(
+            ok(&mut s, "map.overview", json!({"enabled":true}))["enabled"],
+            true
+        );
+        assert!(s.view().overview);
+    }
+    assert!(run(&mut s, "map.overview", json!({"enabled":"no"})).is_err());
+    assert!(s.view().overview);
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

@@ -2501,3 +2501,83 @@ fn desktop_colored_branch() {
         .collect();
     assert_eq!(c3, c1);
 }
+
+#[test]
+fn overview_toggle_and_rect() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleOverview);
+    h.run();
+    assert!(h.state().session().view().overview);
+    assert!(h.state().overview_rect().is_some());
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    assert!(h.state().overview_rect().is_none());
+    h.state_mut().perform(Action::MindMap);
+    h.run();
+    assert!(h.state().overview_rect().is_some());
+    h.state_mut().perform(Action::ToggleOverview);
+    h.run();
+    assert!(!h.state().session().view().overview);
+    assert!(h.state().overview_rect().is_none());
+}
+
+#[test]
+fn overview_click_right_pan_decreases() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleOverview);
+    h.run();
+    h.state_mut().perform(Action::GoToCentral);
+    h.run();
+    let selected = h.state().selected().unwrap().to_owned();
+    let before = h.state().view().pan.x;
+    let rect = h.state().overview_rect().unwrap();
+    let pos = egui::pos2(rect.right() - 10.0, rect.center().y);
+    click_at(&mut h, pos);
+    h.run();
+    assert!(h.state().view().pan.x < before);
+    assert_eq!(h.state().selected(), Some(selected.as_str()));
+    assert!(!h.state().session().is_dirty());
+}
+
+#[test]
+fn overview_drag_direction() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleOverview);
+    h.run();
+    h.state_mut().perform(Action::ZoomIn);
+    h.run();
+    let zoom = h.state().view().zoom;
+    let rect = h.state().overview_rect().unwrap();
+    let start = rect.center();
+    let pan_before = h.state().view().pan.x;
+    h.hover_at(start);
+    pointer(&mut h, start, true);
+    h.run();
+    h.hover_at(start + egui::vec2(50., 0.));
+    h.run();
+    pointer(&mut h, egui::pos2(start.x + 50.0, start.y), false);
+    h.run();
+    assert!(h.state().view().pan.x < pan_before);
+    assert_eq!(h.state().view().zoom, zoom);
+    assert!(!h.state().session().is_dirty());
+}
+
+#[test]
+fn overview_add_and_switch_sheet() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::ToggleOverview);
+    h.run();
+    let count = h.state().layout().unwrap().nodes.len();
+    assert!(count > 1);
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    assert!(h.state().overview_rect().is_some());
+    assert_eq!(h.state().layout().unwrap().nodes.len(), 1);
+    assert_eq!(h.state().sheet(), 1);
+    h.state_mut().perform(Action::SwitchSheet(0));
+    h.run();
+    assert!(h.state().overview_rect().is_some());
+    assert_eq!(h.state().layout().unwrap().nodes.len(), count);
+    assert_eq!(h.state().sheet(), 0);
+}

@@ -1642,6 +1642,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_fields::move_sheet,
     },
     CommandSpec {
+        id: "map.overview",
+        title: "显示或隐藏当前标签页的画布概览，省略 enabled 则切换。导图中可点击定位、拖动视口",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let enabled = flag(args, "enabled").unwrap_or(!s.view.overview);
+            s.view.overview = enabled;
+            Ok(json!({"enabled":enabled}))
+        },
+    },
+    CommandSpec {
         id: "map.topicCount",
         title: "统计画布全部主题的标题，含折叠和附属主题。汉字逐字计，其他连续字母或数字计一词，字符数含空白",
         effect: Effect::Query,
@@ -2146,6 +2157,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "zoom": session.zoom,
         "navigation": session.view.navigation,
         "outliner":session.view.outliner,
+        "overview":session.view.overview,
         "formatPanel": session.view.format_panel,
         "visibleTags": (session.view.navigation==Some("markers")).then(||session.tag_rows().len()),
         "visibleNotes": (session.view.navigation==Some("notes")).then(||session.note_rows().len()),

@@ -13,6 +13,7 @@ mod menu;
 #[cfg(target_os = "macos")]
 pub mod native_menu;
 mod outliner;
+mod overview;
 mod panel;
 mod search;
 mod toolbar;
@@ -81,6 +82,7 @@ pub enum Action {
     ZoomReset,
     ToolbarStyle(bool),
     ToggleBeginner,
+    ToggleOverview,
     ToggleTabBar,
     ToggleSheetBar,
     Minimize,
@@ -377,6 +379,14 @@ impl App {
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// 当前导图小地图在窗口中的范围。
+    pub fn overview_rect(&self) -> Option<egui::Rect> {
+        if !self.session.view().overview || self.session.view().outliner {
+            return None;
+        }
+        overview::Overview::new(self.canvas_area, self.layout()?.bounds, self.view).map(|o| o.frame)
     }
 
     pub fn layout(&self) -> Option<&SheetLayout> {
@@ -971,6 +981,9 @@ impl App {
                     "view.toolbarStyle",
                     json!({"style": if text { "iconsAndText" } else { "icons" }}),
                 );
+            }
+            Action::ToggleOverview => {
+                self.run("map.overview", json!({}));
             }
             Action::ToggleBeginner => {
                 self.run("view.beginnerMode", json!({}));

@@ -117,6 +117,7 @@ impl Action {
             Action::ToggleCounts => "map.topicCount",
             Action::ToolbarStyle(_) => "view.toolbarStyle",
             Action::ToggleBeginner => "view.beginnerMode",
+            Action::ToggleOverview => "map.overview",
             Action::ToggleTabBar => "view.tabBar",
             Action::ToggleSheetBar => "view.sheetBar",
             Action::ZoomIn => "view.zoomIn",
@@ -508,6 +509,7 @@ impl App {
                         !self.session.toolbar_text(),
                         true,
                     ),
+                    entry("画布概览", Action::ToggleOverview, None, true, true),
                     entry("快速入门", Action::ToggleBeginner, None, true, true),
                     entry("主题导航", Action::ToggleOutline, None, true, true),
                     entry(
