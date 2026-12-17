@@ -207,6 +207,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "select.sameLevel",
+        title: "选择同级主题，按文档顺序返回 topics",
+        effect: Effect::Query,
+        params: &[TOPIC],
+        run: selection::same_level,
+    },
+    CommandSpec {
         id: "select.siblings",
         title: "选择并列主题，按文档顺序返回 topics",
         effect: Effect::Query,

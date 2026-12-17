@@ -126,6 +126,7 @@ impl Action {
             Action::SelectAll => "select.all",
             Action::SelectDescendants => "select.descendants",
             Action::SelectSiblings => "select.siblings",
+            Action::SelectLevel => "select.sameLevel",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_) | Action::FitScreen | Action::Quit => {
                 return None;
@@ -428,6 +429,7 @@ impl App {
                         selected,
                         false,
                     ),
+                    entry("选择同级主题", Action::SelectLevel, None, selected, false),
                     entry("主题导航", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

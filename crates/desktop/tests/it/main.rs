@@ -1470,3 +1470,13 @@ fn window_select_siblings() {
     h.state_mut().perform(Action::SelectSiblings);
     assert_eq!(h.state().selection_count(), 2);
 }
+
+#[test]
+fn window_select_same_level() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let id = id_by_title(&h, "A");
+    h.state_mut().select(Some(&id));
+    h.state_mut().perform(Action::SelectLevel);
+    assert_eq!(h.state().selection_count(), 2);
+}

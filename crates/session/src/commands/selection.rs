@@ -48,3 +48,27 @@ pub(super) fn siblings(s: &mut Session, args: &Args) -> Result<Value, CommandErr
     }
     Ok(result(s, page, parent.children().iter().copied()))
 }
+
+pub(super) fn same_level(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let (page, key) = anchor(s, args)?;
+    let doc = s.doc();
+    let depth = doc.depth(key);
+    let mut stack = vec![(doc.sheets()[page].root, 0)];
+    let mut keys = Vec::new();
+    while let Some((k, level)) = stack.pop() {
+        if level == depth {
+            keys.push(k);
+        } else if let Some(node) = doc.topic(k) {
+            stack.extend(
+                node.children()
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, level + 1)),
+            );
+        }
+    }
+    if !keys.contains(&key) {
+        return Err(mm_model::ModelError::NotAttached.into());
+    }
+    Ok(result(s, page, keys.into_iter()))
+}
