@@ -210,10 +210,25 @@ impl App {
         let editable = matches!(self.session.access(), Access::Editable);
         let mut pick: Pick = None;
         ui.horizontal(|ui| {
-            ui.heading("格式");
+            for (name, label, command) in [
+                ("style", "样式", "view.formatPanel.style"),
+                ("map", "画布格式", "view.formatPanel.map"),
+            ] {
+                if ui
+                    .selectable_label(self.session.view().format_panel == Some(name), label)
+                    .clicked()
+                {
+                    self.run(command, json!({"enabled":true}));
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("▶").on_hover_text("收起格式面板（⌘]）").clicked() {
-                    self.run("view.formatPanel.style", json!({"enabled":false}));
+                    let command = if self.session.view().format_panel == Some("map") {
+                        "view.formatPanel.map"
+                    } else {
+                        "view.formatPanel.style"
+                    };
+                    self.run(command, json!({"enabled":false}));
                 }
             });
         });
@@ -221,6 +236,10 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
+                if self.session.view().format_panel == Some("map") {
+                    ui.add_enabled_ui(editable, |ui| pick = self.sheet_controls(ui));
+                    return;
+                }
                 self.highlight_controls(ui);
                 ui.add_enabled_ui(editable, |ui| match self.selected_key() {
                     Some(key) => pick = self.topic_controls(ui, key),

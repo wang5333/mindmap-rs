@@ -206,6 +206,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.formatPanel.map",
+        title: "显示或隐藏当前画布的格式面板，不改变主题选区",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| Ok(format_panel(s, args, "map")),
+    },
+    CommandSpec {
         id: "view.formatPanel.style",
         title: "显示或隐藏右侧样式面板，未选主题时显示画布格式",
         effect: Effect::View,

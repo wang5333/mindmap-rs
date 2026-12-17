@@ -1276,3 +1276,24 @@ fn style_panel_from_agent_shows_topic_controls() {
     h.get_by_label("形状");
     h.get_by_label("填充颜色");
 }
+
+#[test]
+fn map_panel_keeps_selection_and_edits_sheet() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let selected = id_by_title(&h, "A");
+    h.state_mut().select(Some(&selected));
+    h.state_mut().perform(Action::MapPanel);
+    h.run();
+    h.get_by_label("背景颜色 #FFF3BF").click();
+    h.run();
+    assert_eq!(h.state().selected(), Some(selected.as_str()));
+    assert!(
+        serde_json::to_string(&doc(&h).sheets()[0].extra)
+            .unwrap()
+            .contains("#FFF3BF")
+    );
+    h.get_by_label("▶").click();
+    h.run();
+    assert!(!h.state().panel_open());
+}

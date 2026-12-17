@@ -76,6 +76,7 @@ pub enum Action {
     ToggleStatusBar,
     ToggleNotes,
     ToggleTags,
+    MapPanel,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -686,6 +687,9 @@ impl App {
             }
             Action::ToggleTags => {
                 self.run("view.navPanel.markers", json!({}));
+            }
+            Action::MapPanel => {
+                self.run("view.formatPanel.map", json!({}));
             }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {

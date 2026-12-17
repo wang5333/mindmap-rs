@@ -1001,3 +1001,14 @@ fn format_panel_is_independent_from_navigation() {
     assert_eq!(s.view().format_panel, Some("style"));
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn canvas_panel_replaces_style_without_hiding_another_tab() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.formatPanel.map", json!({}));
+    ok(&mut s, "view.formatPanel.style", json!({"enabled":false}));
+    assert_eq!(s.view().format_panel, Some("map"));
+    ok(&mut s, "view.formatPanel.map", json!({}));
+    assert_eq!(s.view().format_panel, None);
+    assert!(!s.can_undo());
+}
