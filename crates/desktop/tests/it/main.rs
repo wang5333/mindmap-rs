@@ -2009,3 +2009,86 @@ fn test_close_window_dirty_discard() {
         "不保存后应关闭标签或请求关闭窗口"
     );
 }
+
+#[test]
+fn next_tab_rejected_while_editing() {
+    let mut h = harness();
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    let id = root_id(&h);
+    h.state_mut().select(Some(&id));
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+    type_text(&mut h, "保留草稿");
+    assert!(h.state().is_editing());
+    press_with(&mut h, Modifiers::CTRL, Key::Tab);
+    h.state_mut().perform(Action::NextTab);
+    assert_eq!(h.state().session().tab_index(), 1);
+    assert!(h.state().is_editing());
+    assert!(
+        h.state_mut()
+            .run_for_agent("window.nextTab", &Default::default())
+            .is_err()
+    );
+    let result = h.state_mut().run_for_agent("file.new", &Default::default());
+    assert!(result.is_err());
+    assert!(h.state().is_editing());
+}
+
+#[test]
+fn next_tab_rejected_while_confirm_dialog() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::New);
+    h.run();
+    let result = h
+        .state_mut()
+        .run_for_agent("sheet.add", &Default::default());
+    assert!(result.is_err());
+    h.get_by_label("取消").click();
+    h.run();
+    assert_eq!(h.state().session().doc().sheets().len(), 1);
+}
+
+#[test]
+fn next_tab_shortcut_and_agent() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let before = titles(&h);
+    let selection = h.state().selected().map(str::to_owned);
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    press_with(&mut h, Modifiers::CTRL, Key::Tab);
+    assert_eq!(h.state().session().tab_index(), 0);
+    assert_eq!(titles(&h), before);
+    assert_eq!(h.state().selected().map(str::to_owned), selection);
+    h.state_mut()
+        .run_for_agent("window.nextTab", &Default::default())
+        .unwrap();
+    assert_eq!(h.state().session().tab_index(), 1);
+    h.state_mut().perform(Action::Quit);
+    h.run();
+    assert_eq!(h.state().session().tab_index(), 0);
+    assert!(
+        h.state_mut()
+            .run_for_agent("window.nextTab", &Default::default())
+            .is_err()
+    );
+    h.get_by_label("取消").click();
+    h.run();
+    assert!(!h.state().should_quit());
+}
+
+#[test]
+fn next_tab_respects_sheet_rename() {
+    let mut h = harness();
+    h.state_mut().perform(Action::NewTab);
+    h.state_mut().perform(Action::RenameSheet(0));
+    h.state_mut().perform(Action::NextTab);
+    assert!(
+        h.state_mut()
+            .run_for_agent("window.nextTab", &Default::default())
+            .is_err()
+    );
+    assert_eq!(h.state().session().tab_index(), 1);
+}

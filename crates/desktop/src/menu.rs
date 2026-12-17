@@ -75,6 +75,7 @@ impl Action {
     /// 这个动作调用的引擎命令。纯窗口动作返回 `None`。
     pub fn command(&self) -> Option<&'static str> {
         Some(match self {
+            Action::NextTab => "window.nextTab",
             Action::NewTab => "file.newTab",
             Action::ActivateTab(_) => "file.newTab",
             Action::CloseWindow => "file.closeWindow",
@@ -391,6 +392,13 @@ impl App {
                     ),
                     entry("适应窗口", Action::FitScreen, None, true, true),
                     entry("最小化", Action::Minimize, key(CMD, Key::M), true, true),
+                    entry(
+                        "下一个标签页",
+                        Action::NextTab,
+                        key(Modifiers::CTRL, Key::Tab),
+                        true,
+                        false,
+                    ),
                     entry(
                         "切换全屏",
                         Action::ToggleFullScreen,

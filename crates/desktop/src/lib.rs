@@ -35,6 +35,7 @@ pub enum Action {
     CloseWindow,
     ActivateTab(usize),
     NewTab,
+    NextTab,
     New,
     Open,
     OpenPath(PathBuf),
@@ -436,7 +437,7 @@ impl App {
         if id == "file.closeWindow" {
             return self.close_current(args);
         }
-        if id == "file.newTab" {
+        if matches!(id, "file.newTab" | "window.nextTab") {
             if self.editing.is_some() || self.rename.is_some() || self.pending.is_some() {
                 return Err(mm_session::CommandError::BadArgs(
                     "请先结束编辑或处理对话框".into(),
@@ -799,10 +800,18 @@ impl App {
         if self.pending.is_some() || self.quit || self.close_window {
             return;
         }
+        if matches!(action, Action::NextTab)
+            && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
+        {
+            return;
+        }
         if !matches!(action, Action::StartEdit) {
             self.commit_edit();
         }
         match action {
+            Action::NextTab => {
+                self.run("window.nextTab", json!({}));
+            }
             Action::NewTab => {
                 self.run("file.newTab", json!({}));
             }
@@ -1300,15 +1309,22 @@ impl App {
 
     /// 执行 Agent 发来的命令。和菜单、快捷键走的是同一个引擎，能撤销。
     pub fn run_for_agent(&mut self, id: &str, args: &Args) -> Result<Value, mm_agent::Failure> {
-        if matches!(self.pending, Some(Pending::Quit | Pending::CloseTab)) {
+        if self.pending.is_some() {
             return Err(
-                mm_session::CommandError::BadArgs("请等待用户确认关闭或退出".into()).into(),
+                mm_session::CommandError::BadArgs("请等待用户处理未保存修改".into()).into(),
+            );
+        }
+        use mm_session::Effect;
+        if (self.editing.is_some() || self.rename.is_some())
+            && mm_session::commands::find(id)
+                .is_some_and(|c| matches!(c.effect, Effect::Edit | Effect::History | Effect::File))
+        {
+            return Err(
+                mm_session::CommandError::BadArgs("请等待用户结束编辑或重命名".into()).into(),
             );
         }
         let result = self.run_window(id, args)?;
-        if mm_session::commands::find(id).is_some_and(|c| c.effect == mm_session::Effect::File)
-            && matches!(id, "file.new" | "file.open")
-        {
+        if matches!(id, "file.new" | "file.open") {
             // 换了文档：之前的选中项、编辑框、视图都不再适用。
             self.epoch += 1;
             self.layout_stamp = None;

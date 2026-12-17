@@ -1608,3 +1608,30 @@ fn test_close_window_session() {
     assert_eq!(r2["needsConfirmation"], json!(true));
     assert!(s.is_dirty(), "未保存内容受保护");
 }
+
+#[test]
+fn next_tab_cycles() {
+    let mut s = Session::blank();
+    let v = ok(&mut s, "window.nextTab", json!({}));
+    assert_eq!(v["active"], 0);
+    assert!(!s.is_dirty());
+    ok(&mut s, "sheet.add", json!({}));
+    assert_eq!(s.doc().sheets().len(), 2);
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    assert_eq!(s.tab_index(), 2);
+    let expected = [0, 1, 2, 0];
+    for &e in &expected {
+        let v = ok(&mut s, "window.nextTab", json!({}));
+        assert_eq!(v["active"], e);
+        assert_eq!(s.tab_index(), e);
+        if e == 0 {
+            assert_eq!(s.doc().sheets().len(), 2);
+        } else {
+            assert_eq!(s.doc().sheets().len(), 1);
+        }
+    }
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc().sheets().len(), 1);
+    assert!(run(&mut s, "window.nextTab", json!({"x": true})).is_err());
+}

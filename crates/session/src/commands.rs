@@ -484,6 +484,17 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "window.nextTab",
+        title: "切换到下一个标签页，末页回到首页，单页不变",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            let index = (s.tab_index() + 1) % s.tabs().count();
+            s.activate_tab(index)?;
+            Ok(tab_info(s))
+        },
+    },
+    CommandSpec {
         id: "file.closeWindow",
         title: "关闭当前页（末页请求关闭窗口，无窗口保留末页，未保存的修改需用户确认）",
         effect: Effect::View,

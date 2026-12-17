@@ -14,6 +14,17 @@
         {"query":"doc.stats","at":"/tabs/1/untitled","equals":true}
       ],
       "note": "仅核对增加未命名页。窗口尺寸与界面文字未验证。"
+    },
+    {
+      "id": "window.nextTab.switch",
+      "title": "新建标签页后切换到另一页",
+      "original": "frame.nextTab",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [{"run":"file.newTab"},{"run":"window.nextTab"}],
+      "expect": [{"query":"doc.stats","at":"/active","equals":0}],
+      "note": "两页场景仅核对发生切换。界面文字、单页和多页顺序待复测。"
     }
   ]
 }
