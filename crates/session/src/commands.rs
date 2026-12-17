@@ -207,6 +207,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "select.descendants",
+        title: "选择全部后代主题，按文档顺序返回 topics",
+        effect: Effect::Query,
+        params: &[TOPIC],
+        run: selection::descendants,
+    },
+    CommandSpec {
         id: "select.all",
         title: "全选画布主题（含折叠分支及附属主题），按文档顺序返回 topics",
         effect: Effect::Query,

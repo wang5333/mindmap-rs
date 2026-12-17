@@ -11,3 +11,27 @@ pub(super) fn all(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let page = sheet(s, args)?;
     Ok(result(s, page, s.doc().walk(s.doc().sheets()[page].root)))
 }
+
+fn anchor(s: &Session, args: &Args) -> Result<(usize, TopicKey), CommandError> {
+    let key = super::required_topic(s, args, "topic")?;
+    let page = s
+        .doc()
+        .sheet_of(key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    Ok((page, key))
+}
+
+pub(super) fn descendants(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let (page, key) = anchor(s, args)?;
+    let mut stack = vec![key];
+    let mut keys = Vec::new();
+    while let Some(k) = stack.pop() {
+        if key != k {
+            keys.push(k);
+        }
+        if let Some(topic) = s.doc().topic(k) {
+            stack.extend(topic.children().iter().rev().copied());
+        }
+    }
+    Ok(result(s, page, keys.into_iter()))
+}

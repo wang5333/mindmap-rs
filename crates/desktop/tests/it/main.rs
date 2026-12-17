@@ -1450,3 +1450,13 @@ fn select_all_and_escape_update_status() {
     press(&mut h, Key::Escape);
     assert_eq!(h.state().selection_count(), 0);
 }
+
+#[test]
+fn window_select_descendants() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let id = id_by_title(&h, "中心主题");
+    h.state_mut().select(Some(&id));
+    h.state_mut().perform(Action::SelectDescendants);
+    assert_eq!(h.state().selection_count(), 3);
+}
