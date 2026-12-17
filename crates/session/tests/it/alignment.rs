@@ -156,3 +156,13 @@ fn align_middle() {
         },
     );
 }
+
+#[test]
+fn align_bottom() {
+    check_alignment(
+        "topic.alignBottom",
+        "y",
+        |r| r.bottom(),
+        |rs| rs.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max),
+    );
+}

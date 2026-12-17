@@ -3915,3 +3915,8 @@ fn align_top_uses_window_layout() {
 fn align_middle_uses_window_layout() {
     check_window_alignment(Action::AlignMiddle, |r| r.center_y());
 }
+
+#[test]
+fn align_bottom_uses_window_layout() {
+    check_window_alignment(Action::AlignBottom, |r| r.bottom());
+}

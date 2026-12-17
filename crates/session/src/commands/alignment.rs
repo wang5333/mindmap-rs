@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(crate) enum Alignment {
+    Bottom,
     Middle,
     Top,
     Right,
@@ -23,6 +24,7 @@ pub(crate) fn mode(id: &str) -> Option<Alignment> {
         "topic.alignRight" => Some(Alignment::Right),
         "topic.alignTop" => Some(Alignment::Top),
         "topic.alignMiddle" => Some(Alignment::Middle),
+        "topic.alignBottom" => Some(Alignment::Bottom),
         _ => None,
     }
 }
@@ -85,7 +87,7 @@ pub(crate) fn align(
             .get(&key)
             .ok_or_else(|| CommandError::BadArgs("自由主题没有可用布局".into()))?;
         let (center, half) = match mode {
-            Alignment::Top | Alignment::Middle => (y, f64::from(rect.h) / 2.0),
+            Alignment::Top | Alignment::Middle | Alignment::Bottom => (y, f64::from(rect.h) / 2.0),
             Alignment::Left | Alignment::Center | Alignment::Right => (x, f64::from(rect.w) / 2.0),
         };
         min = min.min(center - half);
@@ -99,6 +101,7 @@ pub(crate) fn align(
             Alignment::Left => ("x", min + half),
             Alignment::Top => ("y", min + half),
             Alignment::Right => ("x", max - half),
+            Alignment::Bottom => ("y", max - half),
             Alignment::Center => ("x", (min + max) / 2.0),
             Alignment::Middle => ("y", (min + max) / 2.0),
         };
