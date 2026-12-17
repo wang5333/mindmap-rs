@@ -7,6 +7,8 @@
 mod elements;
 mod fields;
 mod find_replace;
+mod resources;
+pub use resources::attachment_entry;
 mod sheet_fields;
 mod structure;
 mod style;
@@ -227,6 +229,17 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::File,
         params: &[req("path", ParamKind::Path, "保存位置"), OVERWRITE],
         run: file_save_as,
+    },
+    CommandSpec {
+        id: "export.saveAttachment",
+        title: "把指定主题的包内附件原样另存到本地，不下载外链，不改变导图",
+        effect: Effect::File,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "输出文件路径，包含文件名"),
+            OVERWRITE,
+        ],
+        run: resources::save_attachment,
     },
     CommandSpec {
         id: "file.export.svg",

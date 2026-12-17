@@ -1,0 +1,61 @@
+//! 包内资源只按条目名读取。磁盘目标始终由调用者给出。
+use super::{Args, CommandError, Session, flag, required_topic, store, text};
+use mm_model::Topic;
+use serde_json::{Value, json};
+use std::path::Path;
+
+fn resource_entry(url: &str) -> Option<&str> {
+    let name = url.strip_prefix("xap:resources/")?;
+    if matches!(name, "" | "." | "..")
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    url.strip_prefix("xap:")
+}
+
+pub fn attachment_entry(topic: &Topic) -> Option<&str> {
+    resource_entry(topic.extra.get("href")?.as_str()?)
+}
+
+pub(super) fn save_attachment(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    export(session, args, attachment_entry, "附件")
+}
+
+fn export(
+    session: &Session,
+    args: &Args,
+    entry: fn(&Topic) -> Option<&str>,
+    kind: &str,
+) -> Result<Value, CommandError> {
+    if let crate::Access::ReadOnly(reason) = session.access() {
+        return Err(CommandError::ReadOnly(reason.clone()));
+    }
+    let key = required_topic(session, args, "topic")?;
+    let name = session
+        .doc()
+        .topic(key)
+        .and_then(entry)
+        .ok_or_else(|| CommandError::BadArgs(format!("该主题没有可另存的包内{kind}")))?;
+    let path = Path::new(text(args, "path").unwrap_or_default());
+    if path.try_exists()? {
+        if flag(args, "overwrite") != Some(true) {
+            return Err(CommandError::BadArgs(format!(
+                "{} 已存在，确认后可设置 overwrite 为 true",
+                path.display()
+            )));
+        }
+        if let Some(source) = session.path()
+            && source.canonicalize()? == path.canonicalize()?
+        {
+            return Err(CommandError::BadArgs("不能用资源覆盖当前导图".into()));
+        }
+    }
+    let bytes = session
+        .package()
+        .entry_bytes(name)?
+        .ok_or_else(|| CommandError::BadArgs(format!("包内缺少{kind}条目 {name}")))?;
+    store::write_atomic(path, &bytes)?;
+    Ok(json!({"path":path.display().to_string(),"entry":name,"bytes":bytes.len()}))
+}

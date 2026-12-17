@@ -36,6 +36,7 @@ pub enum Action {
     OpenPath(PathBuf),
     Save,
     SaveAs,
+    SaveAttachment,
     ExportSvg,
     ExportMarkdown,
     ExportOpml,
@@ -503,6 +504,11 @@ impl App {
             Action::SaveAs => {
                 self.save_as();
             }
+            Action::SaveAttachment => self.export_resource(
+                "export.saveAttachment",
+                "附件",
+                mm_session::commands::attachment_entry,
+            ),
             Action::ExportSvg => self.export("导图.svg", "svg", "file.export.svg"),
             Action::ExportMarkdown => self.export("导图.md", "md", "export.markdown"),
             Action::ExportOpml => self.export("导图.opml", "opml", "export.opml"),
@@ -790,6 +796,42 @@ impl App {
             self.status = Some(format!("已保存到 {}", path.display()));
         }
         saved
+    }
+
+    fn selected_topic(&self) -> Option<&mm_model::Topic> {
+        self.session.doc().topic(self.selected_key()?)
+    }
+
+    fn export_resource(
+        &mut self,
+        command: &str,
+        kind: &str,
+        entry: fn(&mm_model::Topic) -> Option<&str>,
+    ) {
+        let Some(name) = self.selected_topic().and_then(entry) else {
+            self.status = Some(format!("请先选择带包内{kind}的主题"));
+            return;
+        };
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext)
+            .filter(|ext| {
+                !ext.is_empty() && ext.len() <= 16 && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
+            .unwrap_or("bin")
+            .to_owned();
+        let Some(path) = self.dialogs.save(&format!("{kind}.{ext}"), &ext) else {
+            return;
+        };
+        if self
+            .run(
+                command,
+                json!({"topic":self.selected,"path":path.display().to_string(),"overwrite":true}),
+            )
+            .is_some()
+        {
+            self.status = Some(format!("已另存到 {}", path.display()));
+        }
     }
 
     fn export(&mut self, suggested: &str, extension: &str, command: &str) {

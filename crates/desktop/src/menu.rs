@@ -79,6 +79,7 @@ impl Action {
             Action::Open | Action::OpenPath(_) => "file.open",
             Action::Save => "file.save",
             Action::SaveAs => "file.saveAs",
+            Action::SaveAttachment => "export.saveAttachment",
             Action::ExportSvg => "file.export.svg",
             Action::ExportMarkdown => "export.markdown",
             Action::ExportOpml => "export.opml",
@@ -169,6 +170,17 @@ impl App {
                         true,
                     ),
                     MenuItem::Separator,
+                    entry(
+                        "另存附件…",
+                        Action::SaveAttachment,
+                        None,
+                        editable
+                            && self
+                                .selected_topic()
+                                .and_then(mm_session::commands::attachment_entry)
+                                .is_some(),
+                        false,
+                    ),
                     entry("导出 SVG…", Action::ExportSvg, None, true, true),
                     entry("导出 Markdown…", Action::ExportMarkdown, None, true, true),
                     entry("导出 OPML…", Action::ExportOpml, None, true, true),

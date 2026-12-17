@@ -1022,3 +1022,34 @@ fn marker_highlight_refreshes_after_undo() {
     h.run();
     assert!(h.query_by_label("取消高亮").is_none());
 }
+
+fn attachment_sample() -> Session {
+    Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn save_attachment_from_desktop_includes_empty_files() {
+    let path = std::env::temp_dir().join(format!(
+        "mm-empty-{}-{:?}.txt",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut app = App::new(
+        attachment_sample(),
+        Box::new(FakeDialogs {
+            save: Some(path.clone()),
+            ..Default::default()
+        }),
+    );
+    app.select(Some("2ba4c9fa-5bb4-4715-985f-d8316e1c6b55"));
+    app.perform(Action::SaveAttachment);
+    assert_eq!(std::fs::read(path).unwrap(), b"");
+    assert!(!app.session().is_dirty());
+}

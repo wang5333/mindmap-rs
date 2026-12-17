@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 mod elements;
 mod find_replace;
+mod resources;
 mod sheet_fields;
 mod structure;
 mod style;
