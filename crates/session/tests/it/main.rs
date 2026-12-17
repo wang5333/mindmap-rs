@@ -1761,3 +1761,144 @@ fn marker_panel_toggle() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn palette_preserves_real_theme_and_manual_background_on_save() {
+    let mut s = summary_sample();
+    ok(&mut s, "map.background", json!({"value":"#F0FFEE"}));
+    let before = s.doc().sheets()[0].extra.clone();
+    ok(&mut s, "map.background", json!({"palette":"mist"}));
+    let dir = TempDir::new("palette");
+    let path = dir.path("mist.xmind");
+    ok(&mut s, "file.saveAs", json!({"path":path}));
+    let reopened = Session::open(path.as_ref()).unwrap();
+    let after = &reopened.doc().sheets()[0].extra;
+    assert_eq!(after["style"], before["style"]);
+    assert_eq!(after["theme"]["map"]["properties"]["svg:fill"], "#f2f7f4");
+    assert_eq!(
+        after["theme"]["centralTopic"]["properties"]["shape-class"],
+        before["theme"]["centralTopic"]["properties"]["shape-class"]
+    );
+    assert_eq!(
+        after["theme"]["summaryTopic"],
+        before["theme"]["summaryTopic"]
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc().sheets()[0].extra, before);
+}
+
+#[test]
+fn palette_rejects_unrecognized_nested_properties_atomically() {
+    for bad in [json!(null), json!([]), json!({"fo:color":{"future":true}})] {
+        let mut s = from_content(&json!([{"id":"page","rootTopic":{"id":"root","title":"中心"},"theme":{"subTopic":{"properties":bad}}}]).to_string());
+        let before = sheet_field(&s, 0, "theme");
+        assert!(run(&mut s, "map.background", json!({"palette":"mist"})).is_err());
+        assert_eq!(sheet_field(&s, 0, "theme"), before);
+        assert!(!s.is_dirty() && !s.can_undo());
+    }
+}
+
+#[test]
+fn color_theme_switch_and_map_mutual_exclusion() {
+    let mut s = Session::blank();
+
+    // 启用 colorTheme
+    ok(&mut s, "view.formatPanel.colorTheme", json!({}));
+    assert_eq!(s.view().format_panel, Some("colorTheme"));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+
+    // 启用 map，colorTheme 应被互斥关闭
+    ok(&mut s, "view.formatPanel.map", json!({}));
+    assert_eq!(s.view().format_panel, Some("map"));
+
+    ok(
+        &mut s,
+        "view.formatPanel.colorTheme",
+        json!({"enabled":false}),
+    );
+    assert_eq!(s.view().format_panel, Some("map"));
+    // 再切回 colorTheme，map 应被互斥关闭
+    ok(&mut s, "view.formatPanel.colorTheme", json!({}));
+    assert_eq!(s.view().format_panel, Some("colorTheme"));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn apply_palette_only_second_sheet() {
+    let mut s = Session::blank();
+
+    ok(&mut s, "sheet.add", json!({}));
+
+    // 对第二页应用 bay 调色板
+    ok(
+        &mut s,
+        "map.background",
+        json!({"sheet": 1, "palette": "bay"}),
+    );
+
+    let applied = sheet_field(&s, 1, "theme").unwrap();
+    assert_eq!(applied["map"]["properties"]["svg:fill"], "#f0f5fa");
+    assert_eq!(
+        applied["map"]["properties"]["multi-line-colors"],
+        "#2277ac #138687 #5765ad #b16636"
+    );
+    assert_eq!(applied["centralTopic"]["properties"]["fo:color"], "#FFFFFF");
+    assert_eq!(sheet_field(&s, 0, "theme"), None);
+    ok(&mut s, "map.background", json!({"sheet":1,"palette":"bay"}));
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(sheet_field(&s, 1, "theme"), None);
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(sheet_field(&s, 1, "theme"), Some(applied));
+}
+
+#[test]
+fn invalid_value_and_out_of_range_not_dirty() {
+    let mut s = Session::blank();
+
+    // 越界 sheet 索引
+    let r = run(
+        &mut s,
+        "map.background",
+        json!({"sheet": 99, "palette": "bay"}),
+    );
+    assert!(r.is_err());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+
+    assert!(
+        run(
+            &mut s,
+            "map.background",
+            json!({"value":"#ABCDEF","palette":"mist"})
+        )
+        .is_err()
+    );
+    // 非法调色板值
+    let r = run(
+        &mut s,
+        "map.background",
+        json!({"sheet": 0, "palette": "nonexistent"}),
+    );
+    assert!(r.is_err());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn readonly_palette_panel_allows_preview_only() {
+    let mut s = Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-xmind8-pro-legacy.xmind"),
+    )
+    .unwrap();
+    let cmd = "view.formatPanel.colorTheme";
+    ok(&mut s, cmd, json!({}));
+    assert_eq!(s.view().format_panel, Some("colorTheme"));
+    assert!(matches!(
+        run(&mut s, "map.background", json!({"palette":"bay"})),
+        Err(CommandError::ReadOnly(_))
+    ));
+    assert!(!s.is_dirty() && !s.can_undo());
+}

@@ -213,6 +213,7 @@ impl App {
             for (name, label, command) in [
                 ("style", "样式", "view.formatPanel.style"),
                 ("map", "画布格式", "view.formatPanel.map"),
+                ("colorTheme", "配色", "view.formatPanel.colorTheme"),
                 ("marker", "标记", "view.markerPanel"),
             ] {
                 if ui
@@ -226,6 +227,7 @@ impl App {
                 if ui.button("▶").on_hover_text("收起格式面板（⌘]）").clicked() {
                     let command = match self.session.view().format_panel {
                         Some("map") => "view.formatPanel.map",
+                        Some("colorTheme") => "view.formatPanel.colorTheme",
                         Some("marker") => "view.markerPanel",
                         _ => "view.formatPanel.style",
                     };
@@ -239,6 +241,10 @@ impl App {
             .show(ui, |ui| {
                 if self.session.view().format_panel == Some("map") {
                     ui.add_enabled_ui(editable, |ui| pick = self.sheet_controls(ui));
+                    return;
+                }
+                if self.session.view().format_panel == Some("colorTheme") {
+                    ui.add_enabled_ui(editable, |ui| pick = self.palette_controls(ui));
                     return;
                 }
                 if self.session.view().format_panel == Some("marker") {
@@ -255,6 +261,30 @@ impl App {
             self.commit_edit();
             self.run(command, args);
         }
+    }
+
+    fn palette_controls(&self, ui: &mut egui::Ui) -> Pick {
+        let mut result = None;
+        ui.strong("画布配色");
+        for palette in mm_session::commands::PALETTES {
+            ui.horizontal(|ui| {
+                let mut chosen = ui.button(palette.name).clicked();
+                for hex in [palette.paper, palette.ink, palette.main]
+                    .into_iter()
+                    .chain(palette.lines.split_whitespace())
+                {
+                    chosen |= swatch(ui, palette.name, hex, false);
+                }
+                if chosen {
+                    result = Some((
+                        "map.background",
+                        json!({"sheet":self.sheet,"palette":palette.id}),
+                    ));
+                }
+            });
+        }
+        ui.label("手动设置的背景和主题颜色优先。");
+        result
     }
 
     fn marker_controls(&self, ui: &mut egui::Ui) -> Pick {

@@ -38,6 +38,12 @@ fn color(value: &str) -> Result<String, CommandError> {
 /// 画布背景颜色：画布样式 svg:fill。不填 value 回到风格给的背景。
 pub(super) fn background(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let index = sheet(session, args)?;
+    if let Some(id) = text(args, "palette") {
+        if args.contains_key("value") {
+            return Err(CommandError::BadArgs("请单独指定背景色或配色方案".into()));
+        }
+        return super::palette::apply(session, index, id);
+    }
     let value = text(args, "value").map(color).transpose()?;
     set_style(session, Owner::Sheet(index), "svg:fill", value)?;
     Ok(Value::Null)

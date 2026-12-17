@@ -10,6 +10,8 @@ mod fields;
 mod find_replace;
 mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
+mod palette;
+pub use palette::PALETTES;
 mod selection;
 mod sheet_fields;
 mod structure;
@@ -415,6 +417,13 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::View,
         params: &[ENABLED],
         run: |s, args| Ok(format_panel(s, args, "marker")),
+    },
+    CommandSpec {
+        id: "view.formatPanel.colorTheme",
+        title: "显示或隐藏配色方案面板，保留选区。应用方案请用 map.background 的 palette 参数",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| Ok(format_panel(s, args, "colorTheme")),
     },
     CommandSpec {
         id: "view.formatPanel.map",
@@ -1652,14 +1661,19 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "map.background",
-        title: "画布背景颜色",
+        title: "设置画布背景色，或应用一整套背景、主题和分支配色",
         effect: Effect::Edit,
         params: &[
             SHEET,
             opt(
                 "value",
                 ParamKind::Text,
-                "#RRGGBB 或 #RRGGBBAA；不填则回到风格的背景",
+                "#RRGGBB 或 #RRGGBBAA；省略 value 和 palette 则回到风格的背景",
+            ),
+            opt(
+                "palette",
+                ParamKind::Text,
+                "应用原创方案 bay 海湾、mist 松雾或 clay 陶土。保留手动背景及主题样式，与 value 互斥",
             ),
         ],
         run: sheet_fields::background,

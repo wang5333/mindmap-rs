@@ -2431,3 +2431,28 @@ fn marker_panel_keeps_other_groups_on_a_real_topic() {
     assert_eq!(doc(&h).topic(key).unwrap().extra["markers"], before);
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn palette_panel_colors_canvas_and_keeps_selection() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    let before = doc(&h).sheets()[0].extra.clone();
+    h.state_mut().perform(Action::ColorThemePanel);
+    h.run();
+    h.get_by_label("海湾").click();
+    h.run();
+    assert_eq!(h.state().selected(), Some(a.as_str()));
+    assert_eq!(h.state().layout().unwrap().background.to_hex(), "#F0F5FA");
+    assert_eq!(
+        doc(&h).sheets()[0].extra["theme"]["centralTopic"]["properties"]["svg:fill"],
+        "#1a2a3a"
+    );
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert_eq!(doc(&h).sheets()[0].extra, before);
+    h.get_by_label("▶").click();
+    h.run();
+    assert!(!h.state().panel_open());
+}

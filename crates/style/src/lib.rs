@@ -13,6 +13,7 @@
 mod color;
 mod fallback;
 mod theme;
+pub use theme::builtin as builtin_theme;
 
 pub use color::Color;
 
