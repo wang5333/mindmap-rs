@@ -21,6 +21,30 @@
         }
       ],
       "note": ""
+    },
+    {
+      "id": "view.zoomOut.step",
+      "title": "从 120% 缩回原始大小",
+      "original": "editor.zoomOut",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "view.zoomIn"
+        },
+        {
+          "run": "view.zoomOut"
+        }
+      ],
+      "expect": [
+        {
+          "query": "doc.stats",
+          "at": "/zoom",
+          "equals": 1.0
+        }
+      ],
+      "note": ""
     }
   ]
 }

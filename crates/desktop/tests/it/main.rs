@@ -1152,3 +1152,11 @@ fn zoom_menu_and_agent_share_scale() {
         .unwrap();
     assert_eq!(h.state().view().zoom, 1.44);
 }
+
+#[test]
+fn zoom_out_shortcut_reverses_menu_zoom() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ZoomIn);
+    press_with(&mut h, Modifiers::COMMAND, Key::Minus);
+    assert_eq!(h.state().view().zoom, 1.0);
+}

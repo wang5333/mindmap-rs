@@ -11,3 +11,4 @@ deleteSingleTopic.leaf
 duplicate.branch
 moveDown.first
 view.zoomIn.step
+view.zoomOut.step

@@ -206,6 +206,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.zoomOut",
+        title: "以视口中心缩小至当前的 1/1.2，最低 10%",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| Ok(set_zoom(s, s.zoom / 1.2)),
+    },
+    CommandSpec {
         id: "view.zoomIn",
         title: "以视口中心放大至当前的 1.2 倍，最高 400%",
         effect: Effect::View,

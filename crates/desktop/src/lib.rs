@@ -371,7 +371,7 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
-        if matches!(id, "view.zoomIn" | "doc.stats") {
+        if matches!(id, "view.zoomIn" | "view.zoomOut" | "doc.stats") {
             self.session.sync_zoom(self.view.zoom);
             let result = self.session.run(id, args)?;
             if id != "doc.stats"
@@ -666,7 +666,9 @@ impl App {
             Action::ZoomIn => {
                 self.run("view.zoomIn", json!({}));
             }
-            Action::ZoomOut => self.view.zoom_by(0.8, None),
+            Action::ZoomOut => {
+                self.run("view.zoomOut", json!({}));
+            }
             Action::ZoomReset => self.view.zoom = 1.0,
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {

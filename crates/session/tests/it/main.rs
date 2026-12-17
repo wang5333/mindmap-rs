@@ -879,3 +879,15 @@ fn zoom_in_caps_without_editing() {
     assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], 4.0);
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn zoom_out_reverses_zoom_in_and_stops_at_ten_percent() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.zoomIn", json!({}));
+    assert_eq!(ok(&mut s, "view.zoomOut", json!({}))["zoom"], 1.0);
+    for _ in 0..20 {
+        ok(&mut s, "view.zoomOut", json!({}));
+    }
+    assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], 0.1);
+    assert!(!s.is_dirty() && !s.can_undo());
+}
