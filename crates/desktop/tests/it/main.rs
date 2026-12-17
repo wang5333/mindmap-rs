@@ -2285,3 +2285,79 @@ fn beginner_tips_for_read_only_document() {
     assert!(h.query_by_label("单击选中主题，双击修改标题").is_none());
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn toolbar_zoom_in_both_modes() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToolbarStyle(true));
+    h.run();
+
+    let zoom_before = h.state().view().zoom;
+    h.get_by_label("工具栏·放大").click();
+    h.run();
+    assert!(h.state().view().zoom > zoom_before);
+
+    h.state_mut().perform(Action::ToolbarStyle(false));
+    h.run();
+    let w_icons = h.get_by_label("工具栏·放大").rect().width();
+    let zoom = h.state().view().zoom;
+    h.get_by_label("工具栏·缩小").click();
+    h.run();
+    assert!(h.state().view().zoom < zoom);
+
+    h.state_mut().perform(Action::ToolbarStyle(true));
+    h.run();
+    let w_text = h.get_by_label("工具栏·放大").rect().width();
+    assert!(w_text > w_icons);
+}
+
+#[test]
+fn toolbar_history_and_editing() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut h = harness();
+    h.run();
+    assert!(h.get_by_label("工具栏·撤销").accesskit_node().is_disabled());
+
+    h.get_by_label("工具栏·子主题").click();
+    h.run();
+    assert!(h.get_by_label("工具栏·撤销").accesskit_node().is_disabled());
+
+    press(&mut h, Key::Enter);
+    h.run();
+    assert!(!h.get_by_label("工具栏·撤销").accesskit_node().is_disabled());
+
+    h.get_by_label("工具栏·撤销").click();
+    h.run();
+    assert_eq!(titles(&h).len(), 1);
+    h.get_by_label("工具栏·重做").click();
+    h.run();
+    assert_eq!(titles(&h).len(), 2);
+}
+
+#[test]
+fn toolbar_read_only_and_agent_style() {
+    use egui_kittest::kittest::NodeT;
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/legacy-xml-only.xmind"),
+    ));
+    h.state_mut()
+        .run_for_agent(
+            "view.toolbarStyle",
+            &[("style".to_owned(), "iconsAndText".into())]
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
+    h.run();
+    assert!(h.state().session().toolbar_text());
+    assert!(
+        h.get_by_label("工具栏·子主题")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(!h.get_by_label("工具栏·放大").accesskit_node().is_disabled());
+    assert!(!h.state().session().is_dirty());
+}

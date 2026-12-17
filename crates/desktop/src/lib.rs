@@ -15,6 +15,7 @@ pub mod native_menu;
 mod outliner;
 mod panel;
 mod search;
+mod toolbar;
 use search::Search;
 
 use eframe::egui;
@@ -78,6 +79,7 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ToolbarStyle(bool),
     ToggleBeginner,
     ToggleTabBar,
     ToggleSheetBar,
@@ -962,6 +964,12 @@ impl App {
             Action::ZoomReset => {
                 self.run("view.actualSize", json!({}));
             }
+            Action::ToolbarStyle(text) => {
+                self.run(
+                    "view.toolbarStyle",
+                    json!({"style": if text { "iconsAndText" } else { "icons" }}),
+                );
+            }
             Action::ToggleBeginner => {
                 self.run("view.beginnerMode", json!({}));
             }
@@ -1408,6 +1416,7 @@ impl App {
         if !self.native_menu {
             egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         }
+        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         if self.session.tab_bar_visible() {
             egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         }

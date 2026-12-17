@@ -115,6 +115,7 @@ impl Action {
             Action::RenameSheet(_) => "sheet.rename",
             Action::GoToCentral => "edit.goToCentral",
             Action::ToggleCounts => "map.topicCount",
+            Action::ToolbarStyle(_) => "view.toolbarStyle",
             Action::ToggleBeginner => "view.beginnerMode",
             Action::ToggleTabBar => "view.tabBar",
             Action::ToggleSheetBar => "view.sheetBar",
@@ -489,6 +490,20 @@ impl App {
                     entry("选择自由主题", Action::SelectFloating, None, true, true),
                     entry("选择概要", Action::SelectSummaries, None, true, true),
                     entry("选择标注", Action::SelectCallouts, None, true, true),
+                    entry(
+                        "工具栏仅显示图标",
+                        Action::ToolbarStyle(false),
+                        None,
+                        self.session.toolbar_text(),
+                        true,
+                    ),
+                    entry(
+                        "工具栏显示图标和文字",
+                        Action::ToolbarStyle(true),
+                        None,
+                        !self.session.toolbar_text(),
+                        true,
+                    ),
                     entry("快速入门", Action::ToggleBeginner, None, true, true),
                     entry("主题导航", Action::ToggleOutline, None, true, true),
                     entry(

@@ -568,6 +568,29 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "view.toolbarStyle",
+        title: "设置当前窗口工具栏样式，切换标签页时保留",
+        effect: Effect::View,
+        params: &[ParamSpec {
+            name: "style",
+            kind: ParamKind::Text,
+            required: true,
+            doc: "工具栏样式：`icons`（仅图标）或 `iconsAndText`（图标加文字）",
+        }],
+        run: |s, args| {
+            let style = match text(args, "style") {
+                Some(v @ ("icons" | "iconsAndText")) => v,
+                _ => {
+                    return Err(CommandError::BadArgs(
+                        "style 应为 icons 或 iconsAndText".into(),
+                    ));
+                }
+            };
+            s.toolbar_text = style == "iconsAndText";
+            Ok(json!({ "style": style }))
+        },
+    },
+    CommandSpec {
         id: "view.beginnerMode",
         title: "显示或隐藏当前标签页的快速入门提示，省略 enabled 则切换",
         effect: Effect::View,

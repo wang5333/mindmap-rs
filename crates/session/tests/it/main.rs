@@ -1719,3 +1719,28 @@ fn test_beginner_mode() {
     assert!(!s.can_undo());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn toolbar_style_persists_across_tabs() {
+    let mut s = Session::blank_seeded(7);
+    assert!(!s.toolbar_text());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+
+    let id = "view.toolbarStyle";
+    let result = ok(&mut s, id, json!({"style":"iconsAndText"}));
+    assert_eq!(result["style"], "iconsAndText");
+    assert!(s.toolbar_text());
+    ok(&mut s, "file.newTab", json!({}));
+    assert!(s.toolbar_text());
+    ok(&mut s, id, json!({"style":"icons"}));
+    ok(&mut s, "window.prevTab", json!({}));
+    assert!(!s.toolbar_text());
+    ok(&mut s, id, json!({"style":"iconsAndText"}));
+    for args in [json!({}), json!({"style":42}), json!({"style":"bad"})] {
+        assert!(run(&mut s, id, args).is_err());
+        assert!(s.toolbar_text());
+    }
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

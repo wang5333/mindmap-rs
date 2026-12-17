@@ -56,6 +56,7 @@ pub struct Session {
     active: usize,
     // 未手动切换时，仅多页显示。显隐选择属于整个窗口。
     tab_bar: Option<bool>,
+    toolbar_text: bool,
     view: ViewState,
     zoom: f64,
     doc: Document,
@@ -102,6 +103,7 @@ impl Session {
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
+            toolbar_text: false,
         }
     }
 
@@ -132,6 +134,7 @@ impl Session {
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
+            toolbar_text: false,
         })
     }
 
@@ -387,15 +390,21 @@ impl Session {
         self.tab_bar.unwrap_or(!self.inactive.is_empty())
     }
 
-    fn inherit_tab_bar(&self, mut next: Session) -> Session {
+    /// 工具栏的文字显示跟随窗口，切换文档时保留。
+    pub fn toolbar_text(&self) -> bool {
+        self.toolbar_text
+    }
+
+    fn inherit_window_bars(&self, mut next: Session) -> Session {
         next.tab_bar = self.tab_bar;
+        next.toolbar_text = self.toolbar_text;
         next
     }
 
     fn take_tabs(&mut self, next: Session) -> Vec<Session> {
         let mut inactive = std::mem::take(&mut self.inactive);
         let old_active = std::mem::take(&mut self.active);
-        let next = self.inherit_tab_bar(next);
+        let next = self.inherit_window_bars(next);
         inactive.insert(old_active, std::mem::replace(self, next));
         inactive
     }
@@ -429,7 +438,7 @@ impl Session {
     pub(crate) fn replace_with(&mut self, other: Session) {
         let old_inactive = std::mem::take(&mut self.inactive);
         let old_active = self.active;
-        *self = self.inherit_tab_bar(other);
+        *self = self.inherit_window_bars(other);
         self.inactive = old_inactive;
         self.active = old_active;
     }
@@ -591,7 +600,7 @@ impl Session {
         }
         let mut rest = std::mem::take(&mut self.inactive);
         let next = self.active.min(rest.len() - 1);
-        *self = self.inherit_tab_bar(rest.remove(next));
+        *self = self.inherit_window_bars(rest.remove(next));
         self.active = next;
         self.inactive = rest;
         true
