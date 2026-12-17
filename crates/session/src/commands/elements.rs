@@ -532,6 +532,75 @@ pub(super) fn remove_link(session: &mut Session, args: &Args) -> Result<Value, C
     Ok(json!({ "changed": changed }))
 }
 
+// 仅接受样本中确认的结构，避免一起删除嵌套的未知数据。
+fn known_content(name: &str, v: &Value) -> bool {
+    match name {
+        "markers" => v.as_array().is_some_and(|arr| {
+            arr.iter().all(|item| {
+                item.as_object()
+                    .is_some_and(|obj| obj.len() == 1 && marker_id(item).is_some())
+            })
+        }),
+        "labels" => v
+            .as_array()
+            .is_some_and(|arr| arr.iter().all(Value::is_string)),
+        "href" => v.is_string(),
+        "notes" => v.as_object().is_some_and(|obj| {
+            obj.iter().all(|(k, val)| {
+                matches!(k.as_str(), "plain" | "realHTML")
+                    && val.as_object().is_some_and(|inner| {
+                        inner.len() == 1 && inner.get("content").is_some_and(Value::is_string)
+                    })
+            })
+        }),
+        "image" => v.as_object().is_some_and(|obj| {
+            obj.get("src")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+                && obj.keys().all(|k| matches!(k.as_str(), "src" | "type"))
+                && obj.get("type").is_none_or(|t| t.as_str() == Some("image"))
+        }),
+        _ => false,
+    }
+}
+
+/// 清除范围未经原版确认。只改选中主题的独立字段，不改子树或包内资源。
+pub(super) fn keep_text_only(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let mut changed = 0usize;
+    let keys = super::topic_edit::targets(s, args)?;
+    if keys.is_empty() {
+        return Err(CommandError::BadArgs("请至少选择一个主题".into()));
+    }
+    for key in keys {
+        let owner = Owner::Topic(key);
+        refuse_attachment(s, key)?;
+        // 格式说明 02 §13，不能把公式的渲染图和公式扩展拆开。
+        if extension(s, owner, "org.xmind.ui.mathJax")?.is_some() {
+            return Err(CommandError::BadArgs("暂不支持清除含公式的主题内容".into()));
+        }
+        let mut modified = false;
+        for name in ["markers", "labels", "href", "notes", "image"] {
+            let Some(field) = field(s, owner, name) else {
+                continue;
+            };
+            if !known_content(name, field) {
+                return Err(unknown_shape(name));
+            }
+            if name == "href" && extension(s, owner, LINK_PREVIEW)?.is_some() {
+                return Err(CommandError::BadArgs(
+                    "链接含预览数据，请先单独处理链接".into(),
+                ));
+            }
+            set_field(s, owner, name, None)?;
+            modified = true;
+        }
+        if modified {
+            changed += 1;
+        }
+    }
+    Ok(json!({"changed": changed}))
+}
+
 // ---- 编号 ----
 
 const NUMBERING: &str = "org.xmind.ui.numbering";

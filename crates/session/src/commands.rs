@@ -1211,6 +1211,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: elements::change_marker,
     },
     CommandSpec {
+        id: "edit.keepTextOnly",
+        title: "只保留文本，清除选中主题的标记、标签、链接、笔记和图片，保留标题、样式、子主题和资源。附件或不支持的数据会拒绝整批修改，返回 changed 修改数",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "主题 ID 或同一画布内不重复的 ID 数组，整批一次撤销",
+        )],
+        run: elements::keep_text_only,
+    },
+    CommandSpec {
         id: "edit.removeMarker",
         title: "移除标记",
         effect: Effect::Edit,

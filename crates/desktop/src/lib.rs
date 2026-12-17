@@ -73,6 +73,7 @@ pub enum Action {
     Paste,
     CopyStyle,
     PasteStyle,
+    KeepTextOnly,
     UpdateSameLevel,
     UpdateSameType,
     UpdateSubtopics,
@@ -990,7 +991,12 @@ impl App {
         }
         if matches!(
             action,
-            Action::PrevTab | Action::NextTab | Action::Cut | Action::Copy | Action::Paste
+            Action::PrevTab
+                | Action::NextTab
+                | Action::Cut
+                | Action::Copy
+                | Action::Paste
+                | Action::KeepTextOnly
         ) && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
             return;
@@ -1117,11 +1123,13 @@ impl App {
                     }
                 }
             }
-            Action::PasteStyle => {
-                if !self.multiple.is_empty() {
-                    self.run("edit.pasteStyle", json!({"topic":self.multiple_ids()}));
-                } else if let Some(id) = self.selected_id() {
-                    self.run("edit.pasteStyle", json!({"topic":id}));
+            Action::PasteStyle | Action::KeepTextOnly => {
+                if let Some(command) = action.command() {
+                    if !self.multiple.is_empty() {
+                        self.run(command, json!({"topic":self.multiple_ids()}));
+                    } else if let Some(id) = self.selected_id() {
+                        self.run(command, json!({"topic":id}));
+                    }
                 }
             }
             Action::MoveUp
@@ -1799,6 +1807,10 @@ impl App {
         for (shortcut, action, while_typing) in global {
             // 在输入框里，撤销、删除这类键交给输入框自己处理。
             if typing && !while_typing {
+                // 避免 ⇧⌘- 落到允许在输入中执行的 ⌘-，触发缩小并提交标题。
+                if action == Action::KeepTextOnly {
+                    ctx.input_mut(|i| i.consume_shortcut(&shortcut));
+                }
                 continue;
             }
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {

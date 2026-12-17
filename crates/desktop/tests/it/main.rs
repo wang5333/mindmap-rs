@@ -3625,3 +3625,77 @@ fn desktop_cut_shortcut_then_undo_keeps_subtree_for_paste() {
     h.run();
     assert_eq!(children_of(&h, "B"), ["A"]);
 }
+
+#[test]
+fn desktop_keep_text_only_clears_labels_and_href() {
+    let mut h = harness();
+
+    // 打开含未知字段的合成文件
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/unknown-fields.xmind"),
+    ));
+    h.run();
+
+    // 选中"讲稿"主题
+    let id = id_by_title(&h, "讲稿");
+    h.state_mut().select(Some(&id));
+    h.run();
+
+    // 操作前：讲稿有 labels 与 href
+    let topic_before = doc(&h).topic(doc(&h).find(&id).unwrap()).unwrap();
+    assert!(topic_before.extra.contains_key("labels"));
+    assert!(topic_before.extra.contains_key("href"));
+    let before = doc(&h).clone();
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Minus);
+    let topic_after = doc(&h).topic(doc(&h).find(&id).unwrap()).unwrap();
+    assert!(!topic_after.extra.contains_key("labels"));
+    assert!(!topic_after.extra.contains_key("href"));
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert!(doc(&h).content_eq(&before));
+    // 讲稿在折叠分支下，改在可见且有标记的父主题上验证编辑焦点。
+    let visible = id_by_title(&h, "内容");
+    h.state_mut().select(Some(&visible));
+    h.run();
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+    assert!(h.state().is_typing());
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Minus);
+    assert!(h.state().is_typing());
+    assert!(doc(&h).content_eq(&before));
+}
+
+#[test]
+fn desktop_keep_text_only_handles_multiple_topics_in_one_edit() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let ids = [id_by_title(&h, "A"), id_by_title(&h, "B")];
+    for id in &ids {
+        h.state_mut()
+            .run_for_agent(
+                "insert.marker",
+                serde_json::json!({"topic":id,"marker":"priority-1"})
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+    h.run();
+    let before = doc(&h).clone();
+    h.state_mut().perform(Action::SelectAll);
+    h.run();
+    h.state_mut().perform(Action::KeepTextOnly);
+    h.run();
+    for id in &ids {
+        assert!(
+            !doc(&h)
+                .topic(doc(&h).find(id).unwrap())
+                .unwrap()
+                .extra
+                .contains_key("markers")
+        );
+    }
+    h.state_mut().perform(Action::Undo);
+    assert!(doc(&h).content_eq(&before));
+}

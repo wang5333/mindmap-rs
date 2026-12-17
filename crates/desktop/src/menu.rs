@@ -110,6 +110,7 @@ impl Action {
             Action::Paste => "edit.paste",
             Action::CopyStyle => "edit.copyStyle",
             Action::PasteStyle => "edit.pasteStyle",
+            Action::KeepTextOnly => "edit.keepTextOnly",
             Action::UpdateSameLevel => "style.updateSameLevel",
             Action::UpdateSameType => "style.updateSameType",
             Action::UpdateSubtopics => "style.updateSubtopics",
@@ -306,6 +307,13 @@ impl App {
                         Action::PasteStyle,
                         key(mods(true, false, true), Key::V),
                         editable && self.selection_count() > 0 && self.session.has_copied_style(),
+                        false,
+                    ),
+                    entry(
+                        "只保留文本",
+                        Action::KeepTextOnly,
+                        key(mods(true, true, false), Key::Minus),
+                        editable && self.selection_count() > 0,
                         false,
                     ),
                     entry(

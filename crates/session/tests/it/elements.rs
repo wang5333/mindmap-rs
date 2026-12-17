@@ -539,3 +539,213 @@ fn floating_toolbar_does_not_offer_to_flatten_formatted_notes() {
     );
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn keep_text_only_clears_known_fields() {
+    let mut s = from_root(
+        &json!({
+            "id": "r", "class": "topic", "title": "根",
+            "children": {
+                "attached": [
+                    {
+                        "id": "b", "class": "topic", "title": "子",
+                        "markers": [{"markerId": "flag-red"}],
+                        "labels": ["标签A"],
+                        "href": "https://example.com",
+                        "notes": {"plain": {"content": "备注"}},
+                        "image": {"src": "xap:resources/img.png", "type": "image"}
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    );
+
+    let result = ok(&mut s, "edit.keepTextOnly", json!({"topic": ["r", "b"]}));
+    assert_eq!(result["changed"], 1);
+
+    // 被清字段应为 None
+    assert!(field(&s, "b", "markers").is_none());
+    assert!(field(&s, "b", "labels").is_none());
+    assert!(field(&s, "b", "href").is_none());
+    assert!(field(&s, "b", "notes").is_none());
+    assert!(field(&s, "b", "image").is_none());
+}
+
+#[test]
+fn keep_text_only_preserves_unknown_fields_and_children() {
+    let mut s = from_root(
+        &json!({
+            "id": "r", "class": "topic", "title": "根",
+            "children": {
+                "attached": [
+                    {
+                        "id": "b", "class": "topic", "title": "子",
+                        "labels": ["x"],
+                        "customField": {"nested": true},
+                        "children": {
+                            "attached": [
+                                {"id": "c", "class": "topic", "title": "孙", "labels":["子标签"]}
+                            ],
+                            "callout": [{"id":"d","title":"标注","labels":["附属标签"]}]
+                        }
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    );
+
+    ok(&mut s, "edit.keepTextOnly", json!({"topic": ["r", "b"]}));
+
+    // 未知字段保留
+    assert_eq!(field(&s, "b", "customField"), Some(json!({"nested":true})));
+    // 子主题保留
+    assert_eq!(id(&mut s, "孙"), "c");
+    assert_eq!(field(&s, "c", "labels"), Some(json!(["子标签"])));
+    assert_eq!(field(&s, "d", "labels"), Some(json!(["附属标签"])));
+    assert_eq!(id(&mut s, "子"), "b");
+}
+
+#[test]
+fn keep_text_only_no_change_no_history() {
+    let mut s = from_root(
+        &json!({
+            "id": "r", "class": "topic", "title": "根",
+            "children": {
+                "attached": [
+                    {"id": "b", "class": "topic", "title": "子"}
+                ]
+            }
+        })
+        .to_string(),
+    );
+
+    for invalid in [json!([]), json!(["r", "r"]), json!(["r", "missing"])] {
+        assert!(run(&mut s, "edit.keepTextOnly", json!({"topic":invalid})).is_err());
+    }
+    let result = ok(&mut s, "edit.keepTextOnly", json!({"topic": ["r", "b"]}));
+    assert_eq!(result["changed"], 0);
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn keep_text_only_rejects_unknown_content_and_attachments_atomically() {
+    for mut other in [
+        json!({"labels":[42]}),
+        json!({"image":{"src":"xap:resources/a.svg","future":2}}),
+        json!({"image":{"src":"xap:resources/a.svg"},"extensions":[{"provider":"org.xmind.ui.mathJax"}]}),
+        json!({"markers":[{"markerId":"flag-red","extra":1}]}),
+        json!({"notes":{"plain":{"content":"保留","extra":true}}}),
+        json!({"href":"xap:resources/file.pdf"}),
+        json!({"href":"https://example.com","extensions":[{"provider":"org.xmind.ui.linkPreview","extra":1}]}),
+    ] {
+        other["id"] = json!("b");
+        let mut s = from_root(
+            &json!({"id":"r","labels":["保留"],"children":{"attached":[other]}}).to_string(),
+        );
+        let before = s.doc().clone();
+        assert!(run(&mut s, "edit.keepTextOnly", json!({"topic":["r","b"]})).is_err());
+        assert!(s.doc().content_eq(&before));
+        assert!(!s.is_dirty());
+        assert!(!s.can_undo());
+    }
+}
+
+#[test]
+fn keep_text_only_read_only_session() {
+    let mut s = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    assert_eq!(
+        run(&mut s, "edit.keepTextOnly", json!({"topic":"r"}))
+            .unwrap_err()
+            .code(),
+        "read-only"
+    );
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn keep_text_only_real_image_preserves_resource() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmindparser-2026-clockwise-summary.xmind");
+    let mut s = Session::open(&path).unwrap();
+
+    let sticker_id = id(&mut s, "sticker1");
+    let jpeg_id = id(&mut s, "0.jpeg");
+    let note_id = id(&mut s, "note");
+
+    let sticker_img = field(&s, &sticker_id, "image").unwrap();
+    let jpeg_img = field(&s, &jpeg_id, "image").unwrap();
+    assert!(
+        sticker_img["src"]
+            .as_str()
+            .unwrap()
+            .starts_with("xap:resources/")
+    );
+    assert!(
+        jpeg_img["src"]
+            .as_str()
+            .unwrap()
+            .starts_with("xap:resources/")
+    );
+
+    let note_notes = field(&s, &note_id, "notes").unwrap();
+    assert!(note_notes["plain"]["content"].is_string());
+    assert!(note_notes["realHTML"]["content"].is_string());
+
+    let sticker_entry = sticker_img["src"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches("xap:");
+    let jpeg_entry = jpeg_img["src"].as_str().unwrap().trim_start_matches("xap:");
+
+    let sticker_bytes_before = s
+        .package()
+        .entry_bytes(sticker_entry)
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    let jpeg_bytes_before = s
+        .package()
+        .entry_bytes(jpeg_entry)
+        .unwrap()
+        .unwrap()
+        .to_vec();
+
+    let before = s.doc().clone();
+
+    let result = ok(
+        &mut s,
+        "edit.keepTextOnly",
+        json!({"topic": [sticker_id, jpeg_id, note_id]}),
+    );
+    assert_eq!(result["changed"], 3);
+
+    assert!(field(&s, &sticker_id, "image").is_none());
+    assert!(field(&s, &jpeg_id, "image").is_none());
+    assert!(field(&s, &note_id, "notes").is_none());
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+
+    ok(&mut s, "edit.redo", json!({}));
+
+    let dir = TempDir::new("keep-real");
+    let new_path = dir.path("result.xmind");
+    ok(&mut s, "file.saveAs", json!({"path": new_path}));
+    let s2 = Session::open(PathBuf::from(new_path).as_path()).unwrap();
+
+    assert!(field(&s2, &sticker_id, "image").is_none());
+    assert!(field(&s2, &jpeg_id, "image").is_none());
+
+    assert!(field(&s2, &note_id, "notes").is_none());
+    assert_eq!(
+        s2.package().entry_bytes(sticker_entry).unwrap().unwrap(),
+        sticker_bytes_before
+    );
+    assert_eq!(
+        s2.package().entry_bytes(jpeg_entry).unwrap().unwrap(),
+        jpeg_bytes_before
+    );
+}
