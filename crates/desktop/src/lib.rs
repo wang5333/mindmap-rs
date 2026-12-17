@@ -403,7 +403,16 @@ impl App {
             }
             return Ok(result);
         }
-        if id == "outline.moveToEnd" {
+        if matches!(id, "outline.moveToEnd" | "edit.moveCaretStart") {
+            if id == "edit.moveCaretStart" {
+                let result = self.session.run(id, args)?;
+                let Some(edit) = self.editing.as_mut().filter(|e| result["topic"] == e.topic)
+                else {
+                    return Err(mm_session::CommandError::BadArgs("请先编辑指定标题".into()));
+                };
+                edit.caret = result["offset"].as_u64().map(|n| n as usize);
+                return Ok(result);
+            }
             if !self.session.view().outliner || !matches!(self.session.access(), Access::Editable) {
                 return Err(mm_session::CommandError::BadArgs(
                     "请打开可编辑的大纲".into(),
@@ -1169,6 +1178,14 @@ impl App {
         // 带修饰键的快捷键取自菜单（见 menu.rs），菜单上写的和实际按的一致。
         // macOS 上挂了系统菜单时，这些键先被系统菜单接走，到不了这里；
         // 菜单项不可用时才落到这里，结果一样。
+        if let Some(edit) = &self.editing
+            && ctx.input_mut(|i| {
+                i.consume_shortcut(&Shortcut::new(Modifiers::COMMAND, Key::ArrowLeft))
+            })
+        {
+            self.run("edit.moveCaretStart", json!({"topic":edit.topic}));
+            return;
+        }
         let typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
         let mut global: Vec<(Shortcut, Action, bool)> = self
             .modifier_shortcuts()

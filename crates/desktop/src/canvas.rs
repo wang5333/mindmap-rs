@@ -723,6 +723,7 @@ impl App {
             response.request_focus();
             edit.focus = false;
         }
+        edit.apply_caret(ui.ctx(), response.id);
         let lost = response.lost_focus();
         self.editing = Some(edit);
 

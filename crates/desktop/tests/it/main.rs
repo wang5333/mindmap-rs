@@ -1395,3 +1395,15 @@ fn outline_end_appends_to_title() {
     press(&mut h, Key::Enter);
     id_by_title(&h, "中心主题追加");
 }
+
+#[test]
+fn command_left_inserts_at_title_start() {
+    let mut h = harness();
+    let r = root_id(&h);
+    h.state_mut().select(Some(&r));
+    press(&mut h, Key::F2);
+    press_with(&mut h, Modifiers::COMMAND, Key::ArrowLeft);
+    type_text(&mut h, "首");
+    press(&mut h, Key::Enter);
+    id_by_title(&h, "首中心主题");
+}

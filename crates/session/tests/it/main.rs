@@ -1126,3 +1126,15 @@ fn outline_end_counts_unicode_instead_of_bytes() {
     );
     assert_eq!(s.doc().revision(), rev);
 }
+
+#[test]
+fn caret_start_resolves_only_existing_titles() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    assert_eq!(
+        ok(&mut s, "edit.moveCaretStart", json!({"topic":r}))["offset"],
+        0
+    );
+    assert!(run(&mut s, "edit.moveCaretStart", json!({"topic":"missing"})).is_err());
+    assert!(!s.is_dirty());
+}
