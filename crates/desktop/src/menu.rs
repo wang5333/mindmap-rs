@@ -92,6 +92,7 @@ impl Action {
             Action::ExportOpml => "export.opml",
             Action::Undo => "edit.undo",
             Action::Redo => "edit.redo",
+            Action::AlignLeft => "topic.alignLeft",
             Action::AddFloating => "topic.addFloating",
             Action::AddChild => "topic.addChild",
             Action::AddSibling { .. } => "topic.addSibling",
@@ -184,6 +185,15 @@ impl App {
         let editable = matches!(self.session.access(), Access::Editable);
         let selected = self.selected_key().is_some();
         let edit_topic = editable && selected;
+        let can_align = editable
+            && !self.session.view().outliner
+            && self.multiple.len() >= 2
+            && self.multiple.iter().all(|&key| {
+                self.session
+                    .doc()
+                    .topic(key)
+                    .is_some_and(|t| matches!(t.slot(), mm_model::Slot::Aux(k) if k=="detached"))
+            });
         let several_sheets = self.session.doc().sheets().len() > 1;
         let sheet = self.sheet;
 
@@ -457,6 +467,7 @@ impl App {
                         edit_topic && self.selection_count() == 1,
                         false,
                     ),
+                    entry("自由主题居左", Action::AlignLeft, None, can_align, false),
                     entry(
                         "重设样式",
                         Action::ResetStyle,

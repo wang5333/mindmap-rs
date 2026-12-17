@@ -52,6 +52,7 @@ pub enum Action {
     ExportOpml,
     Undo,
     Redo,
+    AlignLeft,
     AddFloating,
     AddChild,
     AddSibling {
@@ -830,7 +831,12 @@ impl App {
                 | "label.highlight"
                 | "marker.highlight"
         ) {
-            return self.session.run(id, args);
+            let layout = self.layout.as_ref().filter(|_| {
+                self.layout_stamp.is_some_and(|(revision, sheet, _)| {
+                    revision == self.session.doc().revision() && sheet == self.sheet
+                })
+            });
+            return self.session.run_with_layout(id, args, layout);
         }
         if self.editing.is_some() {
             return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
@@ -1000,6 +1006,7 @@ impl App {
                 | Action::Cut
                 | Action::Copy
                 | Action::Paste
+                | Action::AlignLeft
                 | Action::KeepTextOnly
         ) && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
@@ -1132,7 +1139,7 @@ impl App {
                     }
                 }
             }
-            Action::PasteStyle | Action::KeepTextOnly => {
+            Action::AlignLeft | Action::PasteStyle | Action::KeepTextOnly => {
                 if let Some(command) = action.command() {
                     if !self.multiple.is_empty() {
                         self.run(command, json!({"topic":self.multiple_ids()}));

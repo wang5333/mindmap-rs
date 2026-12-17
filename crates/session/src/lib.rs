@@ -235,6 +235,16 @@ impl Session {
 
     /// 执行一条登记过的命令。
     pub fn run(&mut self, id: &str, args: &Args) -> Result<Value, CommandError> {
+        self.run_with_layout(id, args, None)
+    }
+
+    /// 窗口可传入当前文档版本的布局，用实际量字结果执行对齐。校验、回滚和历史共用。
+    pub fn run_with_layout(
+        &mut self,
+        id: &str,
+        args: &Args,
+        layout: Option<&mm_layout::SheetLayout>,
+    ) -> Result<Value, CommandError> {
         let spec =
             commands::find(id).ok_or_else(|| CommandError::UnknownCommand(id.to_string()))?;
         spec.check_args(args)?;
@@ -247,7 +257,12 @@ impl Session {
         // 剪切写入快照后，事务结束时的引用检查仍可能拒绝删除。
         let previous_clipboard = self.topic_clipboard.clone();
         self.txn = Some(Txn::default());
-        let result = (spec.run)(self, args);
+        let result = match (layout, commands::alignment::mode(id)) {
+            (Some(layout), Some(mode)) => {
+                commands::alignment::align(self, args, Some(layout), mode)
+            }
+            _ => (spec.run)(self, args),
+        };
         let txn = self.txn.take().unwrap_or_default();
         let result = result.and_then(|value| {
             commands::clipboard::check_removed(self, &txn.backward)?;

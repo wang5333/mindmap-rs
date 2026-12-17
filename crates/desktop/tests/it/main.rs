@@ -3841,3 +3841,57 @@ fn add_floating_context_menu_uses_blank_click_position_on_current_sheet() {
     let key = doc(&h).find(h.state().selected().unwrap()).unwrap();
     assert_eq!(doc(&h).sheet_of(key), Some(1));
 }
+
+/// 桌面窗口对齐测试辅助：创建两个不同宽高自由主题，验证对齐后 edge 一致及 undo 还原。
+fn check_window_alignment(action: Action, edge: fn(mm_layout::Rect) -> f32) {
+    let mut h = harness();
+    let title1 = "LongFloatingWindowTitle";
+    let title2 = "Short\nMultiLine";
+    h.state_mut()
+        .run_for_agent(
+            "topic.addFloating",
+            serde_json::json!({"title": title1, "x": 10.0, "y": 20.0})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    h.state_mut()
+        .run_for_agent(
+            "topic.addFloating",
+            serde_json::json!({"title": title2, "x": 200.0, "y": 150.0})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    h.run();
+    h.state_mut().perform(Action::SelectFloating);
+    h.run();
+    let before = doc(&h).clone();
+    // 菜单中存在该动作且可用
+    assert!(
+        h.state()
+            .menus()
+            .iter()
+            .flat_map(|m| m.entries())
+            .any(|e| e.action == action && e.enabled)
+    );
+    h.state_mut().perform(action);
+    h.run();
+    // 跳过根节点，取两个自由主题比较 edge 一致
+    let nodes = &h.state().layout().unwrap().nodes;
+    let floats: Vec<_> = nodes.iter().skip(1).collect();
+    assert_eq!(floats.len(), 2);
+    assert_ne!(floats[0].rect.w, floats[1].rect.w);
+    assert_ne!(floats[0].rect.h, floats[1].rect.h);
+    let e0 = edge(floats[0].rect);
+    let e1 = edge(floats[1].rect);
+    assert!((e0 - e1).abs() < 0.01);
+    // undo 还原
+    h.state_mut().perform(Action::Undo);
+    assert!(doc(&h).content_eq(&before));
+}
+
+#[test]
+fn align_left_uses_window_layout() {
+    check_window_alignment(Action::AlignLeft, |r| r.x);
+}

@@ -4,6 +4,7 @@
 //! 调用的都是同一条命令。`crates/catalog` 里的功能清单按命令 ID 对照这张表，
 //! 生成 `docs/parity-checklist.md`。
 
+pub(super) mod alignment;
 pub(crate) mod clipboard;
 mod elements;
 pub use elements::marker_groups;
@@ -1151,6 +1152,17 @@ static REGISTRY: &[CommandSpec] = &[
             opt("width", ParamKind::Index, "文本宽度；不填则回到适应文本"),
         ],
         run: topic_edit::width,
+    },
+    CommandSpec {
+        id: "topic.alignLeft",
+        title: "自由主题居左，按所选主题矩形最左边界对齐左沿，返回 changed 修改数",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "同一画布至少两个不同的自由主题 ID 组成的数组，混选拒绝，整批一次撤销",
+        )],
+        run: |s, args| alignment::align(s, args, None, alignment::Alignment::Left),
     },
     CommandSpec {
         id: "topic.resetPosition",
