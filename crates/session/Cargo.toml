@@ -10,6 +10,7 @@ publish.workspace = true
 serde_json.workspace = true
 mm-model.workspace = true
 mm-format-xmind.workspace = true
+mm-style.workspace = true
 mm-layout.workspace = true
 mm-export.workspace = true
 mm-import.workspace = true

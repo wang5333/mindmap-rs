@@ -1945,6 +1945,7 @@ dependencies = [
  "mm-import",
  "mm-layout",
  "mm-model",
+ "mm-style",
  "serde_json",
 ]
 

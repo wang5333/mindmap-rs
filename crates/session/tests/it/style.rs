@@ -771,3 +771,29 @@ fn batch_style_updates_reject_read_only_files_and_multiple_sources() {
     }
     assert!(!editable.can_undo() && !locked.can_undo());
 }
+
+#[test]
+fn test_font_size_up_session() {
+    let mut s = styled();
+    let v = ok(
+        &mut s,
+        "text.fontSize",
+        json!({"topic": "sub", "value": "12.5pt"}),
+    );
+    assert_eq!(v, json!({"value":"12.5pt"}));
+    let v = ok(&mut s, "text.fontSizeUp", json!({"topic": ["m", "sub"]}));
+    assert_eq!(v, json!({"count":2}));
+    let p = props(&s, "m");
+    assert_eq!(p["fo:font-size"], json!("19pt"));
+    assert_eq!(p["zz-unknown"], json!("1"));
+    let p = props(&s, "sub");
+    assert_eq!(p["fo:font-size"], json!("13.5pt"));
+    ok(&mut s, "edit.undo", json!({}));
+    let p = props(&s, "m");
+    assert_eq!(p, json!({"zz-unknown":"1"}));
+    assert_eq!(props(&s, "sub")["fo:font-size"], "12.5pt");
+    assert_eq!(p["zz-unknown"], json!("1"));
+    ok(&mut s, "edit.redo", json!({}));
+    let p = props(&s, "m");
+    assert_eq!(p["fo:font-size"], json!("19pt"));
+}

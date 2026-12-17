@@ -111,6 +111,7 @@ impl Action {
             Action::MoveDown => "topic.moveDown",
             Action::ToggleFold => "topic.setFolded",
             Action::ToggleFoldAll => "view.toggleFoldAll",
+            Action::FontSizeUp => "text.fontSizeUp",
             Action::Bold => "text.bold",
             Action::Italic => "text.italic",
             Action::Underline => "text.underline",
@@ -445,6 +446,13 @@ impl App {
             Menu {
                 title: "格式",
                 items: vec![
+                    entry(
+                        "加大字体",
+                        Action::FontSizeUp,
+                        key(CMD | SHIFT, Key::Period),
+                        editable && self.selection_count() > 0,
+                        false,
+                    ),
                     entry("粗体", Action::Bold, key(CMD, Key::B), edit_topic, false),
                     entry("斜体", Action::Italic, key(CMD, Key::I), edit_topic, false),
                     entry(

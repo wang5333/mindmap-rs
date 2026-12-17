@@ -4140,3 +4140,18 @@ fn test_pref_guideline_desktop() {
         .any(|e| e.action.command() == Some("pref.guideline"));
     assert!(found);
 }
+
+#[test]
+fn test_font_size_up_shortcut() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    h.run();
+    assert_eq!(own_style(&h, "A", "fo:font-size"), None);
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Period);
+    assert_eq!(own_style(&h, "A", "fo:font-size"), Some("17pt".to_string()));
+    assert_eq!(h.state().selected(), Some(a.as_str()));
+    press_with(&mut h, Modifiers::COMMAND, Key::Z);
+    assert_eq!(own_style(&h, "A", "fo:font-size"), None);
+}

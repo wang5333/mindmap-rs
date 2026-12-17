@@ -101,3 +101,7 @@
 - `topic.smartGuideline`（01 §4.1，`editor.toggleShowGuideline` 仅 C 档）本项目当前标签页默认开启。拖动时对照其他分支的同侧边和中心，屏幕距离不超过 4 个逻辑点时提示，不吸附。自由主题松手时按实际位移一次提交。原版默认值、提示阈值、吸附、作用范围和撤销粒度待复测。
 
 - `pref.guideline`（盘点 07，01 无独立实测）本项目默认关闭这项偏好，开启后在所有标签页拖动时提示，关闭后恢复各页的 `topic.smartGuideline` 开关。桌面通过本地偏好文件保存。原版默认值、开关优先级、跨标签页和重启行为待复测。
+
+- `topic.arrangeFront`、`topic.arrangeBack`、`topic.arrangeForward`、`topic.arrangeBackward` 暂缓。01 §4.1 的 moveTopicToTop/Bottom/Forward/Backward 只有 C 档。真实库中可读的三份含 detached 的样本均只有一个自由主题，未见 rootTopicZIndex。需补原版上多个重叠自由主题与中心主题、图片的操作前后存档，核对绘制、点击、重开和撤销，不能从数组顺序推定层级。
+
+- `text.fontSizeUp`（01 第二节，B 档）只对照主题数、标题、一步撤销。真实样本 xmindparser-2026-clockwise-summary.xmind 中有 pt 字号。项目按各主题当前字号分别加 1pt，多选同画布一次撤销。原版步长、边界、选区和多选行为待复测。

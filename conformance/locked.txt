@@ -13,6 +13,7 @@ edit.cut.first
 file.newTab.untitled
 moveDown.first
 select.all.default5
+text.fontSizeUp.main
 view.actualSize.reset
 view.formatPanel.style.open
 view.fullScreen.enter

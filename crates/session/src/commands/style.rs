@@ -674,3 +674,38 @@ pub(super) fn update_subtopics(s: &mut Session, args: &Args) -> Result<Value, Co
     let keys = super::selection::descendant_keys(s, key);
     apply_style(s, keys, clip)
 }
+
+pub(super) fn font_size_up(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    shift_font_size(s, args, 1.0)
+}
+
+// 原版步长待测。按同一份画布快照解析内置字号，避免多选时逐个重算整张图。
+fn shift_font_size(s: &mut Session, args: &Args, delta: f64) -> Result<Value, CommandError> {
+    let keys = targets(s, args)?;
+    let index = keys
+        .first()
+        .and_then(|&key| s.doc().sheet_of(key))
+        .ok_or_else(|| CommandError::BadArgs("没有选中主题".into()))?;
+    let styles = mm_style::resolve(s.doc(), index).ok_or(mm_model::ModelError::NoSuchSheet)?;
+    let prop = "fo:font-size";
+    for &key in &keys {
+        let current = match effective_style(s, key, prop)? {
+            Some(v) => length_value(&v).ok_or_else(|| bad("字号", &v))?,
+            None => f64::from(
+                styles
+                    .topic(key)
+                    .ok_or(mm_model::ModelError::NoSuchTopic)?
+                    .font_size,
+            ),
+        };
+        let next = current + delta;
+        let valid = |size: f32| size.is_finite() && size > 0.0;
+        if !valid(current as f32) || !valid(next as f32) || next as f32 == current as f32 {
+            return Err(CommandError::BadArgs(
+                "字号须为正数且调整后有实际变化".into(),
+            ));
+        }
+        set_style(s, Owner::Topic(key), prop, Some(format!("{next}pt")))?;
+    }
+    Ok(json!({"count":keys.len()}))
+}
