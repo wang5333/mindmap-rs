@@ -121,3 +121,16 @@ impl Session {
             .unwrap_or("auto")
     }
 }
+
+impl Session {
+    pub(crate) const FLOATING_MODES: [&'static str; 3] = ["always", "reclick", "never"];
+
+    pub fn floating_toolbar_mode(&self) -> &str {
+        self.prefs
+            .data
+            .get("floatingToolbar")
+            .and_then(Value::as_str)
+            .filter(|m| Self::FLOATING_MODES.contains(m))
+            .unwrap_or("always")
+    }
+}

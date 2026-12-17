@@ -3271,3 +3271,67 @@ fn floating_toolbar_marker_style_note_undo_cancel() {
             .contains_key("notes")
     );
 }
+
+#[test]
+fn floating_toolbar_desktop() {
+    let mut h = harness();
+
+    // 打开设置菜单，点击"浮动工具栏"
+    h.get_by_label("浮动工具栏").click();
+    h.run();
+
+    // 切换到"再次点击"模式
+    h.get_by_label("再次点击").click();
+    h.run();
+    assert_eq!(h.state().session().floating_toolbar_mode(), "reclick");
+
+    // 首次点击中心主题 → 浮动条必须隐藏
+    let p = center_of(&h, "中心主题");
+    click_at(&mut h, p);
+    assert!(h.query_by_label("快捷样式").is_none());
+
+    // 间隔 40 帧后再次点击同一位置 → 浮动条出现
+    for _ in 0..40 {
+        h.step();
+    }
+    click_at(&mut h, p);
+    assert!(h.query_by_label("快捷样式").is_some());
+
+    // 点击空白区域 → 浮动条隐藏
+    click_at(&mut h, Pos2::new(40., 120.));
+    assert!(h.query_by_label("快捷样式").is_none());
+
+    for _ in 0..40 {
+        h.step();
+    }
+    for pressed in [true, false, true, false] {
+        pointer(&mut h, p, pressed);
+        h.step();
+    }
+    h.run();
+    assert!(h.state().is_editing());
+    assert!(h.query_by_label("快捷样式").is_none());
+    press(&mut h, Key::Escape);
+    assert!(h.query_by_label("快捷样式").is_none());
+
+    // 菜单切到"从不"：点 p 两次（间隔 40 帧）始终隐藏，但选中态保留
+    h.get_by_label("浮动工具栏").click();
+    h.run();
+    h.get_by_label("从不").click();
+    h.run();
+
+    click_at(&mut h, p);
+    for _ in 0..40 {
+        h.step();
+    }
+    click_at(&mut h, p);
+    assert!(h.query_by_label("快捷样式").is_none());
+    assert!(h.state().selected().is_some());
+
+    // 菜单切到"始终"：立即显示
+    h.get_by_label("浮动工具栏").click();
+    h.run();
+    h.get_by_label("始终").click();
+    h.run();
+    assert!(h.query_by_label("快捷样式").is_some());
+}

@@ -43,6 +43,23 @@ fn draw(p: &egui::Painter, c: egui::Pos2, s: egui::Stroke, a: &Action) {
 }
 
 impl App {
+    fn floating_toolbar_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("浮动工具栏", |ui| {
+            let current = self.session.floating_toolbar_mode();
+            for &(mode, label) in &[
+                ("always", "始终"),
+                ("reclick", "再次点击"),
+                ("never", "从不"),
+            ] {
+                let selected = current == mode;
+                if ui.selectable_label(selected, label).clicked() {
+                    self.run("pref.floatingToolbar", json!({"mode": mode}));
+                    ui.close();
+                    break;
+                }
+            }
+        });
+    }
     fn appearance_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("外观", |ui| {
             let modes: [(&str, &str); 3] =
@@ -120,6 +137,7 @@ impl App {
                 }
             }
             self.appearance_menu(ui);
+            self.floating_toolbar_menu(ui);
         });
     }
 }

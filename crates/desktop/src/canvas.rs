@@ -213,7 +213,14 @@ impl App {
                     self.run("topic.setFolded", json!({ "topic": id }));
                 }
             } else {
-                self.select_one(hit.and_then(|index| self.id_of(layout.nodes[index].topic)));
+                let next = hit.and_then(|index| self.id_of(layout.nodes[index].topic));
+                let reclicked = self.session.floating_toolbar_mode() == "reclick"
+                    && response.clicked()
+                    && !response.double_clicked()
+                    && next.is_some()
+                    && self.selected() == next.as_deref();
+                self.select_one(next);
+                self.toolbar_reclicked = reclicked;
             }
         }
         if response.double_clicked()
@@ -415,6 +422,11 @@ impl App {
     }
 
     fn floating_toolbar(&mut self, ui: &mut egui::Ui, layout: &SheetLayout, area: Rect) {
+        let mode = self.session.floating_toolbar_mode();
+        if mode == "never" || (mode == "reclick" && !self.toolbar_reclicked) {
+            return;
+        }
+
         if self.selection_count() != 1
             || self.editing.is_some()
             || self.drag.is_some()

@@ -246,6 +246,7 @@ pub struct App {
     // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
     outline_range: Option<(String, String)>,
     editing: Option<Editing>,
+    toolbar_reclicked: bool,
     note_draft: Option<(String, String, bool)>,
     layout: Option<SheetLayout>,
     /// 布局是按哪一版文档算的；`None` 表示要重算。
@@ -307,6 +308,7 @@ impl App {
             canvas_focus: None,
             outline_range: None,
             editing: None,
+            toolbar_reclicked: false,
             note_draft: None,
             layout: None,
             layout_stamp: None,
@@ -352,6 +354,7 @@ impl App {
         self.multiple.clear();
         self.canvas_focus = None;
         self.outline_range = None;
+        self.toolbar_reclicked = false;
         self.selected = id;
     }
     pub fn selection_count(&self) -> usize {
@@ -470,6 +473,11 @@ impl App {
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
         if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
+        }
+        if id == "pref.floatingToolbar" {
+            let result = self.session.run(id, args)?;
+            self.toolbar_reclicked = false;
+            return Ok(result);
         }
         if id == "topic.floatingToolbar" {
             if let Access::ReadOnly(reason) = self.session.access() {
@@ -2445,6 +2453,7 @@ impl App {
     fn restore_tab(&mut self, new: usize) {
         let page = std::mem::take(&mut self.tabs[new]);
         self.sheet = page.sheet;
+        self.toolbar_reclicked = false;
         self.selected = page.selected;
         self.multiple = page.multiple;
         self.canvas_focus = page.canvas_focus;

@@ -2717,3 +2717,40 @@ mod floating_toolbar_tests {
         assert!(r.is_err());
     }
 }
+
+#[test]
+fn floating_toolbar_modes() {
+    let mut s = Session::blank_seeded(7);
+    // 默认回退 always
+    assert_eq!(s.floating_toolbar_mode(), "always");
+
+    // 三种合法值均可设置并通过 doc.stats 查询
+    for mode in ["always", "reclick", "never"] {
+        let v = ok(&mut s, "pref.floatingToolbar", json!({"mode": mode}));
+        assert_eq!(v["mode"], mode);
+        assert_eq!(s.floating_toolbar_mode(), mode);
+        assert_eq!(ok(&mut s, "doc.stats", json!({}))["floatingToolbar"], mode);
+    }
+
+    // 非法值拒绝，保留上次状态
+    let before = s.floating_toolbar_mode().to_owned();
+    let err = run(&mut s, "pref.floatingToolbar", json!({"mode": "bad"}));
+    assert!(err.is_err());
+    assert_eq!(s.floating_toolbar_mode(), before);
+    assert!(!s.is_dirty());
+
+    // 跨重启：序列化后重新加载
+    let dir = TempDir::new("float-pref");
+    let path = dir.0.join("prefs.json");
+    s.load_preferences(path.clone()).unwrap();
+    ok(&mut s, "pref.floatingToolbar", json!({"mode":before}));
+    let mut s2 = Session::blank_seeded(7);
+    s2.load_preferences(path.clone()).unwrap();
+    assert_eq!(s2.floating_toolbar_mode(), before);
+
+    // 非法文件值回退 always
+    std::fs::write(&path, r#"{"floatingToolbar":"xyz"}"#).unwrap();
+    let mut s3 = Session::blank_seeded(7);
+    s3.load_preferences(path).unwrap();
+    assert_eq!(s3.floating_toolbar_mode(), "always");
+}
