@@ -8,7 +8,7 @@ mod elements;
 mod fields;
 mod find_replace;
 mod resources;
-pub use resources::attachment_entry;
+pub use resources::{attachment_entry, topic_image_entry};
 mod sheet_fields;
 mod structure;
 mod style;
@@ -240,6 +240,17 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: resources::save_attachment,
+    },
+    CommandSpec {
+        id: "export.saveTopicImage",
+        title: "将指定主题的包内原图另存到本地，保留原格式，不下载外链，不导出公式预览",
+        effect: Effect::File,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "输出文件路径，扩展名应与原图相同"),
+            OVERWRITE,
+        ],
+        run: resources::save_topic_image,
     },
     CommandSpec {
         id: "file.export.svg",

@@ -1053,3 +1053,36 @@ fn save_attachment_from_desktop_includes_empty_files() {
     assert_eq!(std::fs::read(path).unwrap(), b"");
     assert!(!app.session().is_dirty());
 }
+
+#[test]
+fn save_topic_image_from_desktop_keeps_original_png() {
+    let session = attachment_sample();
+    let id = "a5ffd21b-2fda-4dd4-8a64-6490a9aaa46d";
+    let doc = session.doc();
+    let name = doc.topic(doc.find(id).unwrap()).unwrap().extra["image"]["src"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("xap:")
+        .unwrap();
+    let original = session.package().entry_bytes(name).unwrap().unwrap();
+    assert!(original.starts_with(b"\x89PNG"));
+    let path = std::env::temp_dir().join(format!(
+        "mm-image-{}-{}.png",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut app = App::new(
+        session,
+        Box::new(FakeDialogs {
+            save: Some(path.clone()),
+            ..Default::default()
+        }),
+    );
+    app.select(Some(id));
+    app.perform(Action::SaveTopicImage);
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    assert!(!app.session().is_dirty());
+}

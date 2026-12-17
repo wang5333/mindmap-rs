@@ -80,6 +80,7 @@ impl Action {
             Action::Save => "file.save",
             Action::SaveAs => "file.saveAs",
             Action::SaveAttachment => "export.saveAttachment",
+            Action::SaveTopicImage => "export.saveTopicImage",
             Action::ExportSvg => "file.export.svg",
             Action::ExportMarkdown => "export.markdown",
             Action::ExportOpml => "export.opml",
@@ -178,6 +179,17 @@ impl App {
                             && self
                                 .selected_topic()
                                 .and_then(mm_session::commands::attachment_entry)
+                                .is_some(),
+                        false,
+                    ),
+                    entry(
+                        "另存主题图片…",
+                        Action::SaveTopicImage,
+                        None,
+                        editable
+                            && self
+                                .selected_topic()
+                                .and_then(mm_session::commands::topic_image_entry)
                                 .is_some(),
                         false,
                     ),

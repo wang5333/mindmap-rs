@@ -292,6 +292,16 @@ impl App {
             let mut chosen = None;
             let has = self.selected.is_some();
             self.highlight_controls(ui);
+            if editable
+                && self
+                    .selected_topic()
+                    .and_then(mm_session::commands::topic_image_entry)
+                    .is_some()
+                && ui.button("另存主题图片…").clicked()
+            {
+                chosen = Some(Action::SaveTopicImage);
+                ui.close();
+            }
             for (label, enabled, action) in [
                 ("定位中心主题", true, Action::GoToCentral),
                 ("插入子主题", editable, Action::AddChild),

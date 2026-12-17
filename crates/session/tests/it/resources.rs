@@ -69,3 +69,27 @@ fn save_attachment_rejects_links_and_missing_resources_before_writing() {
         assert!(!PathBuf::from(&path).exists());
     }
 }
+
+#[test]
+fn save_topic_image_uses_src_only_and_never_follows_external_urls() {
+    let dir = TempDir::new("topic-image");
+    let cmd = "export.saveTopicImage";
+    let path = dir.path("image.bin");
+    for image in [
+        json!({"src":"https://example.org/a.png"}),
+        json!({"src":"xap:resources/data.bin","isMathJaxImage":true}),
+        json!({"src":"xap:content.json"}),
+        Value::Null,
+    ] {
+        let mut s=Session::from_bytes(resource_package(&json!([{"id":"s","rootTopic":{"id":"r","href":"xap:resources/data.bin","image":image}}]).to_string())).unwrap();
+        assert!(run(&mut s, cmd, json!({"topic":"r","path":path})).is_err());
+        assert!(!PathBuf::from(&path).exists());
+    }
+    let mut s=Session::from_bytes(resource_package(r#"[{"id":"s","rootTopic":{"id":"r","href":"xap:resources/other","image":{"src":"xap:resources/data.bin","width":2}}}]"#)).unwrap();
+    assert_eq!(
+        ok(&mut s, cmd, json!({"topic":"r","path":path}))["entry"],
+        "resources/data.bin"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"\0\xff\n");
+    assert!(!s.is_dirty() && !s.can_undo());
+}

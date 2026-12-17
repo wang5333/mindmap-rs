@@ -59,3 +59,15 @@ fn export(
     store::write_atomic(path, &bytes)?;
     Ok(json!({"path":path.display().to_string(),"entry":name,"bytes":bytes.len()}))
 }
+
+pub fn topic_image_entry(topic: &Topic) -> Option<&str> {
+    let image = topic.extra.get("image")?;
+    if image.get("isMathJaxImage").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    resource_entry(image.get("src")?.as_str()?)
+}
+
+pub(super) fn save_topic_image(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    export(session, args, topic_image_entry, "图片")
+}
