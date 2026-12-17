@@ -12,6 +12,7 @@ mod measure;
 mod menu;
 #[cfg(target_os = "macos")]
 pub mod native_menu;
+mod outliner;
 mod panel;
 mod search;
 use search::Search;
@@ -77,6 +78,7 @@ pub enum Action {
     ToggleNotes,
     ToggleTags,
     MapPanel,
+    Outliner,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -691,6 +693,9 @@ impl App {
             Action::MapPanel => {
                 self.run("view.formatPanel.map", json!({}));
             }
+            Action::Outliner => {
+                self.run("view.outliner", json!({}));
+            }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
@@ -1061,7 +1066,13 @@ impl App {
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.canvas(ui));
+            .show(ui, |ui| {
+                if self.session.view().outliner {
+                    self.outliner(ui);
+                } else {
+                    self.canvas(ui);
+                }
+            });
 
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
@@ -1127,7 +1138,11 @@ impl App {
             (Key::ArrowRight, canvas::Direction::Right),
         ] {
             if ctx.input_mut(|i| i.consume_key(none, key)) {
-                self.navigate(direction);
+                if self.session.view().outliner && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                    self.outline_step(key == Key::ArrowDown);
+                } else {
+                    self.navigate(direction);
+                }
             }
         }
         if ctx.input_mut(|i| i.consume_key(none, Key::Escape)) {

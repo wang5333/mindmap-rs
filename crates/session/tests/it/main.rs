@@ -1012,3 +1012,13 @@ fn canvas_panel_replaces_style_without_hiding_another_tab() {
     assert_eq!(s.view().format_panel, None);
     assert!(!s.can_undo());
 }
+
+#[test]
+fn entering_outline_twice_preserves_mode_and_document() {
+    let mut s = Session::blank();
+    for _ in 0..2 {
+        ok(&mut s, "view.outliner", json!({}));
+    }
+    assert!(s.view().outliner);
+    assert!(!s.can_undo() && !s.is_dirty());
+}

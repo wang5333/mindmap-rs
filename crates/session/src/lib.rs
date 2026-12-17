@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 pub struct ViewState {
     pub note_filter: String,
     pub format_panel: Option<&'static str>,
+    pub outliner: bool,
     pub navigation: Option<&'static str>,
     pub status_bar: bool,
     pub sheet_bar: bool,
@@ -35,6 +36,7 @@ impl Default for ViewState {
         Self {
             note_filter: String::new(),
             format_panel: Some("style"),
+            outliner: false,
             navigation: None,
             status_bar: true,
             sheet_bar: true,

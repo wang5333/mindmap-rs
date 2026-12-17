@@ -206,6 +206,20 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.outliner",
+        title: "进入大纲视图，传 enabled=false 可退出",
+        effect: Effect::View,
+        params: &[opt(
+            "enabled",
+            ParamKind::Bool,
+            "默认进入大纲，false 返回画布",
+        )],
+        run: |s, args| {
+            s.view.outliner = flag(args, "enabled").unwrap_or(true);
+            Ok(json!({"outliner":s.view.outliner}))
+        },
+    },
+    CommandSpec {
         id: "view.formatPanel.map",
         title: "显示或隐藏当前画布的格式面板，不改变主题选区",
         effect: Effect::View,
@@ -1740,6 +1754,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "readable": session.is_readable(),
         "zoom": session.zoom,
         "navigation": session.view.navigation,
+        "outliner":session.view.outliner,
         "formatPanel": session.view.format_panel,
         "visibleTags": (session.view.navigation==Some("markers")).then(||session.tag_rows().len()),
         "visibleNotes": (session.view.navigation==Some("notes")).then(||session.note_rows().len()),

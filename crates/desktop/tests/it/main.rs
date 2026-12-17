@@ -1297,3 +1297,21 @@ fn map_panel_keeps_selection_and_edits_sheet() {
     h.run();
     assert!(!h.state().panel_open());
 }
+
+#[test]
+fn outline_uses_tree_order_and_edits_title() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("A").click();
+    h.run();
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "A1").as_str()));
+    type_text(&mut h, "改名");
+    press(&mut h, Key::Enter);
+    id_by_title(&h, "改名");
+    h.get_by_label("返回画布").click();
+    h.run();
+    assert!(!h.state().session().view().outliner);
+}

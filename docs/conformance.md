@@ -8,10 +8,10 @@
 
 | 结果 | 用例数 | 含义 |
 |---|---:|---|
-| 一致 | 18 | 步骤都能执行，预期全部成立 |
+| 一致 | 19 | 步骤都能执行，预期全部成立 |
 | 不一致 | 0 | 命令都在，结果和原版记录不同，或命令拒绝执行 |
 | 未接通 | 3 | 用到的命令还没有登记 |
-| 合计 | 21 | 其中 18 个已锁定，退步会让总检查失败 |
+| 合计 | 22 | 其中 19 个已锁定，退步会让总检查失败 |
 
 可信度一栏：A 是命令前后文档差分得出的；B 是冒烟测试看到的（只知道主题数、标题、撤销）；D 是界面探针；「量」是直接量到的数值。来源一栏指向实测记录里的章节。
 
@@ -56,3 +56,4 @@
 | `view.navPanel.notes.empty` | 空文档打开笔记导航后没有笔记 | `workbench.toggleNoteNavigationPanel` | D | 一致（已锁定） | 备注：只核对空状态，不推断其他画布的查找范围。 | observed/01 §三 |
 | `view.navPanel.markers.empty` | 打开标记与标签导航后显示空状态 | `workbench.toggleLabelAndMarkerNavigationPanel` | D | 一致（已锁定） | 备注：三个导航页签另用桌面测试核对。 | observed/01 §三 |
 | `view.formatPanel.style.open` | 展开主题样式面板 | `workbench.toggleTopicPanel` | D | 一致（已锁定） | 备注：只取颜色与形状控件出现的正向记录，未使用 toggleFormatPanel 的连续派发结果。 | observed/01 §三 |
+| `view.outliner.show` | 进入大纲视图 | `workbench.outlineMode` | D | 一致（已锁定） | 备注：仅核对出现大纲模式，标题编辑由桌面测。 | observed/01 §三 |

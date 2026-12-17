@@ -15,5 +15,6 @@ view.formatPanel.style.open
 view.navPanel.markers.empty
 view.navPanel.notes.empty
 view.navPanel.topic.open
+view.outliner.show
 view.zoomIn.step
 view.zoomOut.step
