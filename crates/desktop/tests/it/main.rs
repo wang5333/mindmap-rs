@@ -3076,3 +3076,71 @@ fn toggle_add_topic_button_hides_and_shows() {
     assert_eq!(titles(&h), ["中心主题", "分支主题 1"]);
     assert!(h.state().is_editing());
 }
+
+#[test]
+fn default_zoom_desktop() {
+    // NewTab 应用默认缩放
+    let mut h = harness();
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.0);
+
+    // 设置 150% 后新页生效
+    h.state_mut()
+        .run_for_agent(
+            "pref.defaultZoom",
+            &serde_json::from_value(serde_json::json!({"percent": 150})).unwrap(),
+        )
+        .unwrap();
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.5);
+
+    // 旧页不受影响
+    h.state_mut().perform(Action::PrevTab);
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.0);
+
+    // ZoomIn 正常
+    h.state_mut().perform(Action::ZoomIn);
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.2);
+    h.state_mut().perform(Action::NextTab);
+    assert_eq!(h.state().view().zoom, 1.5);
+    h.state_mut().perform(Action::PrevTab);
+    assert_eq!(h.state().view().zoom, 1.2);
+    h.state_mut().perform(Action::New);
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.5);
+    h.state_mut().perform(Action::ZoomReset);
+    h.state_mut()
+        .run_for_agent("file.new", &Default::default())
+        .unwrap();
+    assert_eq!(h.state().view().zoom, 1.5);
+
+    // OpenPath 应用默认缩放
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    let mut h2 = harness();
+    h2.state_mut()
+        .run_for_agent(
+            "pref.defaultZoom",
+            &serde_json::from_value(serde_json::json!({"percent": 200})).unwrap(),
+        )
+        .unwrap();
+    h2.state_mut().perform(Action::OpenPath(fixture));
+    h2.run();
+    assert_eq!(h2.state().view().zoom, 2.0);
+}
+#[test]
+fn default_zoom_menu_affects_future_tabs_only() {
+    let mut h = harness();
+    for label in ["比例", "默认缩放", "默认 80%"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    assert_eq!(h.state().view().zoom, 1.0);
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    assert_eq!(h.state().view().zoom, 0.8);
+}

@@ -2470,3 +2470,69 @@ mod button_preferences {
         assert!(result.is_err());
     }
 }
+
+#[test]
+fn default_zoom_set_apply_and_tab_switch() {
+    let zooms = [50usize, 80, 100, 120, 150, 200, 300];
+    for &z in &zooms {
+        let mut s = Session::blank();
+        assert_eq!(s.default_zoom(), 100);
+        ok(&mut s, "pref.defaultZoom", json!({"percent": z}));
+        assert_eq!(s.default_zoom(), z);
+        assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], json!(1.0),);
+        ok(&mut s, "file.newTab", json!({}));
+        assert_eq!(
+            ok(&mut s, "doc.stats", json!({}))["zoom"],
+            json!(z as f64 / 100.0),
+        );
+        ok(&mut s, "window.prevTab", json!({}));
+        assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], json!(1.0),);
+        assert!(!s.is_dirty());
+    }
+}
+
+#[test]
+fn default_zoom_invalid_and_missing_keep_previous() {
+    let mut s = Session::blank();
+    ok(&mut s, "pref.defaultZoom", json!({"percent": 150}));
+    assert_eq!(s.default_zoom(), 150);
+    for args in [
+        json!({}),
+        json!({"percent":125}),
+        json!({"percent":999}),
+        json!({"percent":"100"}),
+        json!({"percent":100.5}),
+    ] {
+        assert!(run(&mut s, "pref.defaultZoom", args).is_err());
+        assert_eq!(s.default_zoom(), 150);
+        assert!(!s.is_dirty());
+    }
+}
+
+#[test]
+fn default_zoom_persist_reload_and_fixture() {
+    let dir = TempDir::new("zoom");
+    let path = dir.0.join("prefs.json");
+    let mut s = Session::blank();
+    s.load_preferences(path.clone()).unwrap();
+    ok(&mut s, "pref.addTopicButton", json!({"enabled": false}));
+    ok(&mut s, "pref.defaultZoom", json!({"percent": 150}));
+    let mut s2 = Session::blank();
+    s2.load_preferences(path.clone()).unwrap();
+    assert!(!s2.add_topic_button());
+    assert_eq!(s2.default_zoom(), 150);
+    let stats = ok(&mut s2, "doc.stats", json!({}));
+    assert_eq!(stats["defaultZoom"], 150);
+    assert_eq!(stats["zoom"], 1.5);
+    ok(&mut s2, "view.actualSize", json!({}));
+    ok(&mut s2, "file.new", json!({}));
+    assert_eq!(ok(&mut s2, "doc.stats", json!({}))["zoom"], 1.5,);
+    ok(&mut s2, "view.actualSize", json!({}));
+    ok(
+        &mut s2,
+        "file.open",
+        json!({"path": fixture("unknown-fields.xmind")}),
+    );
+    assert_eq!(ok(&mut s2, "doc.stats", json!({}))["zoom"], 1.5);
+    assert!(!s2.is_dirty());
+}

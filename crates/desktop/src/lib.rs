@@ -291,12 +291,16 @@ impl Default for App {
 
 impl App {
     pub fn new(session: Session, dialogs: Box<dyn Dialogs>) -> Self {
+        let zoom = session.zoom();
         Self {
             tabs: Vec::new(),
             session,
             dialogs,
             sheet: 0,
-            view: View::default(),
+            view: View {
+                zoom,
+                ..Default::default()
+            },
             selected: None,
             multiple: Default::default(),
             canvas_focus: None,
@@ -333,6 +337,8 @@ impl App {
     pub fn load_preferences(&mut self, path: PathBuf) {
         if let Err(error) = self.session.load_preferences(path) {
             self.status = Some(format!("读取偏好设置失败：{error}"));
+        } else {
+            self.view.set_zoom(self.session.zoom(), None);
         }
     }
 
@@ -834,7 +840,10 @@ impl App {
         self.search = None;
         self.rename = None;
         self.center_root = true;
-        self.view = View::default();
+        self.view = View {
+            zoom: self.session.zoom(),
+            ..Default::default()
+        };
     }
 
     fn start_edit(&mut self, id: &str, replace_with: Option<&str>) {
@@ -1442,14 +1451,7 @@ impl App {
         }
         let result = self.run_window(id, args)?;
         if matches!(id, "file.new" | "file.open") {
-            // 换了文档：之前的选中项、编辑框、视图都不再适用。
-            self.epoch += 1;
-            self.layout_stamp = None;
-            self.search = None;
-            self.select_one(None);
-            self.editing = None;
-            self.sheet = 0;
-            self.center_root = true;
+            self.document_replaced();
         }
         self.status = Some(format!("AI Agent 执行了：{id}"));
         Ok(result)
@@ -1842,6 +1844,19 @@ impl App {
                 let mut percent = (self.view.zoom * 100.0).round() as u32;
                 let previous = percent;
                 ui.menu_button("比例", |ui| {
+                    ui.menu_button("默认缩放", |ui| {
+                        let current = self.session.default_zoom();
+                        for pct in Session::DEFAULT_ZOOMS {
+                            if ui
+                                .selectable_label(current == pct, format!("默认 {pct}%"))
+                                .clicked()
+                            {
+                                self.run("pref.defaultZoom", json!({"percent":pct}));
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.separator();
                     for value in [25, 50, 80, 100, 120, 150, 200, 300, 400] {
                         if ui
                             .selectable_value(&mut percent, value, format!("{value}%"))
@@ -2170,8 +2185,13 @@ impl App {
         let new = self.session.tab_index();
 
         if old != new {
+            let zoom = self.session.zoom();
             self.tabs
                 .resize_with(self.session.tabs().count(), || TabUi {
+                    view: View {
+                        zoom,
+                        ..Default::default()
+                    },
                     center_root: true,
                     ..Default::default()
                 });

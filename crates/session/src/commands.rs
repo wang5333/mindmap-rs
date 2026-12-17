@@ -1719,6 +1719,25 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_fields::move_sheet,
     },
     CommandSpec {
+        id: "pref.defaultZoom",
+        title: "设置新建和打开文档的默认缩放，已有标签页保持原比例。桌面重启保留，独立会话仅本次有效",
+        effect: Effect::View,
+        params: &[req(
+            "percent",
+            ParamKind::Index,
+            "全部档位：50 80 100 120 150 200 300",
+        )],
+        run: |s, args| {
+            let percent = index(args, "percent")
+                .filter(|v| Session::DEFAULT_ZOOMS.contains(v))
+                .ok_or_else(|| {
+                    CommandError::BadArgs("percent 须为档位之一：50 80 100 120 150 200 300".into())
+                })?;
+            s.set_preference("defaultZoom", json!(percent))?;
+            Ok(json!({"percent": percent}))
+        },
+    },
+    CommandSpec {
         id: "pref.addTopicButton",
         title: "控制选中主题旁的加号，省略 enabled 则切换。桌面跨页保存，独立会话仅本次有效",
         effect: Effect::View,
@@ -2246,6 +2265,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "navigation": session.view.navigation,
         "outliner":session.view.outliner,
         "overview":session.view.overview,
+        "defaultZoom":session.default_zoom(),
         "addTopicButton":session.add_topic_button(),
         "formatPanel": session.view.format_panel,
         "visibleTags": (session.view.navigation==Some("markers")).then(||session.tag_rows().len()),

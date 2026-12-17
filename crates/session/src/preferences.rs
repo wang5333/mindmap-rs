@@ -43,6 +43,7 @@ impl Session {
         let data = read(&path);
         self.prefs.path = Some(path);
         self.prefs.data = data?;
+        self.apply_default_zoom();
         Ok(())
     }
 
@@ -82,5 +83,24 @@ impl Session {
 
         self.prefs.data = new_map;
         Ok(())
+    }
+}
+
+impl Session {
+    pub const DEFAULT_ZOOMS: [usize; 7] = [50, 80, 100, 120, 150, 200, 300];
+
+    pub fn default_zoom(&self) -> usize {
+        self.prefs
+            .data
+            .get("defaultZoom")
+            .and_then(Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .filter(|v| Self::DEFAULT_ZOOMS.contains(v))
+            .unwrap_or(100)
+    }
+
+    pub(crate) fn apply_default_zoom(&mut self) {
+        let z = self.default_zoom();
+        self.zoom = z as f64 / 100.0;
     }
 }

@@ -167,6 +167,10 @@ impl Session {
         self.view.minimized = minimized;
     }
 
+    pub fn zoom(&self) -> f32 {
+        self.zoom as f32
+    }
+
     pub fn view(&self) -> &ViewState {
         &self.view
     }
@@ -421,6 +425,7 @@ impl Session {
         let tabs = self.take_tabs(Session::blank());
         self.active = tabs.len();
         self.inactive = tabs;
+        self.apply_default_zoom();
     }
 
     pub(crate) fn activate_tab(&mut self, index: usize) -> Result<(), CommandError> {
@@ -448,6 +453,7 @@ impl Session {
         let old_active = self.active;
         *self = self.inherit_window_settings(other);
         self.inactive = old_inactive;
+        self.apply_default_zoom();
         self.active = old_active;
     }
 
