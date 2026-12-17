@@ -44,6 +44,7 @@ fn code(key: egui::Key) -> Option<Code> {
         K::M => Code::KeyM,
         K::N => Code::KeyN,
         K::O => Code::KeyO,
+        K::Q => Code::KeyQ,
         K::R => Code::KeyR,
         K::S => Code::KeyS,
         K::U => Code::KeyU,
@@ -113,12 +114,6 @@ impl NativeMenu {
             version: Some(env!("CARGO_PKG_VERSION").into()),
             ..Default::default()
         };
-        let quit = MenuItem::with_id(
-            MenuId::new("quit"),
-            "退出 Mindmap",
-            true,
-            Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
-        );
         app_menu.append_items(&[
             &PredefinedMenuItem::about(Some("关于 Mindmap"), Some(about)),
             &PredefinedMenuItem::separator(),
@@ -128,7 +123,6 @@ impl NativeMenu {
             &PredefinedMenuItem::hide_others(Some("隐藏其他")),
             &PredefinedMenuItem::show_all(Some("全部显示")),
             &PredefinedMenuItem::separator(),
-            &quit,
         ])?;
         menu.append(&app_menu)?;
 
@@ -155,11 +149,11 @@ impl NativeMenu {
                         let id = format!("{m}.{i}");
                         let native =
                             MenuItem::with_id(MenuId::new(&id), label, entry.enabled, accel);
-                        // 沿用系统的窗口菜单，动作仍由统一的命令入口处理。
-                        if matches!(entry.action, Action::Minimize) {
-                            window.append(&native)?;
-                        } else {
-                            submenu.append(&native)?;
+                        // 保留系统菜单位置，动作仍由统一的命令入口处理。
+                        match entry.action {
+                            Action::Minimize => window.append(&native)?,
+                            Action::Quit => app_menu.append(&native)?,
+                            _ => submenu.append(&native)?,
                         }
                         entries.push(Slot {
                             id,
@@ -199,10 +193,6 @@ impl NativeMenu {
     pub fn take_actions(&self) -> Vec<Action> {
         let mut actions = Vec::new();
         while let Ok(id) = self.events.try_recv() {
-            if id.as_ref() == "quit" {
-                actions.push(Action::Quit);
-                continue;
-            }
             if let Some(slot) = self.entries.iter().find(|slot| slot.id == id.as_ref()) {
                 actions.push(slot.action.clone());
             }

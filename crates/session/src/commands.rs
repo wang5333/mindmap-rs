@@ -466,6 +466,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, args| Ok(navigation(s, args, "topic")),
     },
     CommandSpec {
+        id: "app.quit",
+        title: "请求退出连接的应用，有未保存的修改时由用户确认。无窗口时仅检查是否需要确认",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| Ok(json!({"needsConfirmation": s.is_dirty(), "quitRequested": false})),
+    },
+    CommandSpec {
         id: "window.minimize",
         title: "最小化当前窗口，无窗口时仅记录目标状态",
         effect: Effect::View,

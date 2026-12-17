@@ -1527,3 +1527,19 @@ fn minimize_is_idempotent() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn quit_session() {
+    let mut s = Session::blank();
+    let v = ok(&mut s, "app.quit", json!({}));
+    assert_eq!(v["needsConfirmation"], false);
+    assert_eq!(v["quitRequested"], false);
+    assert!(!s.is_dirty());
+    let id = root(&mut s, 0);
+    add(&mut s, &id, "甲");
+    let v = ok(&mut s, "app.quit", json!({}));
+    assert_eq!(v["needsConfirmation"], true);
+    assert_eq!(v["quitRequested"], false);
+    assert!(run(&mut s, "app.quit", json!({"discardChanges":true})).is_err());
+    assert!(s.is_dirty() && s.can_undo());
+}

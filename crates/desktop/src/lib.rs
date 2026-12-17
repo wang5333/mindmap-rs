@@ -410,6 +410,20 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
+        if self.quit {
+            return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
+        }
+        if id == "app.quit" {
+            let mut value = self.session.run(id, args)?;
+            if self.editing.is_some() || self.rename.is_some() || self.pending.is_some() {
+                return Err(mm_session::CommandError::BadArgs(
+                    "请先结束编辑或处理对话框".into(),
+                ));
+            }
+            self.guarded(Pending::Quit);
+            value["quitRequested"] = json!(self.quit);
+            return Ok(value);
+        }
         if id == "window.minimize" {
             let value = self.session.run(id, args)?;
             self.pending_minimize = self.session.view().minimized;
@@ -966,7 +980,9 @@ impl App {
             Action::Find => {
                 self.search.get_or_insert_default().focus = true;
             }
-            Action::Quit => self.guarded(Pending::Quit),
+            Action::Quit => {
+                self.run("app.quit", json!({}));
+            }
         }
     }
 
@@ -1233,6 +1249,9 @@ impl App {
 
     /// 执行 Agent 发来的命令。和菜单、快捷键走的是同一个引擎，能撤销。
     pub fn run_for_agent(&mut self, id: &str, args: &Args) -> Result<Value, mm_agent::Failure> {
+        if self.pending == Some(Pending::Quit) {
+            return Err(mm_session::CommandError::BadArgs("请等待用户确认退出".into()).into());
+        }
         let result = self.run_window(id, args)?;
         if mm_session::commands::find(id).is_some_and(|c| c.effect == mm_session::Effect::File)
             && matches!(id, "file.new" | "file.open")

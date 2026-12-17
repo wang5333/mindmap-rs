@@ -1817,3 +1817,52 @@ fn minimize_desktop_round_trip() {
         .count();
     assert_eq!(count3, 1);
 }
+
+#[test]
+fn quit_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let before = titles(&h);
+
+    let v = h
+        .state_mut()
+        .run_for_agent("app.quit", &Default::default())
+        .unwrap();
+    assert_eq!(v["needsConfirmation"], true);
+    assert_eq!(v["quitRequested"], false);
+    assert!(
+        h.state_mut()
+            .run_for_agent("file.new", &Default::default())
+            .is_err()
+    );
+
+    h.run();
+    h.get_by_label("取消").click();
+    h.run();
+    assert!(!h.state().should_quit());
+    assert_eq!(titles(&h), before);
+
+    h.state_mut().perform(Action::Quit);
+    h.run();
+    h.get_by_label("保存").click();
+    h.run();
+    assert!(!h.state().should_quit());
+    assert!(h.state().session().is_dirty());
+    assert_eq!(titles(&h), before);
+}
+
+#[test]
+fn quit_clean_desktop() {
+    let mut h = harness();
+    let v = h
+        .state_mut()
+        .run_for_agent("app.quit", &Default::default())
+        .unwrap();
+    assert_eq!(v["needsConfirmation"], false);
+    assert_eq!(v["quitRequested"], true);
+    h.run();
+    assert!(h.state().should_quit());
+    let r = h.state_mut().run_for_agent("file.new", &Default::default());
+    assert!(r.is_err());
+    assert_eq!(Action::Quit.command(), Some("app.quit"));
+}
