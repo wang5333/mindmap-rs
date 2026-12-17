@@ -93,6 +93,7 @@ impl Action {
             Action::Undo => "edit.undo",
             Action::Redo => "edit.redo",
             Action::AlignLeft => "topic.alignLeft",
+            Action::AlignCenter => "topic.alignCenter",
             Action::AddFloating => "topic.addFloating",
             Action::AddChild => "topic.addChild",
             Action::AddSibling { .. } => "topic.addSibling",
@@ -468,6 +469,13 @@ impl App {
                         false,
                     ),
                     entry("自由主题居左", Action::AlignLeft, None, can_align, false),
+                    entry(
+                        "自由主题垂直居中",
+                        Action::AlignCenter,
+                        None,
+                        can_align,
+                        false,
+                    ),
                     entry(
                         "重设样式",
                         Action::ResetStyle,

@@ -10,11 +10,13 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(crate) enum Alignment {
+    Center,
     Left,
 }
 pub(crate) fn mode(id: &str) -> Option<Alignment> {
     match id {
         "topic.alignLeft" => Some(Alignment::Left),
+        "topic.alignCenter" => Some(Alignment::Center),
         _ => None,
     }
 }
@@ -47,7 +49,8 @@ pub(crate) fn align(
 
     let rects: HashMap<TopicKey, Rect> = layout.nodes.iter().map(|n| (n.topic, n.rect)).collect();
 
-    let mut min_left = f64::MAX;
+    let mut min = f64::MAX;
+    let mut max = f64::MIN;
     let mut pending: Vec<(TopicKey, Value, f64, f64)> = Vec::new();
 
     for &key in &keys {
@@ -75,19 +78,18 @@ pub(crate) fn align(
         let rect = *rects
             .get(&key)
             .ok_or_else(|| CommandError::BadArgs("自由主题没有可用布局".into()))?;
-        let half = match mode {
-            Alignment::Left => f64::from(rect.w) / 2.0,
-        };
-        let left = x - half;
-        if left < min_left {
-            min_left = left;
-        }
+        let half = f64::from(rect.w) / 2.0;
+        min = min.min(x - half);
+        max = max.max(x + half);
         pending.push((key, pos, x, half));
     }
 
     let mut changed = 0usize;
     for (key, mut pos, old_x, half) in pending {
-        let new_x = min_left + half;
+        let new_x = match mode {
+            Alignment::Left => min + half,
+            Alignment::Center => (min + max) / 2.0,
+        };
         if new_x.abs() > 1e7 {
             return Err(CommandError::BadArgs("对齐后的位置超出范围".into()));
         }

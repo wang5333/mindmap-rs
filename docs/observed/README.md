@@ -83,3 +83,5 @@
 - 结合三份真实样本（xmindparser-zen-attachment-callout、xmindparser-2026-clockwise-summary、x2case-jira-demo-two-sheets），`topic.addFloating` 在中心主题的 `children.detached` 追加带 `position` 的独立分支，锚点相对中心主题。01 §1 仅记录直接派发拖拽命令无变化，无法判定菜单和双击行为。本项目按双击或右键位置插入，顶部菜单在可见区域找空位，找不到则放在现有布局右侧。默认标题“自由主题”、插入后编辑、避让和撤销粒度待原版复测。
 
 - `topic.alignLeft`（01 §4.1，C 档）本项目按所选主题矩形最左边界对齐左沿。仅接受同一画布至少两个直属自由主题，混选整批拒绝，一步撤销。原版基准、混选和撤销粒度待复测。
+
+- `topic.alignCenter`（01 §4.1，C 档）本项目以所选主题包围盒的竖直中线对齐各主题中心。仅接受同一画布至少两个直属自由主题，混选整批拒绝，一步撤销。原版基准、混选和撤销粒度待复测。

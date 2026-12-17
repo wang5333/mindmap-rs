@@ -1165,6 +1165,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, args| alignment::align(s, args, None, alignment::Alignment::Left),
     },
     CommandSpec {
+        id: "topic.alignCenter",
+        title: "自由主题垂直居中，以所选主题包围盒的竖直中线对齐各主题中心，返回 changed 修改数",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "同一画布至少两个不同的自由主题 ID 组成的数组，混选拒绝，整批一次撤销",
+        )],
+        run: |s, args| alignment::align(s, args, None, alignment::Alignment::Center),
+    },
+    CommandSpec {
         id: "topic.resetPosition",
         title: "重设位置",
         effect: Effect::Edit,

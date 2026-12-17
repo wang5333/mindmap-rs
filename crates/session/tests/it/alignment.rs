@@ -108,3 +108,17 @@ fn align_left() {
         |rs| rs.iter().map(|r| r.x).fold(f32::INFINITY, f32::min),
     );
 }
+
+#[test]
+fn align_center() {
+    check_alignment(
+        "topic.alignCenter",
+        "x",
+        |r| r.x + r.w / 2.0,
+        |rs| {
+            let min_x = rs.iter().map(|r| r.x).fold(f32::MAX, f32::min);
+            let max_x = rs.iter().map(|r| r.x + r.w).fold(f32::MIN, f32::max);
+            (min_x + max_x) / 2.0
+        },
+    );
+}
