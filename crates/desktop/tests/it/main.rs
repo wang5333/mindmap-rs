@@ -2661,3 +2661,97 @@ fn navigate_agent_and_keyboard_share_current_sheet_and_selection() {
     assert_eq!(result["sheetIndex"], 1);
     assert_eq!(h.state().selected(), result["focus"].as_str());
 }
+
+#[test]
+fn desktop_select_extend_shift_arrow() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let root = root_id(&h);
+    h.state_mut().select(Some(&root));
+    h.run();
+
+    // Shift+Right 扩展选择到 2 个
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    assert_eq!(h.state().selection_count(), 2);
+
+    // 再右到 3 个
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    assert_eq!(h.state().selection_count(), 3);
+
+    // 左仍 3 个（extend 只增不减）
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowLeft);
+    assert_eq!(h.state().selection_count(), 3);
+
+    // Escape 清空选择
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().selection_count(), 0);
+}
+
+#[test]
+fn desktop_select_extend_editing_mode() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let root = root_id(&h);
+    h.state_mut().select(Some(&root));
+    h.run();
+
+    // 进入编辑模式
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+    assert!(h.state().is_editing());
+
+    // 编辑模式下 Shift+Right 不改变单选
+    let count_before = h.state().selection_count();
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    h.run();
+    assert_eq!(h.state().selection_count(), count_before);
+    assert!(h.state().is_editing());
+}
+
+#[test]
+fn select_extend_agent_resumes_keyboard_focus_and_rejects_bad_ids() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let root = root_id(&h);
+    let a = id_by_title(&h, "A");
+    let a1 = id_by_title(&h, "A1");
+    h.state_mut().select(Some(&root));
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    let step = serde_json::json!({"direction":"right"});
+    let v = h
+        .state_mut()
+        .run_for_agent("select.extend", step.as_object().unwrap())
+        .unwrap();
+    assert_eq!(v["focus"], a1);
+    assert_eq!(h.state().selection_count(), 3);
+    let bad = serde_json::json!({"topic":["missing",a],"direction":"right"});
+    assert!(
+        h.state_mut()
+            .run_for_agent("select.extend", bad.as_object().unwrap())
+            .is_err()
+    );
+    assert_eq!(h.state().selection_count(), 3);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowLeft);
+    let v = h
+        .state_mut()
+        .run_for_agent("select.extend", step.as_object().unwrap())
+        .unwrap();
+    assert_eq!(v["focus"], a1);
+    assert_eq!(h.state().selection_count(), 3);
+}
+
+#[test]
+fn select_extend_leaves_search_keys_to_the_input() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let root = root_id(&h);
+    h.state_mut().select(Some(&root));
+    press_with(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "搜");
+    assert!(h.state().is_typing());
+    let before = h.state().selected().map(str::to_owned);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().selected(), before.as_deref());
+    assert!(h.state().is_typing());
+}

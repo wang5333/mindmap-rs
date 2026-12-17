@@ -2114,3 +2114,119 @@ fn navigate_rejects_other_sheet_and_bad_topic() {
         1
     );
 }
+
+#[test]
+fn select_extend_chain() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "A");
+    let a1 = add(&mut s, &a, "A1");
+
+    // 第一步：从 r 向右导航到 a
+    let v = ok(
+        &mut s,
+        "select.extend",
+        json!({"topic": r, "direction": "right"}),
+    );
+    assert_eq!(v["topics"], json!([r, a]));
+
+    // 第二步：以 v["topics"] 为选区，向右导航到 a1
+    let v2 = ok(
+        &mut s,
+        "select.extend",
+        json!({"topic": v["topics"], "direction": "right"}),
+    );
+    assert_eq!(v2["topics"], json!([r, a, a1]));
+
+    // 第三步：以新数组为选区，向左导航到 a
+    let v3 = ok(
+        &mut s,
+        "select.extend",
+        json!({"topic": v2["topics"], "direction": "left"}),
+    );
+    assert_eq!(v3["focus"], json!(a));
+    assert_eq!(v3["topics"], json!([r, a1, a]));
+}
+#[test]
+fn select_extend_folded_topic_stays() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "A");
+    let _a1 = add(&mut s, &a, "A1");
+
+    // 折叠 a
+    ok(
+        &mut s,
+        "topic.setFolded",
+        json!({"topic": a, "folded": true}),
+    );
+
+    // a 右移应保持 [a]（子节点被折叠不可见）
+    let v = ok(
+        &mut s,
+        "select.extend",
+        json!({"topic": r, "direction": "right"}),
+    );
+    let topics = v["topics"].as_array().unwrap();
+    let ids: Vec<&str> = topics.iter().map(|t| t.as_str().unwrap()).collect();
+    // 折叠后 a 的子节点不可见，向右到 a 后 topics 只含 [r, a]
+    assert_eq!(ids, vec![r.as_str(), a.as_str()]);
+
+    // 从 [r, a] 向右，a 折叠所以无法继续到 a1
+    let v2 = ok(
+        &mut s,
+        "select.extend",
+        json!({"topic": v["topics"], "direction": "right"}),
+    );
+    let topics2 = v2["topics"].as_array().unwrap();
+    let ids2: Vec<&str> = topics2.iter().map(|t| t.as_str().unwrap()).collect();
+    // 折叠状态下 a 无可见子节点，向右不扩展
+    assert_eq!(ids2, vec![r.as_str(), a.as_str()]);
+}
+
+#[test]
+fn select_extend_validates_the_entire_selection() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let r = root(&mut s, 0);
+    let other = root(&mut s, 1);
+    for topic in [json!([other, r]), json!(["missing", r]), json!([])] {
+        assert!(
+            run(
+                &mut s,
+                "select.extend",
+                json!({"topic":topic,"direction":"right"})
+            )
+            .is_err()
+        );
+    }
+    let v = ok(&mut s, "select.extend", json!({"sheet":1,"direction":"up"}));
+    assert_eq!(v["topics"], json!([other]));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn select_extend_vertical_siblings_deduplicate_and_keep_focus() {
+    let mut s = Session::blank_seeded(3);
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "structure.set",
+        json!({"topic":r,"structure":"logic.right"}),
+    );
+    let a = add(&mut s, &r, "A");
+    let b = add(&mut s, &r, "B");
+    let v = ok(
+        &mut s,
+        "select.extend",
+        json!({"topic":[a,a],"direction":"down"}),
+    );
+    assert_eq!(v["topics"], json!([a, b]));
+    let v = ok(
+        &mut s,
+        "select.extend",
+        json!({"topic":v["topics"],"direction":"up"}),
+    );
+    assert_eq!(v["topics"], json!([b, a]));
+    assert_eq!(v["focus"], a);
+}

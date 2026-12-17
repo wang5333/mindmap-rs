@@ -233,6 +233,29 @@ static REGISTRY: &[CommandSpec] = &[
         run: selection::navigate,
     },
     CommandSpec {
+        id: "select.extend",
+        title: "按方向扩选，保留已有主题。返回 sheetIndex、focus 和可作为下次 topic 的 topics",
+        effect: Effect::Query,
+        params: &[
+            opt(
+                "topic",
+                ParamKind::TopicSelection,
+                "主题 ID 或同一画布上的 ID 数组，末项为起点。省略时从中心开始，连接窗口且未指定画布时沿用当前选区",
+            ),
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，须与选区同页，无选区时默认当前画布或第一张",
+            ),
+            req(
+                "direction",
+                ParamKind::Text,
+                "扩选方向，取 up/down/left/right 之一",
+            ),
+        ],
+        run: selection::extend,
+    },
+    CommandSpec {
         id: "select.floating",
         title: "选中画布内全部自由主题，返回的 topics 不含其普通子主题",
         effect: Effect::Query,
@@ -2420,12 +2443,16 @@ fn tab_info(s: &Session) -> Value {
 /// 复用窗口已量字的布局。参数校验和选点与无窗口命令共用。
 pub fn navigate_with_layout(
     s: &Session,
+    id: &str,
     args: &Args,
     layout: &mm_layout::SheetLayout,
 ) -> Result<Value, CommandError> {
-    let id = "select.navigate";
     find(id)
         .ok_or_else(|| CommandError::UnknownCommand(id.into()))?
         .check_args(args)?;
-    selection::navigate_in(s, args, Some(layout))
+    match id {
+        "select.navigate" => selection::navigate_in(s, args, Some(layout)),
+        "select.extend" => selection::extend_in(s, args, Some(layout)),
+        _ => Err(CommandError::BadArgs("只支持画布方向键命令".into())),
+    }
 }

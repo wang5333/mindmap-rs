@@ -204,6 +204,16 @@ pub(super) fn navigate_in(
     args: &Args,
     visible: Option<&SheetLayout>,
 ) -> Result<Value, CommandError> {
+    let (page, target) = navigate_target(s, args, visible)?;
+    let id = id_of(s, target);
+    Ok(json!({"sheetIndex": page, "focus": id, "topics": [id]}))
+}
+
+fn navigate_target(
+    s: &Session,
+    args: &Args,
+    visible: Option<&SheetLayout>,
+) -> Result<(usize, TopicKey), CommandError> {
     let dir_str = super::text(args, "direction")
         .ok_or_else(|| CommandError::BadArgs("缺少 direction 参数".into()))?;
     let direction = match dir_str {
@@ -237,6 +247,42 @@ pub(super) fn navigate_in(
         .and_then(|key| layout.nodes.iter().position(|n| n.topic == key))
         .map(|i| layout.nodes[neighbour(layout, i, direction).unwrap_or(i)].topic)
         .unwrap_or(root);
-    let id = id_of(s, target);
-    Ok(json!({"sheetIndex": page, "focus": id, "topics": [id]}))
+    Ok((page, target))
+}
+
+pub(super) fn extend(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    extend_in(s, args, None)
+}
+
+pub(super) fn extend_in(
+    s: &Session,
+    args: &Args,
+    visible: Option<&SheetLayout>,
+) -> Result<Value, CommandError> {
+    let ids: &[Value] = match args.get("topic") {
+        Some(Value::Array(v)) => v,
+        Some(v) => std::slice::from_ref(v),
+        None => &[],
+    };
+    let mut step = args.clone();
+    if let Some(last) = ids.last() {
+        step.insert("topic".into(), last.clone());
+    }
+    let (page, target) = navigate_target(s, &step, visible)?;
+    let mut seen = std::collections::HashSet::new();
+    let mut keys = Vec::new();
+    for v in ids {
+        let key = v
+            .as_str()
+            .and_then(|id| s.doc().find(id))
+            .filter(|k| s.doc().sheet_of(*k) == Some(page))
+            .ok_or_else(|| CommandError::BadArgs("选区含无效或跨页主题".into()))?;
+        if key != target && seen.insert(key) {
+            keys.push(key);
+        }
+    }
+    keys.push(target);
+    let mut out = result(s, page, keys.into_iter());
+    out["focus"] = json!(id_of(s, target));
+    Ok(out)
 }

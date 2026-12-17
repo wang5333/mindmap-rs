@@ -224,6 +224,7 @@ impl Dialogs for SystemDialogs {
 struct TabUi {
     sheet: usize,
     selected: Option<String>,
+    canvas_focus: Option<TopicKey>,
     multiple: std::collections::HashSet<TopicKey>,
     outline_range: Option<(String, String)>,
     view: View,
@@ -239,6 +240,7 @@ pub struct App {
     sheet: usize,
     view: View,
     selected: Option<String>,
+    canvas_focus: Option<TopicKey>,
     multiple: std::collections::HashSet<TopicKey>,
     // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
     outline_range: Option<(String, String)>,
@@ -296,6 +298,7 @@ impl App {
             view: View::default(),
             selected: None,
             multiple: Default::default(),
+            canvas_focus: None,
             outline_range: None,
             editing: None,
             layout: None,
@@ -331,6 +334,7 @@ impl App {
 
     fn select_one(&mut self, id: Option<String>) {
         self.multiple.clear();
+        self.canvas_focus = None;
         self.outline_range = None;
         self.selected = id;
     }
@@ -635,20 +639,17 @@ impl App {
             ) {
                 args.entry("sheet").or_insert(json!(self.sheet));
             }
-            let result = if id == "select.navigate" {
+            let directional = matches!(id, "select.navigate" | "select.extend");
+            let result = if directional {
                 if !args.contains_key("topic") && !args.contains_key("sheet") {
-                    if let Some(topic) = self.selected_id() {
-                        args.insert("topic".into(), json!(topic));
-                    } else {
-                        args.insert("sheet".into(), json!(self.sheet));
-                    }
+                    self.direction_origin(id, &mut args);
                 }
                 if let Some(layout) = self.layout.as_ref().filter(|_| {
                     self.layout_stamp.is_some_and(|(revision, sheet, _)| {
                         revision == self.session.doc().revision() && sheet == self.sheet
                     })
                 }) {
-                    mm_session::commands::navigate_with_layout(&self.session, &args, layout)?
+                    mm_session::commands::navigate_with_layout(&self.session, id, &args, layout)?
                 } else {
                     self.session.run(id, &args)?
                 }
@@ -670,8 +671,12 @@ impl App {
             {
                 self.select_one(self.id_of(key));
             }
-            if id == "select.navigate" {
-                self.reveal = self.selected.clone();
+            if directional {
+                self.reveal = result["focus"].as_str().map(str::to_owned);
+                self.canvas_focus = self
+                    .reveal
+                    .as_deref()
+                    .and_then(|id| self.session.doc().find(id));
                 self.center_root = false;
             } else if let (Some(topic), Some(focus)) = (
                 args.get("topic").and_then(Value::as_str),
@@ -748,6 +753,34 @@ impl App {
             self.center_root = true;
         }
         Ok(result)
+    }
+
+    fn direction_origin(&self, id: &str, args: &mut Args) {
+        if id == "select.extend" && !self.multiple.is_empty() {
+            // 多选集合没有顺序，按文档顺序收集并把上次焦点放到末尾。
+            let doc = self.session.doc();
+            let mut ids = Vec::with_capacity(self.multiple.len());
+            let mut focus = None;
+            if let Some(page) = doc.sheets().get(self.sheet) {
+                for key in doc.walk(page.root).filter(|k| self.multiple.contains(k)) {
+                    if Some(key) == self.canvas_focus {
+                        focus = self.id_of(key);
+                    } else if let Some(id) = self.id_of(key) {
+                        ids.push(id);
+                    }
+                }
+            }
+            ids.extend(focus);
+            if ids.is_empty() {
+                args.insert("sheet".into(), json!(self.sheet));
+            } else {
+                args.insert("topic".into(), json!(ids));
+            }
+        } else if let Some(topic) = self.selected_id() {
+            args.insert("topic".into(), json!(topic));
+        } else {
+            args.insert("sheet".into(), json!(self.sheet));
+        }
     }
 
     fn selected_key(&self) -> Option<TopicKey> {
@@ -1634,6 +1667,12 @@ impl App {
             (Key::ArrowLeft, "left"),
             (Key::ArrowRight, "right"),
         ] {
+            if !self.session.view().outliner
+                && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key))
+            {
+                self.run("select.extend", json!({"direction":direction}));
+                return;
+            }
             if ctx.input_mut(|i| i.consume_key(none, key)) {
                 if self.session.view().outliner && matches!(key, Key::ArrowUp | Key::ArrowDown) {
                     self.outline_step(key == Key::ArrowDown);
@@ -2122,6 +2161,7 @@ impl App {
                 sheet: std::mem::take(&mut self.sheet),
                 selected: std::mem::take(&mut self.selected),
                 multiple: std::mem::take(&mut self.multiple),
+                canvas_focus: self.canvas_focus.take(),
                 outline_range: std::mem::take(&mut self.outline_range),
                 view: std::mem::take(&mut self.view),
                 center_root: std::mem::take(&mut self.center_root),
@@ -2243,6 +2283,7 @@ impl App {
         self.sheet = page.sheet;
         self.selected = page.selected;
         self.multiple = page.multiple;
+        self.canvas_focus = page.canvas_focus;
         self.outline_range = page.outline_range;
         self.view = page.view;
         self.center_root = page.center_root;
