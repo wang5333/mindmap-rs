@@ -989,3 +989,15 @@ fn marker_navigation_separates_same_named_label() {
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(s.tag_rows().len(), 1);
 }
+
+#[test]
+fn format_panel_is_independent_from_navigation() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.navPanel.topic", json!({}));
+    ok(&mut s, "view.formatPanel.style", json!({"enabled":false}));
+    assert_eq!(s.view().format_panel, None);
+    assert_eq!(s.view().navigation, Some("topic"));
+    ok(&mut s, "view.formatPanel.style", json!({}));
+    assert_eq!(s.view().format_panel, Some("style"));
+    assert!(!s.is_dirty());
+}

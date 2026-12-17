@@ -140,6 +140,30 @@
         }
       ],
       "note": "三个导航页签另用桌面测试核对。"
+    },
+    {
+      "id": "view.formatPanel.style.open",
+      "title": "展开主题样式面板",
+      "original": "workbench.toggleTopicPanel",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "view.formatPanel.style",
+          "args": {
+            "enabled": true
+          }
+        }
+      ],
+      "expect": [
+        {
+          "query": "doc.stats",
+          "at": "/formatPanel",
+          "equals": "style"
+        }
+      ],
+      "note": "只取颜色与形状控件出现的正向记录，未使用 toggleFormatPanel 的连续派发结果。"
     }
   ]
 }

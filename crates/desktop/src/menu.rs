@@ -118,8 +118,9 @@ impl Action {
             Action::ToggleOutline => "view.navPanel.topic",
             Action::ToggleNotes => "view.navPanel.notes",
             Action::ToggleTags => "view.navPanel.markers",
+            Action::TogglePanel => "view.formatPanel.style",
             Action::Find => "edit.findReplace",
-            Action::SwitchSheet(_) | Action::FitScreen | Action::TogglePanel | Action::Quit => {
+            Action::SwitchSheet(_) | Action::FitScreen | Action::Quit => {
                 return None;
             }
         })

@@ -206,6 +206,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.formatPanel.style",
+        title: "显示或隐藏右侧样式面板，未选主题时显示画布格式",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| Ok(format_panel(s, args, "style")),
+    },
+    CommandSpec {
         id: "view.navPanel.markers",
         title: "列出各画布标记和标签，返回类别、内容及所属主题；可切换导航面板",
         effect: Effect::View,
@@ -1726,6 +1733,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "readable": session.is_readable(),
         "zoom": session.zoom,
         "navigation": session.view.navigation,
+        "formatPanel": session.view.format_panel,
         "visibleTags": (session.view.navigation==Some("markers")).then(||session.tag_rows().len()),
         "visibleNotes": (session.view.navigation==Some("notes")).then(||session.note_rows().len()),
         "dirty": session.is_dirty(),
@@ -1812,12 +1820,21 @@ fn set_zoom(s: &mut Session, zoom: f64) -> Value {
 }
 
 fn navigation(s: &mut Session, args: &Args, panel: &'static str) -> Value {
-    let active = s.view.navigation == Some(panel);
+    toggle_panel(&mut s.view.navigation, args, panel);
+    json!({"enabled":s.view.navigation==Some(panel),"navigation":s.view.navigation})
+}
+
+fn format_panel(s: &mut Session, args: &Args, panel: &'static str) -> Value {
+    toggle_panel(&mut s.view.format_panel, args, panel);
+    json!({"enabled":s.view.format_panel==Some(panel),"formatPanel":s.view.format_panel})
+}
+
+fn toggle_panel(current: &mut Option<&'static str>, args: &Args, panel: &'static str) {
+    let active = *current == Some(panel);
     let enabled = flag(args, "enabled").unwrap_or(!active);
     if enabled {
-        s.view.navigation = Some(panel);
+        *current = Some(panel);
     } else if active {
-        s.view.navigation = None;
+        *current = None;
     }
-    json!({"enabled":enabled,"navigation":s.view.navigation})
 }

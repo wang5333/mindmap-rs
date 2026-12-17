@@ -214,7 +214,6 @@ pub struct App {
     /// 只在文档、画布或版本变化时重新统计隐藏分支。
     counts: Option<((u64, usize, u64), String)>,
     /// 右侧格式面板是否展开。
-    show_panel: bool,
     /// 菜单由系统顶部菜单栏显示时为真，窗口里就不再画一份。
     native_menu: bool,
     /// 上一帧光标是否在输入框里。
@@ -258,7 +257,6 @@ impl App {
             search: None,
             highlight: None,
             counts: None,
-            show_panel: true,
             native_menu: false,
             typing: false,
             drag: None,
@@ -296,7 +294,7 @@ impl App {
 
     /// 格式面板是否展开。
     pub fn panel_open(&self) -> bool {
-        self.show_panel
+        self.session.view().format_panel.is_some()
     }
 
     /// 光标是否在输入框里（编辑标题、查找、重命名）。系统菜单据此让出
@@ -696,7 +694,9 @@ impl App {
             Action::ToggleOutline => {
                 self.run("view.navPanel.topic", json!({}));
             }
-            Action::TogglePanel => self.show_panel = !self.show_panel,
+            Action::TogglePanel => {
+                self.run("view.formatPanel.style", json!({}));
+            }
             Action::GoToCentral => {
                 self.run("edit.goToCentral", json!({}));
             }
@@ -1024,7 +1024,11 @@ impl App {
         self.refresh_layout(&ctx);
         egui::Panel::right("format")
             .resizable(false)
-            .exact_size(if self.show_panel { 252.0 } else { 28.0 })
+            .exact_size(if self.session.view().format_panel.is_some() {
+                252.0
+            } else {
+                28.0
+            })
             .show(ui, |ui| self.format_panel(ui));
         if let Some(current) = self.session.view().navigation {
             egui::Panel::left("navigation")

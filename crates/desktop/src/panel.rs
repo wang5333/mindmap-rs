@@ -199,10 +199,10 @@ impl App {
     }
 
     pub(crate) fn format_panel(&mut self, ui: &mut egui::Ui) {
-        if !self.show_panel {
+        if !self.panel_open() {
             ui.vertical_centered(|ui| {
                 if ui.button("◀").on_hover_text("展开格式面板（⌘]）").clicked() {
-                    self.show_panel = true;
+                    self.run("view.formatPanel.style", json!({"enabled":true}));
                 }
             });
             return;
@@ -213,7 +213,7 @@ impl App {
             ui.heading("格式");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("▶").on_hover_text("收起格式面板（⌘]）").clicked() {
-                    self.show_panel = false;
+                    self.run("view.formatPanel.style", json!({"enabled":false}));
                 }
             });
         });

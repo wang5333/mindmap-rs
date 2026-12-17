@@ -1262,3 +1262,17 @@ fn marker_tab_lists_labels_and_navigates() {
     h.run();
     assert_eq!(h.state().selected(), Some(r.as_str()));
 }
+
+#[test]
+fn style_panel_from_agent_shows_topic_controls() {
+    let mut h = harness();
+    h.state_mut().perform(Action::TogglePanel);
+    let r = root_id(&h);
+    h.state_mut().select(Some(&r));
+    h.state_mut()
+        .run_for_agent("view.formatPanel.style", &Default::default())
+        .unwrap();
+    h.run();
+    h.get_by_label("形状");
+    h.get_by_label("填充颜色");
+}

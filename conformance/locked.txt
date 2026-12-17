@@ -11,6 +11,7 @@ deleteSingleTopic.leaf
 duplicate.branch
 moveDown.first
 view.actualSize.reset
+view.formatPanel.style.open
 view.navPanel.markers.empty
 view.navPanel.notes.empty
 view.navPanel.topic.open
