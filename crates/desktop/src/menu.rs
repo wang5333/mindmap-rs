@@ -99,6 +99,7 @@ impl Action {
             Action::Underline => "text.underline",
             Action::ResetStyle => "edit.resetStyle",
             Action::StartEdit => "topic.setTitle",
+            Action::PreviousSheet => "sheet.prev",
             Action::AddSheet => "sheet.add",
             Action::RemoveSheet(_) => "sheet.remove",
             Action::RenameSheet(_) => "sheet.rename",
@@ -348,6 +349,13 @@ impl App {
             Menu {
                 title: "画布",
                 items: vec![
+                    entry(
+                        "上一张画布",
+                        Action::PreviousSheet,
+                        key(CMD | SHIFT, Key::OpenBracket),
+                        sheet > 0,
+                        true,
+                    ),
                     entry(
                         "重命名当前画布…",
                         Action::RenameSheet(sheet),

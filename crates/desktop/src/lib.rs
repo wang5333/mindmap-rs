@@ -58,6 +58,7 @@ pub enum Action {
     Underline,
     ResetStyle,
     StartEdit,
+    PreviousSheet,
     AddSheet,
     RemoveSheet(usize),
     RenameSheet(usize),
@@ -358,7 +359,7 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
-        if id != "edit.goToCentral" {
+        if !matches!(id, "edit.goToCentral" | "sheet.prev") {
             return self.session.run(id, args);
         }
         if self.editing.is_some() {
@@ -370,10 +371,12 @@ impl App {
         if let Some(index) = result["sheetIndex"].as_u64() {
             self.switch_sheet(index as usize);
         }
-        self.selected = result["rootTopic"].as_str().map(str::to_owned);
-        self.view.fit_requested = false;
-        self.reveal = None;
-        self.center_root = true;
+        if id == "edit.goToCentral" {
+            self.selected = result["rootTopic"].as_str().map(str::to_owned);
+            self.view.fit_requested = false;
+            self.reveal = None;
+            self.center_root = true;
+        }
         Ok(result)
     }
 
@@ -545,6 +548,9 @@ impl App {
                 {
                     self.start_edit(&id, None);
                 }
+            }
+            Action::PreviousSheet => {
+                self.run("sheet.prev", json!({}));
             }
             Action::AddSheet => {
                 if self.run("sheet.add", json!({})).is_some() {

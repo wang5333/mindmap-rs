@@ -894,3 +894,31 @@ fn central_shortcut_recenters_on_the_active_sheet_and_preserves_zoom() {
     assert_eq!(h.state().sheet(), 0);
     assert_eq!(h.state().selected(), result["rootTopic"].as_str());
 }
+
+#[test]
+fn sheet_prev_shortcut_and_agent_start_from_current_sheet() {
+    let mut h = harness();
+    for _ in 0..2 {
+        h.state_mut().perform(Action::AddSheet);
+    }
+
+    let root = root_id(&h);
+    h.state_mut().select(Some(&root));
+    h.run();
+    let open = h.state().panel_open();
+    press_with(
+        &mut h,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        Key::OpenBracket,
+    );
+    assert_eq!(h.state().sheet(), 1);
+    assert_eq!(h.state().selected(), None);
+    assert_eq!(h.state().panel_open(), open);
+    let args = mm_session::Args::new();
+    h.state_mut().run_for_agent("sheet.prev", &args).unwrap();
+    assert_eq!(h.state().sheet(), 0);
+    assert_eq!(
+        h.state_mut().run_for_agent("sheet.prev", &args).unwrap()["moved"],
+        false
+    );
+}

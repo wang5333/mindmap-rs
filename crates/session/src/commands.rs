@@ -1008,6 +1008,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_add,
     },
     CommandSpec {
+        id: "sheet.prev",
+        title: "切换到上一张画布，返回 sheet、sheetIndex 和 moved。到达开头不循环",
+        effect: Effect::Query,
+        params: &[opt(
+            "sheet",
+            ParamKind::Sheet,
+            "起始画布 ID 或序号，连接窗口默认当前画布，无窗口默认第一张",
+        )],
+        run: sheet_prev,
+    },
+    CommandSpec {
         id: "sheet.rename",
         title: "重命名画布",
         effect: Effect::Edit,
@@ -1440,6 +1451,14 @@ fn sheet_add(session: &mut Session, args: &Args) -> Result<Value, CommandError> 
         sheet: Box::new(sheet),
     })?;
     Ok(json!({ "id": id, "rootTopic": root }))
+}
+
+fn sheet_prev(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let current = sheet(session, args)?;
+    let target = current.saturating_sub(1);
+    Ok(
+        json!({"sheet": session.doc().sheets()[target].id, "sheetIndex": target, "moved": target != current}),
+    )
 }
 
 fn sheet_rename(session: &mut Session, args: &Args) -> Result<Value, CommandError> {

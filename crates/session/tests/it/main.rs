@@ -833,3 +833,20 @@ fn central_target_is_resolved_by_sheet_id_without_an_edit() {
     assert!(run(&mut s, "edit.goToCentral", json!({"sheet":7})).is_err());
     assert_eq!(s.doc().revision(), before);
 }
+
+#[test]
+fn sheet_prev_respects_the_edge_and_sheet_ids() {
+    let mut s = launch_plan();
+    let before = s.doc().revision();
+    let id = s.doc().sheets()[1].id.clone();
+    let target = ok(&mut s, "sheet.prev", json!({"sheet":id}));
+    assert_eq!(
+        target,
+        json!({"sheet":s.doc().sheets()[0].id,"sheetIndex":0,"moved":true})
+    );
+    let edge = ok(&mut s, "sheet.prev", json!({"sheet":0}));
+    assert_eq!(edge["sheetIndex"], 0);
+    assert_eq!(edge["moved"], false);
+    assert!(run(&mut s, "sheet.prev", json!({"sheet":"missing"})).is_err());
+    assert_eq!(s.doc().revision(), before);
+}
