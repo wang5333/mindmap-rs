@@ -3020,3 +3020,59 @@ fn add_button_does_not_capture_clicks_for_locked_parent() {
     assert!(!h.state().session().is_dirty());
     assert!(!h.state().session().can_undo());
 }
+
+#[test]
+fn toggle_add_topic_button_hides_and_shows() {
+    let mut h = harness();
+    h.run();
+
+    let rid = root_id(&h);
+    h.state_mut().select(Some(&rid));
+
+    // 隐藏添加主题按钮
+    h.state_mut().perform(Action::ToggleAddTopicButton);
+    h.run();
+
+    assert_eq!(h.state().selected(), Some(rid.as_str()));
+    let pos = h.state().topic_screen_rect(&rid).unwrap().right_top() + egui::vec2(12., -12.);
+    click_at(&mut h, pos);
+    h.run();
+    assert!(h.state().selected().is_none());
+    assert_eq!(titles(&h), ["中心主题"]);
+    assert!(!h.state().is_editing());
+    assert!(!h.state().session().is_dirty());
+
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    assert_eq!(h.state().sheet(), 1);
+    let other = root_id(&h);
+    h.state_mut().select(Some(&other));
+    h.run();
+    let pos = h.state().topic_screen_rect(&other).unwrap().right_top() + egui::vec2(12., -12.);
+    click_at(&mut h, pos);
+    h.run();
+    assert!(h.state().selected().is_none());
+    assert_eq!(titles(&h).len(), 1);
+    h.state_mut().perform(Action::SwitchSheet(0));
+    h.run();
+
+    // 切到新标签页再切回
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    assert!(!h.state().session().add_topic_button());
+    h.state_mut().perform(Action::ActivateTab(0));
+    h.run();
+
+    assert!(!h.state().session().add_topic_button());
+    h.state_mut().select(Some(&rid));
+    h.state_mut().perform(Action::ToggleAddTopicButton);
+    h.run();
+    let rect = h.state().topic_screen_rect(&rid).unwrap();
+    let pos = rect.right_top() + egui::vec2(12., -12.);
+    click_at(&mut h, pos);
+    h.run();
+
+    // 显示后应新增"分支主题 1"并处于编辑状态
+    assert_eq!(titles(&h), ["中心主题", "分支主题 1"]);
+    assert!(h.state().is_editing());
+}

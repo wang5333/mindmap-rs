@@ -8,7 +8,9 @@ pub mod commands;
 mod error;
 mod history;
 mod ids;
+mod preferences;
 mod store;
+use preferences::Preferences;
 
 pub use commands::{Args, CommandSpec, Effect, ParamKind, ParamSpec};
 pub use error::CommandError;
@@ -58,6 +60,7 @@ pub struct Session {
     active: usize,
     // 未手动切换时，仅多页显示。显隐选择属于整个窗口。
     tab_bar: Option<bool>,
+    prefs: Preferences,
     toolbar_text: bool,
     view: ViewState,
     zoom: f64,
@@ -105,6 +108,7 @@ impl Session {
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
+            prefs: Preferences::default(),
             toolbar_text: false,
         }
     }
@@ -136,6 +140,7 @@ impl Session {
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
+            prefs: Preferences::default(),
             toolbar_text: false,
         })
     }
@@ -397,7 +402,8 @@ impl Session {
         self.toolbar_text
     }
 
-    fn inherit_window_bars(&self, mut next: Session) -> Session {
+    fn inherit_window_settings(&self, mut next: Session) -> Session {
+        next.prefs = self.prefs.clone();
         next.tab_bar = self.tab_bar;
         next.toolbar_text = self.toolbar_text;
         next
@@ -406,7 +412,7 @@ impl Session {
     fn take_tabs(&mut self, next: Session) -> Vec<Session> {
         let mut inactive = std::mem::take(&mut self.inactive);
         let old_active = std::mem::take(&mut self.active);
-        let next = self.inherit_window_bars(next);
+        let next = self.inherit_window_settings(next);
         inactive.insert(old_active, std::mem::replace(self, next));
         inactive
     }
@@ -440,7 +446,7 @@ impl Session {
     pub(crate) fn replace_with(&mut self, other: Session) {
         let old_inactive = std::mem::take(&mut self.inactive);
         let old_active = self.active;
-        *self = self.inherit_window_bars(other);
+        *self = self.inherit_window_settings(other);
         self.inactive = old_inactive;
         self.active = old_active;
     }
@@ -602,7 +608,7 @@ impl Session {
         }
         let mut rest = std::mem::take(&mut self.inactive);
         let next = self.active.min(rest.len() - 1);
-        *self = self.inherit_window_bars(rest.remove(next));
+        *self = self.inherit_window_settings(rest.remove(next));
         self.active = next;
         self.inactive = rest;
         true

@@ -333,7 +333,9 @@ impl App {
             );
         }
         self.title_editor(ui, &layout, center);
-        self.add_button(ui, &layout, area);
+        if self.session.add_topic_button() {
+            self.add_button(ui, &layout, area);
+        }
         // 缩放或平移后按本帧的视口重算，保持指示框和画布同步。
         if overview
             && let Some(map) = crate::overview::Overview::new(area, layout.bounds, self.view)

@@ -1719,6 +1719,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_fields::move_sheet,
     },
     CommandSpec {
+        id: "pref.addTopicButton",
+        title: "控制选中主题旁的加号，省略 enabled 则切换。桌面跨页保存，独立会话仅本次有效",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let enabled = flag(args, "enabled").unwrap_or_else(|| !s.add_topic_button());
+            s.set_preference("addTopicButton", json!(enabled))?;
+            Ok(json!({"enabled": enabled}))
+        },
+    },
+    CommandSpec {
         id: "map.overview",
         title: "显示或隐藏当前标签页的画布概览，省略 enabled 则切换。导图中可点击定位、拖动视口",
         effect: Effect::View,
@@ -2235,6 +2246,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "navigation": session.view.navigation,
         "outliner":session.view.outliner,
         "overview":session.view.overview,
+        "addTopicButton":session.add_topic_button(),
         "formatPanel": session.view.format_panel,
         "visibleTags": (session.view.navigation==Some("markers")).then(||session.tag_rows().len()),
         "visibleNotes": (session.view.navigation==Some("notes")).then(||session.note_rows().len()),

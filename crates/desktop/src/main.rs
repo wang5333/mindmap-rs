@@ -51,6 +51,9 @@ impl eframe::App for Shell {
 
 fn main() -> eframe::Result {
     let mut app = App::default();
+    if let Some(path) = endpoint_file().filter(|path| path.is_absolute()) {
+        app.load_preferences(path.with_file_name("preferences.json"));
+    }
     // 命令行和 Windows 的「用本程序打开」把文件路径放在参数里。
     // macOS 上双击文件或 `open -a` 发来的是「打开文件」事件而不是参数，目前收不到：
     // winit 0.30 不转发这个事件，自己接要定义 Objective-C 类，必须写 unsafe，本工作区禁用。

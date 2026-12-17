@@ -2359,3 +2359,114 @@ fn add_button_protected_parent() {
     assert!(r.unwrap_err().to_string().contains("概要"));
     assert!(!s.is_dirty());
 }
+
+mod button_preferences {
+    use super::*;
+    #[test]
+    fn default_add_topic_button_is_true() {
+        let s = Session::blank();
+        assert!(s.add_topic_button());
+    }
+
+    #[test]
+    fn explicit_toggle_off_and_on() {
+        let mut s = Session::blank();
+        // 显式关闭
+        let result = ok(&mut s, "pref.addTopicButton", json!({"enabled": false}));
+        assert_eq!(result, json!({"enabled": false}));
+        assert!(!s.add_topic_button());
+        // 显式开启
+        let result = ok(&mut s, "pref.addTopicButton", json!({"enabled": true}));
+        assert_eq!(result, json!({"enabled": true}));
+        assert!(s.add_topic_button());
+    }
+
+    #[test]
+    fn toggle_without_param_flips() {
+        let mut s = Session::blank();
+        // 默认 true，省略参数应切换为 false
+        let result = ok(&mut s, "pref.addTopicButton", json!({}));
+        assert_eq!(result, json!({"enabled": false}));
+        assert!(!s.add_topic_button());
+        // 再次切换为 true
+        let result = ok(&mut s, "pref.addTopicButton", json!({}));
+        assert_eq!(result, json!({"enabled": true}));
+        assert!(s.add_topic_button());
+    }
+
+    #[test]
+    fn reload_preserves_value() {
+        let dir = TempDir::new("button-reload");
+        let path = dir.0.join("prefs.json");
+        let mut s = Session::blank();
+        s.load_preferences(path.clone()).unwrap();
+        std::fs::write(&path, r#"{"unknown":7}"#).unwrap();
+        ok(&mut s, "pref.addTopicButton", json!({"enabled": false}));
+        assert!(!s.add_topic_button());
+        // 重新加载
+        let mut s2 = Session::blank();
+        s2.load_preferences(path.clone()).unwrap();
+        assert!(!s2.add_topic_button());
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["unknown"], 7);
+    }
+
+    #[test]
+    fn no_is_dirty_no_can_undo() {
+        let mut s = Session::blank();
+        ok(&mut s, "pref.addTopicButton", json!({"enabled": false}));
+        // 偏好设置不应标记 dirty 或可撤销
+        assert!(!s.is_dirty());
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn file_new_tab_and_activate_index() {
+        let mut s = Session::blank();
+        ok(&mut s, "pref.addTopicButton", json!({"enabled":false}));
+        ok(&mut s, "file.newTab", json!({}));
+        assert!(!s.add_topic_button());
+        ok(&mut s, "pref.addTopicButton", json!({}));
+        ok(&mut s, "file.newTab", json!({"activateIndex": 0}));
+        assert!(s.add_topic_button());
+    }
+
+    #[test]
+    fn bad_config_does_not_overwrite() {
+        let dir = TempDir::new("session_bad_config");
+        let path = dir.0.join("prefs.json");
+        let mut bound = Session::blank();
+        bound.load_preferences(path.clone()).unwrap();
+        // 写入坏内容
+        std::fs::write(&path, "not json").unwrap();
+        let mut s = Session::blank();
+        let result = s.load_preferences(path.clone());
+        assert!(result.is_err());
+        assert!(run(&mut s, "pref.addTopicButton", json!({})).is_err());
+        assert!(run(&mut bound, "pref.addTopicButton", json!({})).is_err());
+        assert!(bound.add_topic_button());
+        // 文件内容不变
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(content, "not json");
+    }
+
+    #[test]
+    fn failed_save_preserves_memory_and_file() {
+        let dir = TempDir::new("button-limit");
+        let path = dir.0.join("prefs.json");
+        let source = json!({"extra":"a".repeat(65520)}).to_string();
+        std::fs::write(&path, &source).unwrap();
+        let mut s = Session::blank();
+        s.load_preferences(path.clone()).unwrap();
+        assert!(run(&mut s, "pref.addTopicButton", json!({"enabled":false})).is_err());
+        assert!(s.add_topic_button());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    }
+
+    #[test]
+    fn invalid_param_returns_error() {
+        let mut s = Session::blank();
+        let result = run(&mut s, "pref.addTopicButton", json!({"enabled": "yes"}));
+        assert!(result.is_err());
+    }
+}

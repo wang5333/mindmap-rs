@@ -82,6 +82,7 @@ pub enum Action {
     ZoomReset,
     ToolbarStyle(bool),
     ToggleBeginner,
+    ToggleAddTopicButton,
     ToggleOverview,
     ToggleTabBar,
     ToggleSheetBar,
@@ -325,6 +326,13 @@ impl App {
             agent: None,
             textures: Default::default(),
             textures_epoch: 0,
+        }
+    }
+
+    /// 仅由桌面入口指定偏好路径，测试和独立命令默认只改内存。
+    pub fn load_preferences(&mut self, path: PathBuf) {
+        if let Err(error) = self.session.load_preferences(path) {
+            self.status = Some(format!("读取偏好设置失败：{error}"));
         }
     }
 
@@ -1042,6 +1050,9 @@ impl App {
                     "view.toolbarStyle",
                     json!({"style": if text { "iconsAndText" } else { "icons" }}),
                 );
+            }
+            Action::ToggleAddTopicButton => {
+                self.run("pref.addTopicButton", json!({}));
             }
             Action::ToggleOverview => {
                 self.run("map.overview", json!({}));

@@ -1,0 +1,86 @@
+use crate::{CommandError, Session, store};
+use serde_json::{Map, Value};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const MAX_SIZE: usize = 64 * 1024;
+
+/// 未绑定路径时只保存在会话内。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Preferences {
+    path: Option<PathBuf>,
+    data: Map<String, Value>,
+}
+
+/// 从指定路径读取偏好设置文件。
+/// 文件不存在时返回空 Map；超过 65536 字节时返回错误；
+/// 反序列化失败时返回错误，绝不忽略坏配置。
+fn read(path: &Path) -> Result<Map<String, Value>, CommandError> {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Map::new());
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    let mut buf = Vec::new();
+    file.take(MAX_SIZE as u64 + 1).read_to_end(&mut buf)?;
+
+    if buf.len() > MAX_SIZE {
+        return Err(CommandError::Io("偏好设置文件超过 65536 字节".to_string()));
+    }
+
+    let map: Map<String, Value> =
+        serde_json::from_slice(&buf).map_err(|e| CommandError::Io(e.to_string()))?;
+    Ok(map)
+}
+
+impl Session {
+    /// 绑定桌面配置路径。读取失败时保留现有偏好，后续保存仍须先读回原文件。
+    pub fn load_preferences(&mut self, path: PathBuf) -> Result<(), CommandError> {
+        let data = read(&path);
+        self.prefs.path = Some(path);
+        self.prefs.data = data?;
+        Ok(())
+    }
+
+    /// 读取 addTopicButton 偏好值，默认 true。
+    pub fn add_topic_button(&self) -> bool {
+        self.prefs
+            .data
+            .get("addTopicButton")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    /// 设置单个偏好键值。
+    /// 绑定路径时先重新读取文件合并其它键再插入新键，
+    /// 序列化后检查长度限制，创建父目录并原子写入，
+    /// 全部成功才替换内存数据，失败时原内存不变。
+    pub(crate) fn set_preference(&mut self, key: &str, value: Value) -> Result<(), CommandError> {
+        let mut new_map = match &self.prefs.path {
+            Some(path) => read(path)?,
+            None => self.prefs.data.clone(),
+        };
+        new_map.insert(key.to_owned(), value);
+
+        if let Some(path) = &self.prefs.path {
+            let bytes =
+                serde_json::to_vec(&new_map).map_err(|e| CommandError::Io(e.to_string()))?;
+            if bytes.len() > MAX_SIZE {
+                return Err(CommandError::Io(
+                    "序列化后偏好设置超过 65536 字节".to_string(),
+                ));
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            store::write_atomic(path, &bytes)?;
+        }
+
+        self.prefs.data = new_map;
+        Ok(())
+    }
+}
