@@ -206,6 +206,16 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "outline.createTopic",
+        title: "在大纲当前行后新增同级主题，中心主题下追加子主题",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("title", ParamKind::Text, "新标题，不传时自动编号"),
+        ],
+        run: outline_create,
+    },
+    CommandSpec {
         id: "view.switchMapOutliner",
         title: "在导图与大纲间切换，返回 outliner 指示是否处于大纲模式",
         effect: Effect::View,
@@ -1879,4 +1889,14 @@ fn toggle_panel(current: &mut Option<&'static str>, args: &Args, panel: &'static
     } else if active {
         *current = None;
     }
+}
+
+fn outline_create(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    if s.doc().sheets().iter().any(|sheet| sheet.root == key) {
+        let mut child = args.clone();
+        child.insert("parent".into(), json!(id_of(s, key)));
+        return topic_add_child(s, &child);
+    }
+    topic_add_sibling(s, args)
 }

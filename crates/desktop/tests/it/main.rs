@@ -1341,3 +1341,17 @@ fn switch_views_shortcut_is_bidirectional() {
     press_with(&mut h, mods, Key::M);
     assert!(h.query_by_label("返回画布").is_none());
 }
+
+#[test]
+fn enter_creates_outline_row_and_starts_editing() {
+    let mut h = harness();
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("中心主题").click();
+    h.run();
+    press(&mut h, Key::Enter);
+    assert!(h.state().is_editing());
+    type_text(&mut h, "新行");
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "新行").as_str()));
+}

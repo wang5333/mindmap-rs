@@ -1044,3 +1044,29 @@ fn switch_representation_alternates_without_history() {
     }
     assert!(!s.can_undo());
 }
+
+#[test]
+fn outline_create_inserts_after_anchor_and_respects_order_locks() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = ok(
+        &mut s,
+        "outline.createTopic",
+        json!({"topic":r,"title":"甲"}),
+    )["id"]
+        .clone();
+    add(&mut s, &r, "丙");
+    let before = ok(&mut s, "doc.outline", json!({}));
+    ok(
+        &mut s,
+        "outline.createTopic",
+        json!({"topic":a,"title":"乙"}),
+    );
+    assert_eq!(ok(&mut s, "doc.outline", json!({}))[2]["title"], "乙");
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(ok(&mut s, "doc.outline", json!({})), before);
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let locked = id(&mut s, "投影");
+    assert!(run(&mut s, "outline.createTopic", json!({"topic":locked})).is_err());
+    assert!(!s.is_dirty());
+}

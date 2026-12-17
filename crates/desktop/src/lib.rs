@@ -781,6 +781,14 @@ impl App {
     }
 
     fn add_sibling(&mut self, before: bool) {
+        if self.session.view().outliner && !before {
+            if let Some(id) = self.selected.clone().or_else(|| self.root_id())
+                && let Some(result) = self.run("outline.createTopic", json!({"topic":id}))
+            {
+                self.edit_new(&result);
+            }
+            return;
+        }
         let Some(key) = self.selected_key() else {
             return self.add_child();
         };
