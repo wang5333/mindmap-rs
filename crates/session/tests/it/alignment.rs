@@ -266,3 +266,24 @@ fn distribute_h_overlapping() {
         assert!((rs[i].right() - rs[i + 1].x).abs() < 0.001);
     }
 }
+
+#[test]
+fn test_distribute_v() {
+    check_distribution("topic.distributeV", "y", |r| r.y, |r| r.bottom());
+}
+
+#[test]
+fn distribute_v_rolls_back_out_of_range() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"detached":[
+            {"id":"a","title":"甲","position":{"x":-30,"y":10000000}},
+            {"id":"b","title":"乙","position":{"x":-30,"y":10000000}},
+            {"id":"c","title":"丙\n下","position":{"x":-30,"y":10000000}}
+        ]}}"#,
+    );
+    // 最高的丙决定上沿，甲先上移，后续主题下移越界时须撤回甲的改动。
+    let before = s.doc().clone();
+    assert!(run(&mut s, "topic.distributeV", json!({"topic":["c","b","a"]})).is_err());
+    assert!(s.doc().content_eq(&before));
+    assert!(!s.can_undo());
+}

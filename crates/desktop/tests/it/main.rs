@@ -4003,3 +4003,8 @@ fn test_distribute_h() {
         |r: mm_layout::Rect| r.right(),
     );
 }
+
+#[test]
+fn test_distribute_v() {
+    check_window_distribution(Action::DistributeV, |r| r.y, |r| r.bottom());
+}

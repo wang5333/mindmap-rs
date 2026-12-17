@@ -97,6 +97,7 @@ impl Action {
             Action::AlignRight => "topic.alignRight",
             Action::AlignTop => "topic.alignTop",
             Action::AlignMiddle => "topic.alignMiddle",
+            Action::DistributeV => "topic.distributeV",
             Action::DistributeH => "topic.distributeH",
             Action::AlignBottom => "topic.alignBottom",
             Action::AddFloating => "topic.addFloating",
@@ -494,6 +495,13 @@ impl App {
                     entry(
                         "自由主题横向等距分布",
                         Action::DistributeH,
+                        None,
+                        can_align && self.multiple.len() >= 3,
+                        false,
+                    ),
+                    entry(
+                        "自由主题纵向等距分布",
+                        Action::DistributeV,
                         None,
                         can_align && self.multiple.len() >= 3,
                         false,

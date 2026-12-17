@@ -57,6 +57,7 @@ pub enum Action {
     AlignRight,
     AlignTop,
     AlignMiddle,
+    DistributeV,
     DistributeH,
     AlignBottom,
     AddFloating,
@@ -1017,6 +1018,7 @@ impl App {
                 | Action::AlignRight
                 | Action::AlignTop
                 | Action::AlignMiddle
+                | Action::DistributeV
                 | Action::DistributeH
                 | Action::AlignBottom
                 | Action::KeepTextOnly
@@ -1157,6 +1159,7 @@ impl App {
             | Action::AlignRight
             | Action::AlignTop
             | Action::AlignMiddle
+            | Action::DistributeV
             | Action::DistributeH
             | Action::AlignBottom
             | Action::KeepTextOnly => {

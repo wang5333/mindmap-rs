@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(crate) enum Alignment {
+    DistributeV,
     DistributeH,
     Bottom,
     Middle,
@@ -27,6 +28,7 @@ pub(crate) fn mode(id: &str) -> Option<Alignment> {
         "topic.alignMiddle" => Some(Alignment::Middle),
         "topic.alignBottom" => Some(Alignment::Bottom),
         "topic.distributeH" => Some(Alignment::DistributeH),
+        "topic.distributeV" => Some(Alignment::DistributeV),
         _ => None,
     }
 }
@@ -38,7 +40,7 @@ pub(crate) fn align(
     mode: Alignment,
 ) -> Result<Value, CommandError> {
     let keys = topic_edit::targets(s, args)?;
-    let distribute = matches!(mode, Alignment::DistributeH);
+    let distribute = matches!(mode, Alignment::DistributeH | Alignment::DistributeV);
     if distribute && keys.len() < 3 {
         return Err(CommandError::BadArgs("等距分布至少需要三个自由主题".into()));
     }
@@ -95,7 +97,9 @@ pub(crate) fn align(
             .get(&key)
             .ok_or_else(|| CommandError::BadArgs("自由主题没有可用布局".into()))?;
         let (center, half) = match mode {
-            Alignment::Top | Alignment::Middle | Alignment::Bottom => (y, f64::from(rect.h) / 2.0),
+            Alignment::Top | Alignment::Middle | Alignment::Bottom | Alignment::DistributeV => {
+                (y, f64::from(rect.h) / 2.0)
+            }
             Alignment::Left | Alignment::Center | Alignment::Right | Alignment::DistributeH => {
                 (x, f64::from(rect.w) / 2.0)
             }
@@ -114,10 +118,15 @@ pub(crate) fn align(
     let mut changed = 0usize;
     for (key, mut pos, old_center, half) in pending {
         let (axis, new_center) = match mode {
-            Alignment::DistributeH => {
-                let new_x = cursor + half;
-                cursor = new_x + half + gap;
-                ("x", new_x)
+            Alignment::DistributeH | Alignment::DistributeV => {
+                let axis = if matches!(mode, Alignment::DistributeV) {
+                    "y"
+                } else {
+                    "x"
+                };
+                let center = cursor + half;
+                cursor = center + half + gap;
+                (axis, center)
             }
             Alignment::Left => ("x", min + half),
             Alignment::Top => ("y", min + half),
