@@ -510,7 +510,9 @@ impl App {
             self.center_root = false;
             return Ok(result);
         }
-        if id.starts_with("select.") || id == "outline.multiSelectUp" {
+        if id.starts_with("select.")
+            || matches!(id, "outline.multiSelectUp" | "outline.multiSelectDown")
+        {
             if self.editing.is_some() {
                 return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
             }
@@ -1358,11 +1360,16 @@ impl App {
                 return;
             }
         }
-        if self.session.view().outliner
-            && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::ArrowUp))
-        {
-            self.outline_extend_up();
-            return;
+        if self.session.view().outliner {
+            for (key, command) in [
+                (Key::ArrowUp, "outline.multiSelectUp"),
+                (Key::ArrowDown, "outline.multiSelectDown"),
+            ] {
+                if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key)) {
+                    self.outline_extend(command);
+                    return;
+                }
+            }
         }
         for (key, direction) in [
             (Key::ArrowUp, canvas::Direction::Up),

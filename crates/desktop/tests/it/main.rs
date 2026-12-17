@@ -1611,3 +1611,23 @@ fn shift_arrow_up_selects() {
     press(&mut h, Key::Escape);
     assert_eq!(h.state().selection_count(), 0);
 }
+
+#[test]
+fn shift_arrow_down_up_selects() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("A").click();
+    h.run();
+    assert_eq!(h.state().selection_count(), 1);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowDown);
+    assert_eq!(h.state().selection_count(), 2);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowDown);
+    assert_eq!(h.state().selection_count(), 3);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(h.state().selection_count(), 2);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(h.state().selection_count(), 1);
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "A").as_str()));
+}

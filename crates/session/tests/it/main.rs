@@ -1408,3 +1408,33 @@ fn outline_multi_select_up() {
         json!([root])
     );
 }
+
+#[test]
+fn multi_select_down() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    let child = add(&mut s, &a, "子");
+    let b = add(&mut s, &r, "乙");
+    let v = ok(&mut s, "outline.multiSelectDown", json!({"topic": a}));
+    assert_eq!(v["topics"], json!([a, child]));
+    let v = ok(&mut s, "outline.multiSelectDown", json!({"topic": b}));
+    assert_eq!(v["topics"], json!([b]));
+    ok(
+        &mut s,
+        "topic.setFolded",
+        json!({"topic": a, "folded": true}),
+    );
+    let v = ok(&mut s, "outline.multiSelectDown", json!({"topic": a}));
+    assert_eq!(v["topics"], json!([a, b]));
+    ok(&mut s, "sheet.add", json!({}));
+    let other = root(&mut s, 1);
+    assert!(
+        run(
+            &mut s,
+            "outline.multiSelectDown",
+            json!({"topic": a, "focus": other})
+        )
+        .is_err()
+    );
+}

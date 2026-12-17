@@ -3,7 +3,7 @@ use crate::{Action, App};
 use eframe::egui::{self, Key, Modifiers};
 
 impl App {
-    pub(super) fn outline_extend_up(&mut self) {
+    pub(super) fn outline_extend(&mut self, command: &str) {
         let (topic, focus) = if let Some(range) = self.outline_range.clone() {
             range
         } else if let Some(t) = self.selected_id() {
@@ -11,10 +11,7 @@ impl App {
         } else {
             return;
         };
-        self.run(
-            "outline.multiSelectUp",
-            serde_json::json!({"topic": topic, "focus": focus}),
-        );
+        self.run(command, serde_json::json!({"topic": topic, "focus": focus}));
     }
 
     pub(super) fn outline_step(&mut self, down: bool) {

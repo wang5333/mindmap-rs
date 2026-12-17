@@ -338,7 +338,17 @@ static REGISTRY: &[CommandSpec] = &[
             req("topic", ParamKind::Topic, "固定起点 ID"),
             opt("focus", ParamKind::Topic, "当前焦点 ID，默认从起点开始"),
         ],
-        run: selection::outline_up,
+        run: |s, args| selection::outline_extend(s, args, false),
+    },
+    CommandSpec {
+        id: "outline.multiSelectDown",
+        title: "大纲多选焦点下移一行，跳过折叠内容，到末行停止。返回选中行 topics、焦点 focus 和画布序号",
+        effect: Effect::Query,
+        params: &[
+            req("topic", ParamKind::Topic, "固定起点 ID"),
+            opt("focus", ParamKind::Topic, "当前焦点 ID，默认从起点开始"),
+        ],
+        run: |s, args| selection::outline_extend(s, args, true),
     },
     CommandSpec {
         id: "outline.moveToNextSameLevel",

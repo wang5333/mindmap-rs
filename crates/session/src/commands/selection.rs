@@ -118,7 +118,7 @@ impl Session {
     }
 }
 
-pub(super) fn outline_up(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+pub(super) fn outline_extend(s: &Session, args: &Args, down: bool) -> Result<Value, CommandError> {
     let (page, start) = anchor(s, args)?;
     let focus = if args.contains_key("focus") {
         super::required_topic(s, args, "focus")?
@@ -134,7 +134,11 @@ pub(super) fn outline_up(s: &mut Session, args: &Args) -> Result<Value, CommandE
         .iter()
         .position(|(k, _)| *k == focus)
         .ok_or_else(|| CommandError::BadArgs("焦点不在同一画布的大纲可见范围内".into()))?;
-    let new_fi = fi.saturating_sub(1);
+    let new_fi = if down {
+        (fi + 1).min(rows.len() - 1)
+    } else {
+        fi.saturating_sub(1)
+    };
     let (lo, hi) = if ti <= new_fi {
         (ti, new_fi)
     } else {
