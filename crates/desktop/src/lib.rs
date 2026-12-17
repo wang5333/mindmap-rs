@@ -69,6 +69,7 @@ pub enum Action {
     ZoomReset,
     FitScreen,
     ToggleOutline,
+    ToggleCounts,
     /// 收起或展开右侧的格式面板。
     TogglePanel,
     Find,
@@ -201,6 +202,8 @@ pub struct App {
     rename: Option<Rename>,
     search: Option<Search>,
     show_outline: bool,
+    /// 只在文档、画布或版本变化时重新统计隐藏分支。
+    counts: Option<((u64, usize, u64), String)>,
     /// 右侧格式面板是否展开。
     show_panel: bool,
     /// 菜单由系统顶部菜单栏显示时为真，窗口里就不再画一份。
@@ -245,6 +248,7 @@ impl App {
             rename: None,
             search: None,
             show_outline: false,
+            counts: None,
             show_panel: true,
             native_menu: false,
             typing: false,
@@ -360,7 +364,10 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
-        if !matches!(id, "edit.goToCentral" | "sheet.prev" | "sheet.next") {
+        if !matches!(
+            id,
+            "edit.goToCentral" | "sheet.prev" | "sheet.next" | "map.topicCount"
+        ) {
             return self.session.run(id, args);
         }
         if self.editing.is_some() {
@@ -371,6 +378,9 @@ impl App {
         let result = self.session.run(id, &args)?;
         if let Some(index) = result["sheetIndex"].as_u64() {
             self.switch_sheet(index as usize);
+        }
+        if id == "map.topicCount" {
+            self.cache_counts(&result);
         }
         if id == "edit.goToCentral" {
             self.selected = result["rootTopic"].as_str().map(str::to_owned);
@@ -584,6 +594,9 @@ impl App {
             Action::ZoomOut => self.view.zoom_by(0.8, None),
             Action::ZoomReset => self.view.zoom = 1.0,
             Action::FitScreen => self.view.fit_requested = true,
+            Action::ToggleCounts => {
+                self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
+            }
             Action::ToggleOutline => self.show_outline = !self.show_outline,
             Action::TogglePanel => self.show_panel = !self.show_panel,
             Action::GoToCentral => {
@@ -1021,7 +1034,32 @@ impl App {
         }
     }
 
+    fn cache_counts(&mut self, result: &Value) {
+        self.counts = (result["enabled"] == true).then(|| {
+            (
+                (self.epoch, self.sheet, self.session.doc().revision()),
+                format!(
+                    "{} 个主题 · {} 字 · {} 字符",
+                    result["topics"], result["words"], result["characters"]
+                ),
+            )
+        });
+    }
+
     fn sheet_bar(&mut self, ui: &mut egui::Ui) {
+        let stamp = (self.epoch, self.sheet, self.session.doc().revision());
+        if self
+            .counts
+            .as_ref()
+            .is_some_and(|(stamp_before, _)| *stamp_before != stamp)
+        {
+            let mut args = Args::new();
+            args.insert("sheet".into(), json!(self.sheet));
+            match self.session.run("map.topicCount", &args) {
+                Ok(result) => self.cache_counts(&result),
+                Err(_) => self.counts = None,
+            }
+        }
         let mut chosen = None;
         let titles: Vec<String> = self
             .session
@@ -1068,7 +1106,18 @@ impl App {
                     ui.label(egui::RichText::new(status).weak());
                 }
                 if let Some(layout) = &self.layout {
-                    ui.label(format!("{} 个主题", layout.nodes.len()));
+                    let label = self
+                        .counts
+                        .as_ref()
+                        .map(|(_, label)| label.clone())
+                        .unwrap_or_else(|| format!("可见 {} 个主题", layout.nodes.len()));
+                    if ui
+                        .button(label)
+                        .on_hover_text("切换可见主题数和整张画布的标题统计")
+                        .clicked()
+                    {
+                        chosen = Some(Action::ToggleCounts);
+                    }
                     if let Some(name) = &layout.unsupported_structure {
                         ui.colored_label(
                             egui::Color32::from_rgb(0x9a, 0x5b, 0x00),

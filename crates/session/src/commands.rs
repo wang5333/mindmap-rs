@@ -1057,6 +1057,24 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_fields::move_sheet,
     },
     CommandSpec {
+        id: "map.topicCount",
+        title: "统计画布全部主题的标题，含折叠和附属主题。汉字逐字计，其他连续字母或数字计一词，字符数含空白",
+        effect: Effect::Query,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，连接窗口默认当前画布，无窗口默认第一张",
+            ),
+            opt(
+                "enabled",
+                ParamKind::Bool,
+                "连接窗口时是否显示统计，默认显示。无窗口时只返回统计结果",
+            ),
+        ],
+        run: sheet_fields::topic_count,
+    },
+    CommandSpec {
         id: "map.background",
         title: "画布背景颜色",
         effect: Effect::Edit,

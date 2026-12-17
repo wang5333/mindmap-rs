@@ -105,6 +105,7 @@ impl Action {
             Action::RemoveSheet(_) => "sheet.remove",
             Action::RenameSheet(_) => "sheet.rename",
             Action::GoToCentral => "edit.goToCentral",
+            Action::ToggleCounts => "map.topicCount",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_)
             | Action::ZoomIn
@@ -337,6 +338,13 @@ impl App {
                         false,
                     ),
                     MenuItem::Separator,
+                    entry(
+                        "切换画布统计",
+                        Action::ToggleCounts,
+                        None,
+                        !self.session.doc().sheets().is_empty(),
+                        true,
+                    ),
                     entry("大纲", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

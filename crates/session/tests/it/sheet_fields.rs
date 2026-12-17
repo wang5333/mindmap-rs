@@ -150,3 +150,23 @@ fn a_sheet_with_referenced_topics_is_not_moved() {
     );
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn counts_include_hidden_and_aux_titles_but_not_notes_or_other_sheets() {
+    let mut s = from_content(
+        r#"[{"id":"one","rootTopic":{"id":"r","title":"计划 Q3\n🙂","branch":"folded",
+        "notes":{"plain":{"content":"不统计笔记"}},
+        "children":{"attached":[{"id":"a","title":"A-2"}],"callout":[{"id":"co","title":"标注"}]}}},
+        {"id":"two","rootTopic":{"id":"z"}}]"#,
+    );
+    let result = ok(&mut s, "map.topicCount", json!({"sheet":"one"}));
+    assert_eq!(result["topics"], 3);
+    assert_eq!(result["words"], 7);
+    assert_eq!(result["characters"], 12);
+    let empty = ok(&mut s, "map.topicCount", json!({"sheet":1,"enabled":false}));
+    assert_eq!(empty["topics"], 1);
+    assert_eq!(empty["words"], 0);
+    assert_eq!(empty["characters"], 0);
+    assert!(run(&mut s, "map.topicCount", json!({"sheet":8})).is_err());
+    assert!(!s.can_undo() && !s.is_dirty());
+}

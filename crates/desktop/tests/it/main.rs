@@ -950,3 +950,18 @@ fn sheet_next_shortcut_and_agent_start_from_current_sheet() {
         false
     );
 }
+
+#[test]
+fn visible_counts_refresh_on_edit_and_sheet_switch() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleCounts);
+    h.run();
+    h.get_by_label("1 个主题 · 4 字 · 4 字符");
+    build_small_tree(&mut h);
+    h.get_by_label("4 个主题 · 7 字 · 8 字符");
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    h.get_by_label("1 个主题 · 4 字 · 4 字符").click();
+    h.run();
+    h.get_by_label("可见 1 个主题");
+}
