@@ -464,3 +464,33 @@ impl Session {
         rows
     }
 }
+
+impl Session {
+    /// 按画布、主题顺序列出每个标记或标签的出处。
+    pub fn tag_rows(&self) -> Vec<(usize, &Topic, &'static str, &str)> {
+        let mut rows = Vec::new();
+        for (sheet, page) in self.doc.sheets().iter().enumerate() {
+            for key in self.doc.walk(page.root) {
+                let Some(topic) = self.doc.topic(key) else {
+                    continue;
+                };
+                for field in ["markers", "labels"] {
+                    let Some(values) = topic.extra.get(field).and_then(Value::as_array) else {
+                        continue;
+                    };
+                    for value in values {
+                        let tag = if field == "markers" {
+                            value.get("markerId").and_then(Value::as_str)
+                        } else {
+                            value.as_str()
+                        };
+                        if let Some(tag) = tag {
+                            rows.push((sheet, topic, field, tag));
+                        }
+                    }
+                }
+            }
+        }
+        rows
+    }
+}

@@ -967,3 +967,25 @@ fn note_search_filters_contents_and_switches_panels() {
     assert_eq!(empty["items"], json!([]));
     assert_eq!(s.doc().revision(), rev);
 }
+
+#[test]
+fn marker_navigation_separates_same_named_label() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "insert.marker",
+        json!({"topic":r,"marker":"priority-1"}),
+    );
+    ok(
+        &mut s,
+        "insert.label",
+        json!({"topic":r,"label":"priority-1"}),
+    );
+    let rows = ok(&mut s, "view.navPanel.markers", json!({}));
+    assert_eq!(rows["items"][0]["kind"], "markers");
+    assert_eq!(rows["items"][1]["kind"], "labels");
+    assert_eq!(rows["items"][1]["topic"], r);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.tag_rows().len(), 1);
+}

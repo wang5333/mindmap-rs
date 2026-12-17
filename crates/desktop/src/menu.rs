@@ -117,6 +117,7 @@ impl Action {
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
             Action::ToggleNotes => "view.navPanel.notes",
+            Action::ToggleTags => "view.navPanel.markers",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_) | Action::FitScreen | Action::TogglePanel | Action::Quit => {
                 return None;
@@ -393,6 +394,7 @@ impl App {
                         true,
                     ),
                     entry("笔记导航", Action::ToggleNotes, None, true, true),
+                    entry("标记和标签导航", Action::ToggleTags, None, true, true),
                     entry("大纲", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

@@ -1243,3 +1243,22 @@ fn note_navigation_switches_sheets() {
     assert_eq!(h.state().selected(), Some(r.as_str()));
     assert_eq!(root_id(&h), r);
 }
+
+#[test]
+fn marker_tab_lists_labels_and_navigates() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleTags);
+    h.run();
+    for name in ["没有标签或标记", "主题树", "笔记列表", "标签与标记"] {
+        h.get_by_label(name);
+    }
+    let r = root_id(&h);
+    let args = serde_json::json!({"topic":r,"label":"周一"});
+    h.state_mut()
+        .run_for_agent("insert.label", args.as_object().unwrap())
+        .unwrap();
+    h.run();
+    h.get_by_label("标签 · 周一　1 · 中心主题").click();
+    h.run();
+    assert_eq!(h.state().selected(), Some(r.as_str()));
+}

@@ -119,6 +119,27 @@
         }
       ],
       "note": "只核对空状态，不推断其他画布的查找范围。"
+    },
+    {
+      "id": "view.navPanel.markers.empty",
+      "title": "打开标记与标签导航后显示空状态",
+      "original": "workbench.toggleLabelAndMarkerNavigationPanel",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "view.navPanel.markers"
+        }
+      ],
+      "expect": [
+        {
+          "query": "doc.stats",
+          "at": "/visibleTags",
+          "equals": 0
+        }
+      ],
+      "note": "三个导航页签另用桌面测试核对。"
     }
   ]
 }

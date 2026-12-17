@@ -206,6 +206,19 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.navPanel.markers",
+        title: "列出各画布标记和标签，返回类别、内容及所属主题；可切换导航面板",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let mut result = navigation(s, args, "markers");
+            if s.view.navigation == Some("markers") {
+                result["items"]=Value::Array(s.tag_rows().iter().map(|(page,topic,kind,value)|json!({"sheet":page,"topic":topic.id,"title":topic.title_str(),"kind":kind,"value":value})).collect());
+            }
+            Ok(result)
+        },
+    },
+    CommandSpec {
         id: "view.navPanel.notes",
         title: "切换笔记导航，返回各画布匹配的主题与笔记，无纯文本时 content 为空",
         effect: Effect::View,
@@ -1713,6 +1726,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "readable": session.is_readable(),
         "zoom": session.zoom,
         "navigation": session.view.navigation,
+        "visibleTags": (session.view.navigation==Some("markers")).then(||session.tag_rows().len()),
         "visibleNotes": (session.view.navigation==Some("notes")).then(||session.note_rows().len()),
         "dirty": session.is_dirty(),
         "canUndo": session.can_undo(),

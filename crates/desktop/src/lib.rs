@@ -75,6 +75,7 @@ pub enum Action {
     ToggleSheetBar,
     ToggleStatusBar,
     ToggleNotes,
+    ToggleTags,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -685,6 +686,9 @@ impl App {
             Action::ToggleNotes => {
                 self.run("view.navPanel.notes", json!({}));
             }
+            Action::ToggleTags => {
+                self.run("view.navPanel.markers", json!({}));
+            }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
@@ -1022,17 +1026,30 @@ impl App {
             .resizable(false)
             .exact_size(if self.show_panel { 252.0 } else { 28.0 })
             .show(ui, |ui| self.format_panel(ui));
-        if self.session.view().navigation == Some("notes") {
-            egui::Panel::left("notes")
+        if let Some(current) = self.session.view().navigation {
+            egui::Panel::left("navigation")
                 .default_size(270.0)
-                .show(ui, |ui| self.notes_panel(ui));
-        }
-        if self.session.view().navigation == Some("topic") {
-            egui::Panel::left("outline")
-                .resizable(true)
-                .default_size(240.0)
-                .size_range(160.0..=420.0)
-                .show(ui, |ui| self.outline(ui));
+                .size_range(200.0..=420.0)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, title, cmd) in [
+                            ("topic", "主题树", "view.navPanel.topic"),
+                            ("notes", "笔记列表", "view.navPanel.notes"),
+                            ("markers", "标签与标记", "view.navPanel.markers"),
+                        ] {
+                            if ui.selectable_label(current == name, title).clicked() {
+                                self.run(cmd, json!({}));
+                            }
+                        }
+                    });
+                    ui.separator();
+                    match self.session.view().navigation {
+                        Some("topic") => self.outline(ui),
+                        Some("notes") => self.notes_panel(ui),
+                        Some("markers") => self.tags_panel(ui),
+                        _ => {}
+                    }
+                });
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -1318,6 +1335,33 @@ impl App {
         });
         if let Some(action) = chosen {
             self.perform(action);
+        }
+    }
+
+    fn tags_panel(&mut self, ui: &mut egui::Ui) {
+        let rows = self.session.tag_rows();
+        if rows.is_empty() {
+            ui.label("没有标签或标记");
+        }
+        let mut target = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (page, topic, kind, value) in rows {
+                let category = if kind == "labels" { "标签" } else { "标记" };
+                let label = format!("{category} · {value}　{} · {}", page + 1, topic.title_str());
+                if ui
+                    .selectable_label(self.selected.as_deref() == Some(&topic.id), label)
+                    .clicked()
+                {
+                    target = Some((page, topic.id.clone()));
+                }
+            }
+        });
+        if let Some((page, id)) = target {
+            self.commit_edit();
+            self.switch_sheet(page);
+            self.center_root = false;
+            self.reveal = Some(id.clone());
+            self.selected = Some(id);
         }
     }
 
