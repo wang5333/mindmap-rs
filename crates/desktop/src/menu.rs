@@ -127,6 +127,7 @@ impl Action {
             Action::SelectDescendants => "select.descendants",
             Action::SelectSiblings => "select.siblings",
             Action::SelectLevel => "select.sameLevel",
+            Action::SelectFloating => "select.floating",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_) | Action::FitScreen | Action::Quit => {
                 return None;
@@ -430,6 +431,7 @@ impl App {
                         false,
                     ),
                     entry("选择同级主题", Action::SelectLevel, None, selected, false),
+                    entry("选择自由主题", Action::SelectFloating, None, true, true),
                     entry("主题导航", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

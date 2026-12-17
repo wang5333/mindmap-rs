@@ -207,6 +207,17 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "select.floating",
+        title: "选中画布内全部自由主题，返回的 topics 不含其普通子主题",
+        effect: Effect::Query,
+        params: &[opt(
+            "sheet",
+            ParamKind::Sheet,
+            "画布 ID 或序号，窗口默认当前画布，无窗口默认第一张",
+        )],
+        run: selection::floating,
+    },
+    CommandSpec {
         id: "select.sameLevel",
         title: "选择同级主题，按文档顺序返回 topics",
         effect: Effect::Query,

@@ -85,6 +85,7 @@ pub enum Action {
     SelectDescendants,
     SelectSiblings,
     SelectLevel,
+    SelectFloating,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -508,7 +509,7 @@ impl App {
                 return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
             }
             let mut args = args.clone();
-            if id == "select.all" {
+            if matches!(id, "select.all" | "select.floating") {
                 args.entry("sheet").or_insert(json!(self.sheet));
             }
             let result = self.session.run(id, &args)?;
@@ -862,6 +863,9 @@ impl App {
                 if let Some(id) = self.selected.clone() {
                     self.run("select.sameLevel", json!({"topic":id}));
                 }
+            }
+            Action::SelectFloating => {
+                self.run("select.floating", json!({}));
             }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
@@ -1217,6 +1221,7 @@ impl App {
             egui::Panel::top("search").show(ui, |ui| self.search_bar(ui));
         }
 
+        self.auxiliary_selection(ui);
         self.highlight_bar(ui);
         self.refresh_layout(&ctx);
         egui::Panel::right("format")
@@ -1591,6 +1596,43 @@ impl App {
         }
     }
 
+    // 附属对象没有画布节点时仍显示可见的选区，便于在多选中定位单个对象。
+    fn auxiliary_selection(&mut self, ui: &mut egui::Ui) {
+        let doc = self.session.doc();
+        let mut objects: Vec<_> = self
+            .selected_key()
+            .into_iter()
+            .chain(self.multiple.iter().copied())
+            .filter_map(|k| doc.topic(k))
+            .filter(|t| matches!(t.slot(), mm_model::Slot::Aux(_)))
+            .collect();
+        if objects.is_empty() {
+            return;
+        }
+        objects.sort_by_key(|t| &t.id);
+        let mut chosen = None;
+        let mut clear = false;
+        egui::Panel::top("aux_selected").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                clear = ui.button("取消选择").clicked();
+                ui.label(format!("已选附属主题 {}", objects.len()));
+                egui::ScrollArea::horizontal().show(ui, |ui| {
+                    for topic in objects {
+                        let title = topic.title_str();
+                        if ui
+                            .button(if title.is_empty() { &topic.id } else { title })
+                            .clicked()
+                        {
+                            chosen = Some(topic.id.clone());
+                        }
+                    }
+                });
+            });
+        });
+        if clear || chosen.is_some() {
+            self.select_one(chosen);
+        }
+    }
     fn notes_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("笔记");
         let mut filter = self.session.view().note_filter.clone();

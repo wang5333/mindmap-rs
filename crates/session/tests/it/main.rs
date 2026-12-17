@@ -1236,3 +1236,34 @@ fn selection_same_level_distinguishes_branches() {
     assert_eq!(result["topics"], json!([x, id(&mut s, "乙一")]));
     assert_eq!(s.doc().revision(), rev);
 }
+
+#[test]
+fn floating_selects_detached_topic() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let tid = id(&mut s, "自由主题");
+    let val = ok(&mut s, "select.floating", json!({"sheet": 0}));
+    assert_eq!(val["topics"], json!([tid]));
+    assert_eq!(val["sheetIndex"], json!(0));
+}
+
+#[test]
+fn floating_empty_on_second_sheet() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let val = ok(&mut s, "select.floating", json!({"sheet": 1}));
+    assert_eq!(val["topics"], json!([]));
+    assert_eq!(val["sheetIndex"], json!(1));
+}
+
+#[test]
+fn floating_rejects_invalid_sheet() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let r = run(&mut s, "select.floating", json!({"sheet": 99}));
+    assert!(r.is_err());
+}
+
+#[test]
+fn floating_does_not_dirty_session() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    ok(&mut s, "select.floating", json!({"sheet": 0}));
+    assert!(!s.is_dirty());
+}
