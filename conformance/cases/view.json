@@ -2,6 +2,17 @@
   "title": "视图与交互",
   "cases": [
     {
+      "id": "view.markerPanel.open",
+      "title": "打开标记面板",
+      "original": "workbench.toggleMarkerPanel",
+      "source": "observed/01 §三、§五第 18 条",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [{"run": "view.markerPanel"}],
+      "expect": [{"query": "doc.stats", "at": "/formatPanel", "equals": "marker"}],
+      "note": "仅核对出现标记面板对应的视图状态。连续派发未复位，开关、编辑和撤销细节待独立复测。"
+    },
+    {
       "id": "view.fullScreen.enter",
       "title": "进入窗口全屏不改变文档",
       "original": "toggleFullScreen",

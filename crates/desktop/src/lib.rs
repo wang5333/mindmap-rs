@@ -89,6 +89,7 @@ pub enum Action {
     ToggleNotes,
     ToggleTags,
     MapPanel,
+    MarkerPanel,
     Outliner,
     MindMap,
     SwitchRepresentation,
@@ -993,6 +994,9 @@ impl App {
             }
             Action::ToggleTags => {
                 self.run("view.navPanel.markers", json!({}));
+            }
+            Action::MarkerPanel => {
+                self.run("view.markerPanel", json!({}));
             }
             Action::MapPanel => {
                 self.run("view.formatPanel.map", json!({}));

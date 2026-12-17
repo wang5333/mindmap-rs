@@ -213,6 +213,7 @@ impl App {
             for (name, label, command) in [
                 ("style", "样式", "view.formatPanel.style"),
                 ("map", "画布格式", "view.formatPanel.map"),
+                ("marker", "标记", "view.markerPanel"),
             ] {
                 if ui
                     .selectable_label(self.session.view().format_panel == Some(name), label)
@@ -223,10 +224,10 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("▶").on_hover_text("收起格式面板（⌘]）").clicked() {
-                    let command = if self.session.view().format_panel == Some("map") {
-                        "view.formatPanel.map"
-                    } else {
-                        "view.formatPanel.style"
+                    let command = match self.session.view().format_panel {
+                        Some("map") => "view.formatPanel.map",
+                        Some("marker") => "view.markerPanel",
+                        _ => "view.formatPanel.style",
                     };
                     self.run(command, json!({"enabled":false}));
                 }
@@ -240,6 +241,10 @@ impl App {
                     ui.add_enabled_ui(editable, |ui| pick = self.sheet_controls(ui));
                     return;
                 }
+                if self.session.view().format_panel == Some("marker") {
+                    ui.add_enabled_ui(editable, |ui| pick = self.marker_controls(ui));
+                    return;
+                }
                 self.highlight_controls(ui);
                 ui.add_enabled_ui(editable, |ui| match self.selected_key() {
                     Some(key) => pick = self.topic_controls(ui, key),
@@ -250,6 +255,73 @@ impl App {
             self.commit_edit();
             self.run(command, args);
         }
+    }
+
+    fn marker_controls(&self, ui: &mut egui::Ui) -> Pick {
+        if self.selection_count() != 1 {
+            ui.label("请单选一个主题");
+            return None;
+        }
+        let key = self.selected_key()?;
+        let id = self.id_of(key)?;
+        let markers: Vec<&str> = self
+            .session
+            .doc()
+            .topic(key)?
+            .extra
+            .get("markers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("markerId")?.as_str())
+            .collect();
+
+        for m in &markers {
+            if ui.button(format!("移除 · {m}")).clicked() {
+                return Some(("edit.removeMarker", json!({"topic": id, "marker": m})));
+            }
+        }
+
+        let mut pick: Pick = None;
+        for (group, items) in mm_session::commands::marker_groups() {
+            let label = match *group {
+                "priority" => "优先级",
+                "tag" => "标签",
+                "smiley" => "表情",
+                "task" => "任务",
+                "flag" => "旗标",
+                "star" => "星标",
+                "people" => "人物",
+                "arrow" => "箭头",
+                "academic" => "学术",
+                "social" => "社交",
+                "symbol" => "符号",
+                "week" => "周",
+                "halfStar" => "半星",
+                _ => "其他",
+            };
+            let mut draw = |ui: &mut egui::Ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for item in items {
+                        if ui
+                            .selectable_label(markers.contains(&item.as_str()), item.as_str())
+                            .clicked()
+                        {
+                            pick = Some(("insert.marker", json!({"topic": id, "marker": item})));
+                        }
+                    }
+                });
+            };
+
+            if *group == "priority" {
+                ui.strong(label);
+                draw(ui);
+            } else {
+                ui.collapsing(label, draw);
+            }
+        }
+
+        pick
     }
 
     fn topic_controls(&self, ui: &mut egui::Ui, key: TopicKey) -> Pick {

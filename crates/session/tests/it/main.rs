@@ -1744,3 +1744,20 @@ fn toolbar_style_persists_across_tabs() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn marker_panel_toggle() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.markerPanel", json!({}));
+    assert_eq!(s.view().format_panel, Some("marker"));
+    ok(&mut s, "view.markerPanel", json!({}));
+    assert_eq!(s.view().format_panel, None);
+    ok(&mut s, "view.markerPanel", json!({"enabled": true}));
+    assert_eq!(s.view().format_panel, Some("marker"));
+    ok(&mut s, "view.formatPanel.map", json!({}));
+    assert_eq!(s.view().format_panel, Some("map"));
+    ok(&mut s, "view.markerPanel", json!({"enabled": false}));
+    assert_eq!(s.view().format_panel, Some("map"));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

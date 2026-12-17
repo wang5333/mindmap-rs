@@ -22,7 +22,13 @@ const SEVEN_DARK: [&str; 3] = ["dark-blue", "dark-green", "dark-gray"];
 /// 没有收录：month（附录只写了 month-jan … month-dec，中间的 ID 没有列出）、
 /// celebration 和 other（附录里只有第一个带前缀，后面的词是否带前缀看不出来）。
 /// 这三组在原版标记面板里默认隐藏。同组互斥按附录的推断实现，未经原版确认。
-fn marker_groups() -> Vec<(&'static str, Vec<String>)> {
+pub fn marker_groups() -> &'static [(&'static str, Vec<String>)] {
+    static GROUPS: std::sync::LazyLock<Vec<(&str, Vec<String>)>> =
+        std::sync::LazyLock::new(build_marker_groups);
+    &GROUPS
+}
+
+fn build_marker_groups() -> Vec<(&'static str, Vec<String>)> {
     let words = |prefix: &str, list: &[&str]| -> Vec<String> {
         list.iter().map(|w| format!("{prefix}{w}")).collect()
     };
@@ -198,9 +204,9 @@ fn marker_groups() -> Vec<(&'static str, Vec<String>)> {
 /// 标记所属的分组。不认识的 ID 返回 `None`。
 fn marker_group(marker: &str) -> Option<&'static str> {
     marker_groups()
-        .into_iter()
+        .iter()
         .find(|(_, ids)| ids.iter().any(|id| id == marker))
-        .map(|(group, _)| group)
+        .map(|(group, _)| *group)
 }
 
 fn known_marker(marker: &str) -> Result<&'static str, CommandError> {

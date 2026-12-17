@@ -5,6 +5,7 @@
 //! 生成 `docs/parity-checklist.md`。
 
 mod elements;
+pub use elements::marker_groups;
 mod fields;
 mod find_replace;
 mod resources;
@@ -407,6 +408,13 @@ static REGISTRY: &[CommandSpec] = &[
             s.view.outliner = flag(args, "enabled").unwrap_or(true);
             Ok(json!({"outliner":s.view.outliner}))
         },
+    },
+    CommandSpec {
+        id: "view.markerPanel",
+        title: "显示或隐藏右侧标记面板，单选主题后可添加、替换或移除标记",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| Ok(format_panel(s, args, "marker")),
     },
     CommandSpec {
         id: "view.formatPanel.map",

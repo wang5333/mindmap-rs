@@ -2361,3 +2361,73 @@ fn toolbar_read_only_and_agent_style() {
     assert!(!h.get_by_label("工具栏·放大").accesskit_node().is_disabled());
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn marker_panel_add_replace_remove_and_undo_each_click() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    h.state_mut().perform(Action::MarkerPanel);
+    h.run();
+    let key = doc(&h).find(&a).unwrap();
+
+    for (label, expected) in [
+        ("priority-1", Some("priority-1")),
+        ("priority-2", Some("priority-2")),
+        ("移除 · priority-2", None),
+    ] {
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(
+            doc(&h).topic(key).unwrap().extra.get("markers").cloned(),
+            expected.map(|id| serde_json::json!([{"markerId": id}])),
+        );
+    }
+
+    for expected in [Some("priority-2"), Some("priority-1"), None] {
+        h.state_mut().perform(Action::Undo);
+        h.run();
+        assert_eq!(
+            doc(&h).topic(key).unwrap().extra.get("markers").cloned(),
+            expected.map(|id| serde_json::json!([{"markerId": id}])),
+        );
+    }
+
+    h.get_by_label("▶").click();
+    h.run();
+    assert!(!h.state().panel_open());
+}
+
+#[test]
+fn marker_panel_keeps_other_groups_on_a_real_topic() {
+    let mut h = harness_with(App::new(
+        attachment_sample(),
+        Box::new(FakeDialogs::default()),
+    ));
+    let a = id_by_title(&h, "makers topic");
+    let key = doc(&h).find(&a).unwrap();
+    let before = doc(&h).topic(key).unwrap().extra["markers"].clone();
+    h.state_mut().select(None);
+    h.run();
+    h.get_by_label("标记").click();
+    h.run();
+    h.get_by_label("请单选一个主题");
+    assert!(h.query_by_label("priority-1").is_none());
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.get_by_label("移除 · priority-2");
+    h.get_by_label("priority-1").click();
+    h.run();
+    assert_eq!(
+        doc(&h).topic(key).unwrap().extra["markers"],
+        serde_json::json!([
+            {"markerId":"priority-1"}, {"markerId":"smiley-smile"},
+            {"markerId":"task-oct"}, {"markerId":"flag-orange"}
+        ])
+    );
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert_eq!(doc(&h).topic(key).unwrap().extra["markers"], before);
+    assert!(!h.state().session().is_dirty());
+}
