@@ -402,7 +402,7 @@ impl App {
             if floating {
                 painter.rect_stroke(moving, 4.0, Stroke::new(1.5, SELECTION), StrokeKind::Inside);
             }
-            if self.session.view().smart_guideline {
+            if self.session.show_guideline() {
                 // 先序排列，排除随拖动一起移动的整棵子树。
                 let rest = layout.nodes[idx + 1..]
                     .iter()

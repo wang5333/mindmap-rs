@@ -2757,3 +2757,57 @@ fn floating_toolbar_modes() {
     s3.load_preferences(path).unwrap();
     assert_eq!(s3.floating_toolbar_mode(), "always");
 }
+
+#[test]
+fn test_pref_guideline() {
+    let dir = TempDir::new("guide");
+    let path = dir.0.join("prefs.json");
+    std::fs::write(&path, br#"{"unknownKey":42}"#).unwrap();
+
+    // 先关闭当前标签页的辅助线
+    let mut s = Session::blank();
+    s.load_preferences(path.clone()).unwrap();
+    ok(&mut s, "topic.smartGuideline", json!({"enabled": false}));
+    assert!(!s.show_guideline());
+
+    // 打开 pref.guideline，覆盖当前页临时开关
+    let r = ok(&mut s, "pref.guideline", json!({"enabled": true}));
+    assert_eq!(r["enabled"], json!(true));
+    assert_eq!(r["visible"], json!(true));
+    assert!(s.show_guideline());
+
+    // 新标签页、切换标签页均保持辅助线可见
+    ok(&mut s, "file.newTab", json!({}));
+    assert!(s.always_guideline());
+    ok(&mut s, "window.prevTab", json!({}));
+    assert!(!s.view().smart_guideline);
+    assert!(s.show_guideline());
+    assert!(!s.is_dirty() && !s.can_undo());
+
+    // 重载偏好后仍保持
+    let mut s2 = Session::blank();
+    s2.load_preferences(path.clone()).unwrap();
+    assert!(s2.always_guideline());
+    ok(&mut s2, "topic.smartGuideline", json!({"enabled":false}));
+    assert!(s2.show_guideline());
+
+    // 关闭后恢复隐藏
+    let r2 = ok(&mut s2, "pref.guideline", json!({}));
+    assert_eq!(r2["visible"], json!(false));
+    assert!(!s2.show_guideline());
+
+    // 不脏、不入栈
+    assert!(!s2.is_dirty());
+    assert!(!s2.can_undo());
+
+    // 未知键保留
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["unknownKey"], 42);
+    assert_eq!(saved["guideline"], false);
+    assert!(run(&mut s2, "pref.guideline", json!({"enabled":"true"})).is_err());
+    assert!(!s2.always_guideline());
+    std::fs::write(&path, b"{").unwrap();
+    assert!(run(&mut s2, "pref.guideline", json!({})).is_err());
+    assert!(!s2.always_guideline());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+}

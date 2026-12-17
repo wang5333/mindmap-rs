@@ -103,6 +103,7 @@ pub enum Action {
     ToggleAddTopicButton,
     ToggleOverview,
     ToggleGuideline,
+    ToggleAlwaysGuideline,
     ToggleTabBar,
     ToggleSheetBar,
     Minimize,
@@ -1245,6 +1246,15 @@ impl App {
             }
             Action::ToggleAddTopicButton => {
                 self.run("pref.addTopicButton", json!({}));
+            }
+            Action::ToggleAlwaysGuideline => {
+                if self.run("pref.guideline", json!({})).is_some() {
+                    self.status = Some(if self.session.always_guideline() {
+                        "拖动主题时始终显示智能辅助线".into()
+                    } else {
+                        "智能辅助线已恢复各标签页的设置".into()
+                    });
+                }
             }
             Action::ToggleGuideline => {
                 self.run("topic.smartGuideline", json!({}));

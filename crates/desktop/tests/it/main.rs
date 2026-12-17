@@ -4103,3 +4103,40 @@ fn smart_guideline_floating_drag() {
         h.run();
     }
 }
+
+#[test]
+fn test_pref_guideline_desktop() {
+    let mut h = harness();
+
+    // ToggleGuideline 切当前页临时开关
+    h.state_mut().perform(Action::ToggleGuideline);
+    h.run();
+    assert!(!h.state().session().show_guideline());
+
+    // ToggleAlwaysGuideline 切偏好，两者互不覆盖
+    h.state_mut().perform(Action::ToggleAlwaysGuideline);
+    h.run();
+    let after_always = h.state().session().show_guideline();
+    // 偏好打开后 show_guideline 必为 true（逻辑或）
+    assert!(after_always);
+
+    assert!(!h.state().session().view().smart_guideline);
+    assert!(
+        h.state()
+            .menus()
+            .iter()
+            .flat_map(|m| m.entries())
+            .any(|e| e.action.command() == Some("topic.smartGuideline") && !e.enabled)
+    );
+    h.state_mut().perform(Action::ToggleAlwaysGuideline);
+    h.run();
+    assert!(!h.state().session().show_guideline());
+    // 菜单项存在
+    let found = h
+        .state()
+        .menus()
+        .iter()
+        .flat_map(|m| m.entries())
+        .any(|e| e.action.command() == Some("pref.guideline"));
+    assert!(found);
+}

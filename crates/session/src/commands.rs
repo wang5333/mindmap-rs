@@ -2010,6 +2010,17 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pref.guideline",
+        title: "始终显示智能辅助线，省略 enabled 则切换。开启时覆盖各标签页开关，关闭后恢复各页设置。桌面持久保存，独立会话仅本次有效",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let enabled = flag(args, "enabled").unwrap_or_else(|| !s.always_guideline());
+            s.set_preference("guideline", json!(enabled))?;
+            Ok(json!({"enabled": enabled, "visible": s.show_guideline()}))
+        },
+    },
+    CommandSpec {
         id: "topic.smartGuideline",
         title: "当前标签页拖动主题时显示对齐提示，省略 enabled 则切换，不自动吸附",
         effect: Effect::View,
@@ -2017,7 +2028,7 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s: &mut Session, args: &Args| -> Result<Value, CommandError> {
             let enabled = flag(args, "enabled").unwrap_or(!s.view.smart_guideline);
             s.view.smart_guideline = enabled;
-            Ok(json!({"enabled": enabled}))
+            Ok(json!({"enabled": enabled, "visible":s.show_guideline()}))
         },
     },
     CommandSpec {
@@ -2552,6 +2563,8 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "outliner":session.view.outliner,
         "overview":session.view.overview,
         "smartGuideline":session.view.smart_guideline,
+        "alwaysGuideline":session.always_guideline(),
+        "guidelineVisible":session.show_guideline(),
         "appearance":session.appearance(),
     "floatingToolbar":session.floating_toolbar_mode(),
         "defaultZoom":session.default_zoom(),

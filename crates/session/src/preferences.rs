@@ -47,6 +47,18 @@ impl Session {
         Ok(())
     }
 
+    pub fn always_guideline(&self) -> bool {
+        self.prefs
+            .data
+            .get("guideline")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn show_guideline(&self) -> bool {
+        self.always_guideline() || self.view().smart_guideline
+    }
+
     /// 读取 addTopicButton 偏好值，默认 true。
     pub fn add_topic_button(&self) -> bool {
         self.prefs
