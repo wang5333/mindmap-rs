@@ -100,6 +100,7 @@ impl Action {
             Action::ResetStyle => "edit.resetStyle",
             Action::StartEdit => "topic.setTitle",
             Action::PreviousSheet => "sheet.prev",
+            Action::NextSheet => "sheet.next",
             Action::AddSheet => "sheet.add",
             Action::RemoveSheet(_) => "sheet.remove",
             Action::RenameSheet(_) => "sheet.rename",
@@ -354,6 +355,13 @@ impl App {
                         Action::PreviousSheet,
                         key(CMD | SHIFT, Key::OpenBracket),
                         sheet > 0,
+                        true,
+                    ),
+                    entry(
+                        "下一张画布",
+                        Action::NextSheet,
+                        key(CMD | SHIFT, Key::CloseBracket),
+                        sheet + 1 < self.session.doc().sheets().len(),
                         true,
                     ),
                     entry(

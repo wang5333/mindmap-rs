@@ -922,3 +922,31 @@ fn sheet_prev_shortcut_and_agent_start_from_current_sheet() {
         false
     );
 }
+
+#[test]
+fn sheet_next_shortcut_and_agent_start_from_current_sheet() {
+    let mut h = harness();
+    for _ in 0..2 {
+        h.state_mut().perform(Action::AddSheet);
+    }
+    h.state_mut().perform(Action::SwitchSheet(0));
+    let root = root_id(&h);
+    h.state_mut().select(Some(&root));
+    h.run();
+    let open = h.state().panel_open();
+    press_with(
+        &mut h,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        Key::CloseBracket,
+    );
+    assert_eq!(h.state().sheet(), 1);
+    assert_eq!(h.state().selected(), None);
+    assert_eq!(h.state().panel_open(), open);
+    let args = mm_session::Args::new();
+    h.state_mut().run_for_agent("sheet.next", &args).unwrap();
+    assert_eq!(h.state().sheet(), 2);
+    assert_eq!(
+        h.state_mut().run_for_agent("sheet.next", &args).unwrap()["moved"],
+        false
+    );
+}

@@ -850,3 +850,20 @@ fn sheet_prev_respects_the_edge_and_sheet_ids() {
     assert!(run(&mut s, "sheet.prev", json!({"sheet":"missing"})).is_err());
     assert_eq!(s.doc().revision(), before);
 }
+
+#[test]
+fn sheet_next_respects_the_edge_and_sheet_ids() {
+    let mut s = launch_plan();
+    let before = s.doc().revision();
+    let id = s.doc().sheets()[0].id.clone();
+    let target = ok(&mut s, "sheet.next", json!({"sheet":id}));
+    assert_eq!(
+        target,
+        json!({"sheet":s.doc().sheets()[1].id,"sheetIndex":1,"moved":true})
+    );
+    let edge = ok(&mut s, "sheet.next", json!({"sheet":1}));
+    assert_eq!(edge["sheetIndex"], 1);
+    assert_eq!(edge["moved"], false);
+    assert!(run(&mut s, "sheet.next", json!({"sheet":"missing"})).is_err());
+    assert_eq!(s.doc().revision(), before);
+}
