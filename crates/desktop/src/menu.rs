@@ -125,6 +125,7 @@ impl Action {
             Action::SwitchRepresentation => "view.switchMapOutliner",
             Action::SelectAll => "select.all",
             Action::SelectDescendants => "select.descendants",
+            Action::SelectSiblings => "select.siblings",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_) | Action::FitScreen | Action::Quit => {
                 return None;
@@ -416,6 +417,13 @@ impl App {
                     entry(
                         "选择全部后代主题",
                         Action::SelectDescendants,
+                        None,
+                        selected,
+                        false,
+                    ),
+                    entry(
+                        "选择并列主题",
+                        Action::SelectSiblings,
                         None,
                         selected,
                         false,

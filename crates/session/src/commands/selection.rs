@@ -35,3 +35,16 @@ pub(super) fn descendants(s: &mut Session, args: &Args) -> Result<Value, Command
     }
     Ok(result(s, page, keys.into_iter()))
 }
+
+pub(super) fn siblings(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let (page, key) = anchor(s, args)?;
+    let doc = s.doc();
+    let node = doc.topic(key).ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let Some(parent) = node.parent().and_then(|p| doc.topic(p)) else {
+        return Err(CommandError::BadArgs("中心主题没有并列主题".into()));
+    };
+    if !parent.children().contains(&key) {
+        return Err(mm_model::ModelError::NotAttached.into());
+    }
+    Ok(result(s, page, parent.children().iter().copied()))
+}

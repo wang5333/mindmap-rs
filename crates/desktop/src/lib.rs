@@ -83,6 +83,7 @@ pub enum Action {
     SwitchRepresentation,
     SelectAll,
     SelectDescendants,
+    SelectSiblings,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -849,6 +850,11 @@ impl App {
             Action::SelectDescendants => {
                 if let Some(id) = self.selected.clone() {
                     self.run("select.descendants", json!({"topic":id}));
+                }
+            }
+            Action::SelectSiblings => {
+                if let Some(id) = self.selected.clone() {
+                    self.run("select.siblings", json!({"topic":id}));
                 }
             }
             Action::FitScreen => self.view.fit_requested = true,

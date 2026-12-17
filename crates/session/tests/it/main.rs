@@ -1206,3 +1206,18 @@ fn selection_descendants_distinguishes_branches() {
     assert_eq!(result["topics"], json!([x, id(&mut s, "甲一子")]));
     assert_eq!(s.doc().revision(), rev);
 }
+
+#[test]
+fn selection_siblings_distinguishes_branches() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    let x = add(&mut s, &a, "甲一");
+    add(&mut s, &x, "甲一子");
+    let b = add(&mut s, &r, "乙");
+    add(&mut s, &b, "乙一");
+    let rev = s.doc().revision();
+    let result = ok(&mut s, "select.siblings", json!({"topic":a}));
+    assert_eq!(result["topics"], json!([a, b]));
+    assert_eq!(s.doc().revision(), rev);
+}
