@@ -9,6 +9,7 @@ mod fields;
 mod find_replace;
 mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
+mod selection;
 mod sheet_fields;
 mod structure;
 mod style;
@@ -205,6 +206,17 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 ];
 
 static REGISTRY: &[CommandSpec] = &[
+    CommandSpec {
+        id: "select.all",
+        title: "全选画布主题（含折叠分支及附属主题），按文档顺序返回 topics",
+        effect: Effect::Query,
+        params: &[opt(
+            "sheet",
+            ParamKind::Sheet,
+            "画布 ID 或序号，窗口默认当前画布，无窗口默认第一张",
+        )],
+        run: selection::all,
+    },
     CommandSpec {
         id: "edit.lineBreak",
         title: "在标题指定字符位置插入换行，可替换选区。窗口编辑中作用于草稿，提交标题后写入文档",

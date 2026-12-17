@@ -10,6 +10,7 @@ delete.branch
 deleteSingleTopic.leaf
 duplicate.branch
 moveDown.first
+select.all.default5
 view.actualSize.reset
 view.formatPanel.style.open
 view.navPanel.markers.empty

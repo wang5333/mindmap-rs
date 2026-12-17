@@ -1439,3 +1439,14 @@ fn command_enter_edits_draft_without_adding_parent() {
     }
     id_by_title(&h, "\nA");
 }
+
+#[test]
+fn select_all_and_escape_update_status() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    press_with(&mut h, Modifiers::COMMAND, Key::A);
+    assert_eq!(h.state().selection_count(), 4);
+    h.get_by_label("已选 4 个主题");
+    press(&mut h, Key::Escape);
+    assert_eq!(h.state().selection_count(), 0);
+}

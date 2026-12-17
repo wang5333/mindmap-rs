@@ -1,0 +1,26 @@
+{
+  "title": "视图与交互",
+  "cases": [
+    {
+      "id": "select.all.default5",
+      "title": "全选中心主题和四个分支",
+      "original": "selectAll",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "select.all"
+        }
+      ],
+      "expect": [
+        {
+          "query": "select.all",
+          "at": "/topics",
+          "length": 5
+        }
+      ],
+      "note": "只比较返回的选区大小。连续派发的其他选择命令没有可靠的差分。"
+    }
+  ]
+}

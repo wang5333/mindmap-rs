@@ -1175,3 +1175,19 @@ fn line_break_replaces_unicode_range_atomically() {
         "甲🦀乙"
     );
 }
+
+#[test]
+fn all_topics_preserves_order_skips_other_sheets_and_includes_hidden() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    let b = add(&mut s, &a, "乙");
+    ok(&mut s, "topic.setFolded", json!({"topic":a,"folded":true}));
+    ok(&mut s, "sheet.add", json!({}));
+    let rev = s.doc().revision();
+    assert_eq!(
+        ok(&mut s, "select.all", json!({}))["topics"],
+        json!([r, a, b])
+    );
+    assert_eq!(s.doc().revision(), rev);
+}

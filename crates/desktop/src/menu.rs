@@ -123,6 +123,7 @@ impl Action {
             Action::Outliner => "view.outliner",
             Action::MindMap => "view.mindMap",
             Action::SwitchRepresentation => "view.switchMapOutliner",
+            Action::SelectAll => "select.all",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_) | Action::FitScreen | Action::Quit => {
                 return None;
@@ -410,6 +411,7 @@ impl App {
                         true,
                         true,
                     ),
+                    entry("全选主题", Action::SelectAll, key(CMD, Key::A), true, false),
                     entry("主题导航", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

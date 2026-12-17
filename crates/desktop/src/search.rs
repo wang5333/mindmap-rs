@@ -79,7 +79,7 @@ impl Search {
         }
         app.center_root = false;
         app.reveal = Some(id.into());
-        app.selected = Some(id.into());
+        app.select_one(Some(id.into()));
         let kind = if row["field"] == "note" {
             "笔记"
         } else {

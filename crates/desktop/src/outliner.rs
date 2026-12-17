@@ -30,7 +30,7 @@ impl App {
             .position(|(k, _)| Some(*k) == selected)
             .map_or(0, |i| if down { i + 1 } else { i.saturating_sub(1) });
         if let Some((key, _)) = rows.get(index) {
-            self.selected = self.id_of(*key);
+            self.select_one(self.id_of(*key));
             self.reveal = self.selected.clone();
         }
     }
@@ -119,7 +119,7 @@ impl App {
                         }
                         let title = topic.title_str().replace('\n', " ");
                         let r = ui.selectable_label(
-                            selected == Some(key),
+                            selected == Some(key) || self.multiple.contains(&key),
                             if title.is_empty() {
                                 "（无标题）"
                             } else {
@@ -138,7 +138,7 @@ impl App {
         });
         if let Some((id, action)) = picked {
             self.commit_edit();
-            self.selected = Some(id);
+            self.select_one(Some(id));
             if let Some(action) = action {
                 self.perform(action);
             }

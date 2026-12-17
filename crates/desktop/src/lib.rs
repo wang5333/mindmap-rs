@@ -81,6 +81,7 @@ pub enum Action {
     Outliner,
     MindMap,
     SwitchRepresentation,
+    SelectAll,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -203,6 +204,7 @@ pub struct App {
     sheet: usize,
     view: View,
     selected: Option<String>,
+    multiple: std::collections::HashSet<TopicKey>,
     editing: Option<Editing>,
     layout: Option<SheetLayout>,
     /// 布局是按哪一版文档算的；`None` 表示要重算。
@@ -251,6 +253,7 @@ impl App {
             sheet: 0,
             view: View::default(),
             selected: None,
+            multiple: Default::default(),
             editing: None,
             layout: None,
             layout_stamp: None,
@@ -279,12 +282,23 @@ impl App {
         &self.session
     }
 
+    fn select_one(&mut self, id: Option<String>) {
+        self.multiple.clear();
+        self.selected = id;
+    }
+    pub fn selection_count(&self) -> usize {
+        if self.multiple.is_empty() {
+            usize::from(self.selected.is_some())
+        } else {
+            self.multiple.len()
+        }
+    }
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
     }
 
     pub fn select(&mut self, id: Option<&str>) {
-        self.selected = id.map(str::to_string);
+        self.select_one(id.map(str::to_string));
     }
 
     pub fn sheet(&self) -> usize {
@@ -481,9 +495,35 @@ impl App {
             if let Some(index) = result["sheetIndex"].as_u64() {
                 self.switch_sheet(index as usize);
             }
-            self.selected = result["topic"].as_str().map(str::to_owned);
+            self.select_one(result["topic"].as_str().map(str::to_owned));
             self.reveal = self.selected.clone();
             self.center_root = false;
+            return Ok(result);
+        }
+        if id.starts_with("select.") {
+            if self.editing.is_some() {
+                return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
+            }
+            let mut args = args.clone();
+            if id == "select.all" {
+                args.entry("sheet").or_insert(json!(self.sheet));
+            }
+            let result = self.session.run(id, &args)?;
+            if let Some(page) = result["sheetIndex"].as_u64() {
+                self.switch_sheet(page as usize);
+            }
+            let ids = result["topics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str);
+            self.select_one(None);
+            self.multiple = ids.filter_map(|id| self.session.doc().find(id)).collect();
+            if self.multiple.len() == 1
+                && let Some(&key) = self.multiple.iter().next()
+            {
+                self.select_one(self.id_of(key));
+            }
             return Ok(result);
         }
         if matches!(id, "edit.undo" | "edit.redo") {
@@ -546,7 +586,7 @@ impl App {
             self.cache_counts(&result);
         }
         if id == "edit.goToCentral" {
-            self.selected = result["rootTopic"].as_str().map(str::to_owned);
+            self.select_one(result["rootTopic"].as_str().map(str::to_owned));
             self.view.fit_requested = false;
             self.reveal = None;
             self.center_root = true;
@@ -585,7 +625,7 @@ impl App {
     fn document_replaced(&mut self) {
         self.epoch += 1;
         self.sheet = 0;
-        self.selected = None;
+        self.select_one(None);
         self.editing = None;
         self.search = None;
         self.rename = None;
@@ -607,7 +647,7 @@ impl App {
             .topic(key)
             .map(|t| t.title_str().to_string())
             .unwrap_or_default();
-        self.selected = Some(id.to_string());
+        self.select_one(Some(id.to_string()));
         self.editing = Some(Editing {
             topic: id.to_string(),
             text: replace_with.map_or(current, str::to_string),
@@ -693,7 +733,7 @@ impl App {
                         .run("edit.deleteSingleTopic", json!({ "topic": id }))
                         .is_some()
                 {
-                    self.selected = None;
+                    self.select_one(None);
                 }
             }
             Action::Duplicate => {
@@ -702,7 +742,7 @@ impl App {
                     && let Some(new_id) = result.get("id").and_then(Value::as_str)
                 {
                     self.reveal = Some(new_id.to_string());
-                    self.selected = Some(new_id.to_string());
+                    self.select_one(Some(new_id.to_string()));
                 }
             }
             Action::ToggleFold => {
@@ -802,6 +842,9 @@ impl App {
             Action::SwitchRepresentation => {
                 self.run("view.switchMapOutliner", json!({}));
             }
+            Action::SelectAll => {
+                self.run("select.all", json!({}));
+            }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
@@ -825,7 +868,7 @@ impl App {
     /// 撤销或重做之后，选中的主题可能已经不在了。
     fn after_history(&mut self) {
         if self.selected.is_some() && self.selected_key().is_none() {
-            self.selected = None;
+            self.select_one(None);
         }
         let sheets = self.session.doc().sheets().len();
         if self.sheet >= sheets {
@@ -838,7 +881,7 @@ impl App {
         if index < self.session.doc().sheets().len() && index != self.sheet {
             self.sheet = index;
             self.highlight = None;
-            self.selected = None;
+            self.select_one(None);
             self.center_root = true;
             self.view = View::default();
         }
@@ -908,7 +951,7 @@ impl App {
         let Some(id) = self.id_of(key) else { return };
         if self.session.view().outliner {
             if let Some(result) = self.run("outline.quickDelete", json!({"topic":id})) {
-                self.selected = result["next"].as_str().map(str::to_owned);
+                self.select_one(result["next"].as_str().map(str::to_owned));
                 self.reveal = self.selected.clone();
             }
             return;
@@ -927,7 +970,7 @@ impl App {
             doc.topic(neighbour).map(|t| t.id.clone())
         });
         if self.run("topic.delete", json!({ "topic": id })).is_some() {
-            self.selected = next;
+            self.select_one(next);
         }
     }
 
@@ -1093,7 +1136,7 @@ impl App {
             self.epoch += 1;
             self.layout_stamp = None;
             self.search = None;
-            self.selected = None;
+            self.select_one(None);
             self.editing = None;
             self.sheet = 0;
             self.center_root = true;
@@ -1112,6 +1155,12 @@ impl App {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.frames += 1;
         self.serve_agent();
+        self.multiple.retain(|&k| {
+            self.session
+                .doc()
+                .topic(k)
+                .is_some_and(|topic| self.session.doc().find(&topic.id) == Some(k))
+        });
         let ctx = ui.ctx().clone();
         if self.sheet >= self.session.doc().sheets().len() {
             self.sheet = 0;
@@ -1279,7 +1328,7 @@ impl App {
             }
         }
         if ctx.input_mut(|i| i.consume_key(none, Key::Escape)) {
-            self.selected = None;
+            self.select_one(None);
         }
 
         // 选中主题后直接打字：开始编辑并替换原标题。
@@ -1313,7 +1362,7 @@ impl App {
         if let Some(node) = target.and_then(|i| layout.nodes.get(i)) {
             let id = self.id_of(node.topic);
             self.reveal = id.clone();
-            self.selected = id;
+            self.select_one(id);
         }
     }
 
@@ -1462,6 +1511,9 @@ impl App {
                     ui.label(egui::RichText::new(status).weak());
                 }
                 if let Some(layout) = &self.layout {
+                    if !self.multiple.is_empty() {
+                        ui.label(format!("已选 {} 个主题", self.multiple.len()));
+                    }
                     let label = self
                         .counts
                         .as_ref()
@@ -1517,7 +1569,7 @@ impl App {
             self.switch_sheet(page);
             self.center_root = false;
             self.reveal = Some(id.clone());
-            self.selected = Some(id);
+            self.select_one(Some(id));
         }
     }
 
@@ -1560,7 +1612,7 @@ impl App {
             self.switch_sheet(sheet);
             self.center_root = false;
             self.reveal = Some(id.clone());
-            self.selected = Some(id);
+            self.select_one(Some(id));
         }
     }
 
@@ -1600,7 +1652,10 @@ impl App {
                             title = format!("{title}　+{}", node.hidden);
                         }
                         if ui
-                            .selectable_label(selected == Some(node.topic), title)
+                            .selectable_label(
+                                selected == Some(node.topic) || self.multiple.contains(&node.topic),
+                                title,
+                            )
                             .clicked()
                         {
                             clicked = Some(topic.id.clone());
@@ -1612,7 +1667,7 @@ impl App {
         if let Some(id) = clicked {
             self.commit_edit();
             self.reveal = Some(id.clone());
-            self.selected = Some(id);
+            self.select_one(Some(id));
         }
     }
 

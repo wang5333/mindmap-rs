@@ -250,7 +250,7 @@ impl App {
                     self.run("topic.setFolded", json!({ "topic": id }));
                 }
             } else {
-                self.selected = hit.and_then(|index| self.id_of(layout.nodes[index].topic));
+                self.select_one(hit.and_then(|index| self.id_of(layout.nodes[index].topic)));
             }
         }
         if response.double_clicked()
@@ -434,7 +434,7 @@ impl App {
         };
         if let Some(args) = args {
             self.run("topic.move", args);
-            self.selected = Some(topic);
+            self.select_one(Some(topic));
         }
     }
 
@@ -613,7 +613,7 @@ impl App {
                 paint_marker(painter, origin, cell, &marker.id);
             }
 
-            if selected == Some(node.topic) {
+            if selected == Some(node.topic) || self.multiple.contains(&node.topic) {
                 painter.rect_stroke(
                     rect.expand(3.0),
                     radius + 3.0,
