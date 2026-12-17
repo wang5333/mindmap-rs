@@ -132,3 +132,13 @@ fn align_right() {
         |rs| rs.iter().map(|r| r.right()).fold(f32::MIN, f32::max),
     );
 }
+
+#[test]
+fn align_top() {
+    check_alignment(
+        "topic.alignTop",
+        "y",
+        |r| r.y,
+        |rs| rs.iter().map(|r| r.y).fold(f32::MAX, f32::min),
+    );
+}

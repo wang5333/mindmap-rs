@@ -55,6 +55,7 @@ pub enum Action {
     AlignLeft,
     AlignCenter,
     AlignRight,
+    AlignTop,
     AddFloating,
     AddChild,
     AddSibling {
@@ -1011,6 +1012,7 @@ impl App {
                 | Action::AlignLeft
                 | Action::AlignCenter
                 | Action::AlignRight
+                | Action::AlignTop
                 | Action::KeepTextOnly
         ) && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
@@ -1147,6 +1149,7 @@ impl App {
             | Action::AlignLeft
             | Action::PasteStyle
             | Action::AlignRight
+            | Action::AlignTop
             | Action::KeepTextOnly => {
                 if let Some(command) = action.command() {
                     if !self.multiple.is_empty() {

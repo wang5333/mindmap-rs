@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(crate) enum Alignment {
+    Top,
     Right,
     Center,
     Left,
@@ -19,6 +20,7 @@ pub(crate) fn mode(id: &str) -> Option<Alignment> {
         "topic.alignLeft" => Some(Alignment::Left),
         "topic.alignCenter" => Some(Alignment::Center),
         "topic.alignRight" => Some(Alignment::Right),
+        "topic.alignTop" => Some(Alignment::Top),
         _ => None,
     }
 }
@@ -80,26 +82,30 @@ pub(crate) fn align(
         let rect = *rects
             .get(&key)
             .ok_or_else(|| CommandError::BadArgs("自由主题没有可用布局".into()))?;
-        let half = f64::from(rect.w) / 2.0;
-        min = min.min(x - half);
-        max = max.max(x + half);
-        pending.push((key, pos, x, half));
+        let (center, half) = match mode {
+            Alignment::Top => (y, f64::from(rect.h) / 2.0),
+            Alignment::Left | Alignment::Center | Alignment::Right => (x, f64::from(rect.w) / 2.0),
+        };
+        min = min.min(center - half);
+        max = max.max(center + half);
+        pending.push((key, pos, center, half));
     }
 
     let mut changed = 0usize;
-    for (key, mut pos, old_x, half) in pending {
-        let new_x = match mode {
-            Alignment::Left => min + half,
-            Alignment::Right => max - half,
-            Alignment::Center => (min + max) / 2.0,
+    for (key, mut pos, old_center, half) in pending {
+        let (axis, new_center) = match mode {
+            Alignment::Left => ("x", min + half),
+            Alignment::Top => ("y", min + half),
+            Alignment::Right => ("x", max - half),
+            Alignment::Center => ("x", (min + max) / 2.0),
         };
-        if new_x.abs() > 1e7 {
+        if new_center.abs() > 1e7 {
             return Err(CommandError::BadArgs("对齐后的位置超出范围".into()));
         }
-        if (new_x - old_x).abs() < 1e-8 {
+        if (new_center - old_center).abs() < 1e-8 {
             continue;
         }
-        pos["x"] = json!(new_x);
+        pos[axis] = json!(new_center);
         if set_field(s, Owner::Topic(key), "position", Some(pos))? {
             changed += 1;
         }
