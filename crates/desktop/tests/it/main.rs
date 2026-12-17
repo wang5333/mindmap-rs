@@ -3920,3 +3920,86 @@ fn align_middle_uses_window_layout() {
 fn align_bottom_uses_window_layout() {
     check_window_alignment(Action::AlignBottom, |r| r.bottom());
 }
+
+fn check_window_distribution(
+    action: Action,
+    start: fn(mm_layout::Rect) -> f32,
+    end: fn(mm_layout::Rect) -> f32,
+) {
+    let mut h = harness();
+    for (i, (v, title)) in [
+        (-350.0, "甲"),
+        (-185.0, "很长的标题\n第二行"),
+        (330.0, "丙丙丙\n第二行\n第三行"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        h.state_mut()
+            .run_for_agent(
+                "topic.addFloating",
+                serde_json::json!({"title": title, "x": v, "y": v})
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+        h.run();
+        if i > 0 {
+            h.state_mut().perform(Action::SelectFloating);
+            h.run();
+            let enabled = h
+                .state()
+                .menus()
+                .iter()
+                .flat_map(|m| m.entries())
+                .find(|e| e.action == action)
+                .unwrap()
+                .enabled;
+            assert_eq!(enabled, i == 2);
+        }
+    }
+    // 快照
+    let before = doc(&h).clone();
+
+    // 执行分布
+    h.state_mut().perform(action);
+    h.run();
+
+    // 取各节点矩形，按 start 排序
+    let mut rects: Vec<mm_layout::Rect> = h
+        .state()
+        .layout()
+        .unwrap()
+        .nodes
+        .iter()
+        .skip(1)
+        .map(|n| n.rect)
+        .collect();
+    assert_eq!(rects.len(), 3);
+    rects.sort_by(|a, b| start(*a).total_cmp(&start(*b)));
+
+    // 验证相邻间距差小于 0.01
+    let gap0 = start(rects[1]) - end(rects[0]);
+    let gap1 = start(rects[2]) - end(rects[1]);
+    assert!(
+        (gap0 - gap1).abs() < 0.01,
+        "间距差过大: gap0={gap0}, gap1={gap1}"
+    );
+
+    // 验证不同宽高
+    assert_ne!(rects[0].w, rects[1].w);
+    assert_ne!(rects[0].h, rects[1].h);
+    // 撤销后恢复
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert!(doc(&h).content_eq(&before), "撤销后应恢复原始文档");
+}
+
+#[test]
+fn test_distribute_h() {
+    check_window_distribution(
+        Action::DistributeH,
+        |r: mm_layout::Rect| r.x,
+        |r: mm_layout::Rect| r.right(),
+    );
+}

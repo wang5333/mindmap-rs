@@ -166,3 +166,103 @@ fn align_bottom() {
         |rs| rs.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max),
     );
 }
+
+fn bounds<const N: usize>(s: &Session, ids: [&str; N]) -> [mm_layout::Rect; N] {
+    let layout = mm_layout::layout_sheet(
+        s.doc(),
+        0,
+        &mm_layout::EstimateMeasurer,
+        &mm_layout::Metrics::default(),
+    )
+    .unwrap();
+    ids.map(|id| {
+        layout
+            .nodes
+            .iter()
+            .find(|n| Some(n.topic) == s.doc().find(id))
+            .unwrap()
+            .rect
+    })
+}
+
+fn check_distribution(
+    cmd: &str,
+    axis: &str,
+    start: fn(mm_layout::Rect) -> f32,
+    end: fn(mm_layout::Rect) -> f32,
+) {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[{"id":"m","title":"普通"}],"detached":[{"id":"a","title":"短","position":{"x":-450.25,"y":-450.25,"z":99}},
+    {"id":"b","title":"两行\n第二行","position":{"x":-60,"y":-60,"z":99}},
+    {"id":"c","title":"较长的第三个主题\n第二行\n第三行","position":{"x":55.5,"y":55.5,"z":99}},
+    {"id":"d","title":"最后一个\n第二行\n第三行\n第四行","position":{"x":650,"y":650,"z":99}}]}}"#,
+    );
+    let before = s.doc().clone();
+    let ids = ["a", "b", "c", "d"];
+    let r0 = bounds(&s, ids);
+    let original = ids.map(|id| field(&s, id, "position").unwrap());
+    for selection in [
+        json!(["a", "b"]),
+        json!(["a", "b", "m"]),
+        json!(["b", "b", "a"]),
+    ] {
+        assert!(run(&mut s, cmd, json!({"topic":selection})).is_err());
+        assert!(s.doc().content_eq(&before));
+        assert!(!s.can_undo());
+    }
+    let args = json!({"topic":["b","d","a","c"]});
+    assert_eq!(ok(&mut s, cmd, args.clone())["changed"], 2);
+    let r1 = bounds(&s, ids);
+    // 首尾保持
+    assert!((start(r1[0]) - start(r0[0])).abs() < 0.001);
+    assert!((end(r1[3]) - end(r0[3])).abs() < 0.001);
+
+    // 三段边间距相等
+    let g1 = start(r1[1]) - end(r1[0]);
+    let g2 = start(r1[2]) - end(r1[1]);
+    let g3 = start(r1[3]) - end(r1[2]);
+    assert!((g1 - g2).abs() < 0.001);
+    assert!((g2 - g3).abs() < 0.001);
+
+    let other = if axis == "x" { "y" } else { "x" };
+    for (id, old) in ids.into_iter().zip(original) {
+        let pos = field(&s, id, "position").unwrap();
+        assert_eq!(pos[other], old[other]);
+        assert_eq!(pos["z"], old["z"]);
+    }
+    let after = s.doc().clone();
+    assert_eq!(ok(&mut s, cmd, args)["changed"], 0);
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(s.doc().content_eq(&after));
+}
+
+#[test]
+fn test_distribute_h() {
+    check_distribution("topic.distributeH", "x", |r| r.x, |r| r.right());
+}
+
+#[test]
+fn distribute_h_overlapping() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"detached":[{"id":"a","title":"甲","position":{"x":-30,"y":0}},{"id":"b","title":"甲","position":{"x":-30,"y":0}},{"id":"c","title":"甲","position":{"x":-30,"y":0}}]}}"#,
+    );
+
+    let left = bounds(&s, ["a", "b", "c"])[0].x;
+
+    let result = ok(
+        &mut s,
+        "topic.distributeH",
+        json!({"topic": ["c", "b", "a"]}),
+    );
+    assert_eq!(result["changed"], json!(2));
+
+    let rs = bounds(&s, ["a", "b", "c"]);
+
+    assert!((rs[0].x - left).abs() < 0.001);
+
+    for i in 0..rs.len() - 1 {
+        assert!((rs[i].right() - rs[i + 1].x).abs() < 0.001);
+    }
+}

@@ -97,6 +97,7 @@ impl Action {
             Action::AlignRight => "topic.alignRight",
             Action::AlignTop => "topic.alignTop",
             Action::AlignMiddle => "topic.alignMiddle",
+            Action::DistributeH => "topic.distributeH",
             Action::AlignBottom => "topic.alignBottom",
             Action::AddFloating => "topic.addFloating",
             Action::AddChild => "topic.addChild",
@@ -490,6 +491,13 @@ impl App {
                         false,
                     ),
                     entry("自由主题居下", Action::AlignBottom, None, can_align, false),
+                    entry(
+                        "自由主题横向等距分布",
+                        Action::DistributeH,
+                        None,
+                        can_align && self.multiple.len() >= 3,
+                        false,
+                    ),
                     entry(
                         "重设样式",
                         Action::ResetStyle,

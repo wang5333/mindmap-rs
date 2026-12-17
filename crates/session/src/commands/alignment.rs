@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(crate) enum Alignment {
+    DistributeH,
     Bottom,
     Middle,
     Top,
@@ -25,6 +26,7 @@ pub(crate) fn mode(id: &str) -> Option<Alignment> {
         "topic.alignTop" => Some(Alignment::Top),
         "topic.alignMiddle" => Some(Alignment::Middle),
         "topic.alignBottom" => Some(Alignment::Bottom),
+        "topic.distributeH" => Some(Alignment::DistributeH),
         _ => None,
     }
 }
@@ -36,6 +38,10 @@ pub(crate) fn align(
     mode: Alignment,
 ) -> Result<Value, CommandError> {
     let keys = topic_edit::targets(s, args)?;
+    let distribute = matches!(mode, Alignment::DistributeH);
+    if distribute && keys.len() < 3 {
+        return Err(CommandError::BadArgs("等距分布至少需要三个自由主题".into()));
+    }
     if keys.len() < 2 {
         return Err(CommandError::BadArgs("请选择至少两个自由主题".into()));
     }
@@ -67,7 +73,9 @@ pub(crate) fn align(
             .topic(key)
             .ok_or(mm_model::ModelError::NoSuchTopic)?;
         if t.parent() != Some(root) || !matches!(t.slot(), Slot::Aux(k) if k == "detached") {
-            return Err(CommandError::BadArgs("只能对齐画布直属的自由主题".into()));
+            return Err(CommandError::BadArgs(
+                "对齐和分布仅适用于画布直属的自由主题".into(),
+            ));
         }
         let pos = t
             .extra
@@ -88,16 +96,29 @@ pub(crate) fn align(
             .ok_or_else(|| CommandError::BadArgs("自由主题没有可用布局".into()))?;
         let (center, half) = match mode {
             Alignment::Top | Alignment::Middle | Alignment::Bottom => (y, f64::from(rect.h) / 2.0),
-            Alignment::Left | Alignment::Center | Alignment::Right => (x, f64::from(rect.w) / 2.0),
+            Alignment::Left | Alignment::Center | Alignment::Right | Alignment::DistributeH => {
+                (x, f64::from(rect.w) / 2.0)
+            }
         };
         min = min.min(center - half);
         max = max.max(center + half);
         pending.push((key, pos, center, half));
     }
 
+    let gap = if distribute {
+        distribution_gap(&mut pending, min, max)
+    } else {
+        0.0
+    };
+    let mut cursor = min;
     let mut changed = 0usize;
     for (key, mut pos, old_center, half) in pending {
         let (axis, new_center) = match mode {
+            Alignment::DistributeH => {
+                let new_x = cursor + half;
+                cursor = new_x + half + gap;
+                ("x", new_x)
+            }
             Alignment::Left => ("x", min + half),
             Alignment::Top => ("y", min + half),
             Alignment::Right => ("x", max - half),
@@ -106,7 +127,7 @@ pub(crate) fn align(
             Alignment::Middle => ("y", (min + max) / 2.0),
         };
         if new_center.abs() > 1e7 {
-            return Err(CommandError::BadArgs("对齐后的位置超出范围".into()));
+            return Err(CommandError::BadArgs("调整后的位置超出范围".into()));
         }
         if (new_center - old_center).abs() < 1e-8 {
             continue;
@@ -118,4 +139,13 @@ pub(crate) fn align(
     }
 
     Ok(json!({"changed": changed}))
+}
+
+fn distribution_gap(items: &mut [(TopicKey, Value, f64, f64)], min: f64, max: f64) -> f64 {
+    items.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+    let span = max - min;
+    let total_size: f64 = items.iter().map(|it| it.3 * 2.0).sum();
+    let gaps = items.len() - 1;
+    let gap = (span - total_size) / gaps as f64;
+    gap.max(0.0)
 }
