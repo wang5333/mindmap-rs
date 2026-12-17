@@ -1,0 +1,64 @@
+{
+  "title": "外框、标注",
+  "cases": [
+    {
+      "id": "boundary.add.leaf",
+      "title": "选中一个没有子主题的分支，插入外框",
+      "original": "editor.addBoundary",
+      "source": "observed/01 §1.2",
+      "trust": "A",
+      "fixture": "default5",
+      "steps": [{"run": "boundary.add", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"field": "boundaries", "of": "#root", "length": 1},
+        {"field": "boundaries", "of": "#root", "at": "/0/rangeType", "equals": "children"},
+        {"field": "boundaries", "of": "#root", "at": "/0/rangeStart", "equals": 0},
+        {"field": "boundaries", "of": "#root", "at": "/0/rangeEnd", "equals": 0},
+        {"field": "boundaries", "of": "@Main Topic 1", "absent": true}
+      ],
+      "note": "外框记在父主题上，范围是被选主题在同级里的序号。命令还没做，参数名是暂定的"
+    },
+    {
+      "id": "boundary.add.withChildren",
+      "title": "选中一个有两个子主题的分支，插入外框",
+      "original": "editor.addBoundary",
+      "source": "observed/01 第五节第 7 条",
+      "trust": "A",
+      "fixture": "default5",
+      "steps": [
+        {"run": "topic.addChild", "args": {"parent": "@Main Topic 1", "title": "甲"}},
+        {"run": "topic.addChild", "args": {"parent": "@Main Topic 1", "title": "乙"}},
+        {"run": "boundary.add", "args": {"topic": "@Main Topic 1"}}
+      ],
+      "expect": [
+        {"field": "boundaries", "of": "#root", "length": 1},
+        {"field": "boundaries", "of": "@Main Topic 1", "absent": true}
+      ],
+      "note": "外框同样记在父主题上，不是记在被选主题自己身上"
+    },
+    {
+      "id": "boundary.add.root",
+      "title": "选中中心主题，插入外框",
+      "original": "editor.addBoundary",
+      "source": "observed/01 §1.2",
+      "trust": "A",
+      "fixture": "default5",
+      "steps": [{"run": "boundary.add", "args": {"topic": "#root"}, "mayRefuse": true}],
+      "expect": [{"unchanged": true}],
+      "note": "中心主题没有父主题，原版什么都不做"
+    },
+    {
+      "id": "callout.add.branch",
+      "title": "给一个分支主题插入标注",
+      "original": "editor.addCallout",
+      "source": "observed/01 §1.2、observed/03 §4",
+      "trust": "A",
+      "fixture": "default5",
+      "steps": [{"run": "topic.addCallout", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 1", "    标注 [callout]", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]}
+      ],
+      "note": "标注默认标题是中文界面下的值。命令还没做，参数名是暂定的"
+    }
+  ]
+}

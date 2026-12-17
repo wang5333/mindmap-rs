@@ -1,0 +1,10 @@
+{
+  "note": "对应实测记录用的起始文档：中心主题 Central Topic，下面 4 个分支 Main Topic 1 到 4。原版的这份文档是「导图」结构；这里只搭出同样的树，不设结构。",
+  "steps": [
+    {"run": "topic.setTitle", "args": {"topic": "#root", "title": "Central Topic"}},
+    {"run": "topic.addChild", "args": {"parent": "#root", "title": "Main Topic 1"}},
+    {"run": "topic.addChild", "args": {"parent": "#root", "title": "Main Topic 2"}},
+    {"run": "topic.addChild", "args": {"parent": "#root", "title": "Main Topic 3"}},
+    {"run": "topic.addChild", "args": {"parent": "#root", "title": "Main Topic 4"}}
+  ]
+}

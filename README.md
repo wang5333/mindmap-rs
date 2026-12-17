@@ -20,6 +20,7 @@
 | 第一天做什么、何时停下来解决风险、双机怎样验收 | [交付计划](docs/delivery.md) |
 | 第一份原版样本怎样制作、改动、比对和记录 | [双机交稿测试单](docs/roundtrip.md) |
 | 别人在运行中的原版上测到的命令行为和量到的尺寸（不是我们的验收结果） | [原版实测记录](docs/observed/README.md) |
+| 我们的命令和原版记录的行为一不一样、差在哪 | [原版行为对照](docs/conformance.md)（自动生成，不手改），用例写法见 [conformance/README.md](conformance/README.md) |
 
 ## 工程现状与运行方式
 

@@ -1,0 +1,126 @@
+{
+  "title": "增加、删除、复制、移动主题",
+  "cases": [
+    {
+      "id": "addChild.defaultTitle",
+      "title": "给分支主题插入子主题，不给标题",
+      "original": "editor.addSubTopic",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "topic.addChild", "args": {"parent": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 1", "    细分主题 1", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ],
+      "note": "默认标题是中文界面下的值"
+    },
+    {
+      "id": "addSibling.after",
+      "title": "在分支主题之后插入同级主题，不给标题",
+      "original": "editor.addTopic",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "topic.addSibling", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 1", "  分支主题 5", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ],
+      "note": "默认标题是中文界面下的值；编号 5 是「中心主题下第 5 个分支」"
+    },
+    {
+      "id": "addSibling.before",
+      "title": "在分支主题之前插入同级主题，不给标题",
+      "original": "editor.addTopicBefore",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "topic.addSibling", "args": {"topic": "@Main Topic 1", "before": true}}],
+      "expect": [
+        {"outline": ["Central Topic", "  分支主题 5", "  Main Topic 1", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ]
+    },
+    {
+      "id": "addParent.leaf",
+      "title": "给叶子主题插入上级主题",
+      "original": "editor.addParentTopic",
+      "source": "observed/01 §1.1 和第五节第 1 条",
+      "trust": "A",
+      "fixture": "default5",
+      "steps": [{"run": "topic.addParent", "args": {"topic": "@Main Topic 2"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 1", "  *", "    Main Topic 2", "  Main Topic 3", "  Main Topic 4"]}
+      ],
+      "note": "新主题占原主题的位置，原主题成为它唯一的子主题。新主题的默认标题记录里有矛盾，这里不核对"
+    },
+    {
+      "id": "duplicate.branch",
+      "title": "复制一个分支主题",
+      "original": "duplicate",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "edit.duplicate", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 1", "  Main Topic 1", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ]
+    },
+    {
+      "id": "delete.branch",
+      "title": "删除一个分支主题",
+      "original": "delete",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "topic.delete", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ]
+    },
+    {
+      "id": "deleteSingleTopic.leaf",
+      "title": "对没有子主题的分支用「删除单个主题」",
+      "original": "deleteSingleTopic",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "edit.deleteSingleTopic", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ],
+      "note": "有子主题时子主题去哪，记录里没有测"
+    },
+    {
+      "id": "clearText.branch",
+      "title": "清空一个分支主题的文本",
+      "original": "editor.clearText",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "edit.clearText", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  ", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ],
+      "note": "主题还在，只是标题空了"
+    },
+    {
+      "id": "moveDown.first",
+      "title": "把第一个分支和下一个同级主题交换",
+      "original": "editor.exchangeSiblingTopicDown",
+      "source": "observed/01 第二节",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "topic.moveDown", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"outline": ["Central Topic", "  Main Topic 2", "  Main Topic 1", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ]
+    }
+  ]
+}

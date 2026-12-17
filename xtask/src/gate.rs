@@ -1,6 +1,6 @@
 //! 提交前的总检查。任何一步不过都不算完成。
 
-use crate::{Result, corpus, layers, parity};
+use crate::{Result, conform, corpus, layers, parity};
 use std::path::Path;
 use std::process::Command;
 
@@ -33,6 +33,7 @@ pub fn run(root: &Path) -> Result<()> {
     layers::run(root)?;
     parity::run(root, true)?;
     corpus::run(root)?;
+    conform::run(root, &["--check".to_string()])?;
     println!("\n✓ 全部通过");
     Ok(())
 }

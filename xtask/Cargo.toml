@@ -11,6 +11,7 @@ serde_json.workspace = true
 sha2.workspace = true
 mm-catalog.workspace = true
 mm-layout.workspace = true
+mm-model.workspace = true
 mm-session.workspace = true
 resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 

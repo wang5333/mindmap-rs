@@ -16,7 +16,7 @@
 cargo xtask gate
 ```
 
-它依次检查格式、Clippy（警告即失败）、全部测试、分层、功能清单是否过期、样本库摘要。任何一步不过都不算完成。没跑过的检查不能写成通过。
+它依次检查格式、Clippy（警告即失败）、全部测试、分层、功能清单是否过期、样本库摘要、原版行为对照。任何一步不过都不算完成。没跑过的检查不能写成通过。
 
 ## 工程结构
 
@@ -84,8 +84,10 @@ cargo xtask gate
 2. 需要新的原子操作就加到 `crates/model/src/ops.rs`，并加进随机操作测试。
 3. 在 `crates/session/src/commands.rs` 的注册表里登记命令，写实现。
 4. 在 `crates/session/tests/it/main.rs` 加行为测试，测试里要出现 `"topic.addParent"`。至少覆盖：正常结果、撤销后还原、被保护的结构上会拒绝。
-5. 运行 `cargo xtask parity` 重新生成清单，再运行 `cargo xtask gate`。
+5. 运行 `cargo xtask parity` 重新生成清单，`cargo xtask conform --lock` 锁定新一致的对照用例，再运行 `cargo xtask gate`。
 6. 提交。提交信息用中文说明做了什么、对应哪个清单项。
+
+动手之前先查 `docs/observed/01-命令行为.md` 有没有这条命令在原版上的实测记录。有的话，先在 `conformance/cases/` 写对照用例再写代码，写法见 [conformance/README.md](conformance/README.md)；`cargo xtask conform <筛选词>` 可以只跑相关的用例。用例不一致时改代码，不改预期。
 
 涉及文件字段的功能（关系线、概要、标记等），第 0 步是先在 `corpus/real/` 放一份原版生成的最小样本，见 [样本库说明](corpus/README.md)。没有样本就不要凭印象实现写入。
 
@@ -112,6 +114,7 @@ cargo xtask gate
 ```bash
 cargo xtask gate                                  # 提交前总检查
 cargo xtask parity                                # 重新生成功能对照清单
+cargo xtask conform                               # 原版行为对照：重做用例并比对，生成 docs/conformance.md
 cargo run -p mm-cli -- inspect <文件>             # 看文件里有什么、哪些字段还没建模
 cargo run -p mm-cli -- roundtrip <文件>           # 检查重写后内容是否完全保留
 cargo run -p mm-cli -- render <文件> <输出.svg>   # 画成图
