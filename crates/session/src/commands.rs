@@ -1719,6 +1719,25 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_fields::move_sheet,
     },
     CommandSpec {
+        id: "pref.appearance",
+        title: "设置外观模式（桌面持久化，不影响文档内容）",
+        effect: Effect::View,
+        params: &[req(
+            "mode",
+            ParamKind::Text,
+            "外观模式：auto=跟随系统, default=浅色, dark=深色",
+        )],
+        run: |s, args| -> Result<Value, CommandError> {
+            let mode = text(args, "mode")
+                .filter(|v| Session::APPEARANCES.contains(v))
+                .ok_or_else(|| {
+                    CommandError::BadArgs("外观模式应为 auto、default 或 dark".into())
+                })?;
+            s.set_preference("appearance", json!(mode))?;
+            Ok(json!({"mode": mode}))
+        },
+    },
+    CommandSpec {
         id: "pref.defaultZoom",
         title: "设置新建和打开文档的默认缩放，已有标签页保持原比例。桌面重启保留，独立会话仅本次有效",
         effect: Effect::View,
@@ -2265,6 +2284,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "navigation": session.view.navigation,
         "outliner":session.view.outliner,
         "overview":session.view.overview,
+        "appearance":session.appearance(),
         "defaultZoom":session.default_zoom(),
         "addTopicButton":session.add_topic_button(),
         "formatPanel": session.view.format_panel,

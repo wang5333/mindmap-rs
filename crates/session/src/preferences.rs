@@ -104,3 +104,20 @@ impl Session {
         self.zoom = z as f64 / 100.0;
     }
 }
+
+impl Session {
+    /// 外观模式合法值列表，供读取与写入共享
+    pub(crate) const APPEARANCES: [&'static str; 3] = ["auto", "default", "dark"];
+
+    /// 返回当前外观模式字符串。
+    /// "auto" 跟随系统，"default" 浅色，"dark" 深色。
+    /// 坏值或空缺回退 "auto"。
+    pub fn appearance(&self) -> &str {
+        self.prefs
+            .data
+            .get("appearance")
+            .and_then(Value::as_str)
+            .filter(|v| Self::APPEARANCES.contains(v))
+            .unwrap_or("auto")
+    }
+}

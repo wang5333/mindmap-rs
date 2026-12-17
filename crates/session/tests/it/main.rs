@@ -2536,3 +2536,54 @@ fn default_zoom_persist_reload_and_fixture() {
     assert_eq!(ok(&mut s2, "doc.stats", json!({}))["zoom"], 1.5);
     assert!(!s2.is_dirty());
 }
+
+#[test]
+fn appearance_set_and_verify() {
+    let mut s = Session::blank();
+    for mode in ["dark", "default", "auto"] {
+        let v = ok(&mut s, "pref.appearance", json!({"mode": mode}));
+        assert_eq!(v["mode"], mode);
+        assert_eq!(s.appearance(), mode);
+        let stats = ok(&mut s, "doc.stats", json!({}));
+        assert_eq!(stats["appearance"].as_str(), Some(mode));
+        assert!(!s.is_dirty());
+    }
+}
+
+#[test]
+fn appearance_shared_across_tabs() {
+    let mut s = Session::blank();
+    run(&mut s, "file.newTab", json!({})).unwrap();
+    ok(&mut s, "pref.appearance", json!({"mode": "dark"}));
+    assert_eq!(s.appearance(), "dark");
+
+    for args in [json!({"mode":"neon"}), json!({}), json!({"mode":false})] {
+        assert!(run(&mut s, "pref.appearance", args).is_err());
+        assert_eq!(s.appearance(), "dark");
+    }
+
+    run(&mut s, "window.prevTab", json!({})).unwrap();
+    assert_eq!(s.appearance(), "dark");
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn appearance_persist_and_reload() {
+    let dir = TempDir::new("appearance");
+    let path = dir.0.join("prefs.json");
+
+    std::fs::write(&path, r#"{"appearance":"neon","defaultZoom":100}"#).unwrap();
+
+    let mut s = Session::blank();
+    s.load_preferences(path.clone()).unwrap();
+    assert_eq!(s.appearance(), "auto");
+
+    ok(&mut s, "pref.appearance", json!({"mode": "dark"}));
+
+    ok(&mut s, "pref.defaultZoom", json!({"percent": 150}));
+
+    let mut s2 = Session::blank();
+    s2.load_preferences(path).unwrap();
+    assert_eq!(s2.appearance(), "dark");
+    assert_eq!(s2.default_zoom(), 150);
+}

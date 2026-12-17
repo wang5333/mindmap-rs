@@ -1,6 +1,7 @@
 //! 窗口工具栏。六枚图标为本项目原创，直接用线段和圆绘制。
 use crate::{Action, App};
 use eframe::egui::{self, vec2};
+use serde_json::json;
 
 fn draw(p: &egui::Painter, c: egui::Pos2, s: egui::Stroke, a: &Action) {
     let line = |x, y, u, v| {
@@ -42,6 +43,24 @@ fn draw(p: &egui::Painter, c: egui::Pos2, s: egui::Stroke, a: &Action) {
 }
 
 impl App {
+    fn appearance_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("外观", |ui| {
+            let modes: [(&str, &str); 3] =
+                [("auto", "跟随系统"), ("default", "浅色"), ("dark", "深色")];
+            for (mode, label) in modes {
+                let clicked = ui
+                    .selectable_label(self.session.appearance() == mode, label)
+                    .clicked();
+                if clicked {
+                    self.run("pref.appearance", json!({"mode": mode}));
+                    self.apply_appearance(ui.ctx());
+                    ui.close();
+                    break;
+                }
+            }
+        });
+    }
+
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
         let menus = self.menus();
         let show_text = self.session.toolbar_text();
@@ -100,6 +119,7 @@ impl App {
                     self.perform(action);
                 }
             }
+            self.appearance_menu(ui);
         });
     }
 }

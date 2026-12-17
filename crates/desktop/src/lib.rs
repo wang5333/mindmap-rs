@@ -1493,6 +1493,7 @@ impl App {
         self.observe_full_screen(ui.ctx());
         self.frames += 1;
         self.serve_agent();
+        self.apply_appearance(ui.ctx());
         self.multiple.retain(|&k| {
             self.session
                 .doc()
@@ -1520,7 +1521,7 @@ impl App {
             let reason = reason.clone();
             egui::Panel::top("readonly").show(ui, |ui| {
                 ui.colored_label(
-                    egui::Color32::from_rgb(0x9a, 0x5b, 0x00),
+                    ui.visuals().warn_fg_color,
                     format!("只读：{reason}。可以查看和另存，不能修改。"),
                 );
             });
@@ -1774,6 +1775,20 @@ impl App {
         });
     }
 
+    /// 根据 session 外观设置同步 egui 主题
+    fn apply_appearance(&self, ctx: &egui::Context) {
+        let pref = match self.session.appearance() {
+            "dark" => egui::ThemePreference::Dark,
+            "default" => egui::ThemePreference::Light,
+            _ => egui::ThemePreference::System,
+        };
+        let current = ctx.options(|o| o.theme_preference);
+        if current != pref {
+            ctx.set_theme(pref);
+            ctx.request_repaint();
+        }
+    }
+
     fn sheet_bar(&mut self, ui: &mut egui::Ui) {
         let stamp = (self.epoch, self.sheet, self.session.doc().revision());
         if self
@@ -1899,13 +1914,13 @@ impl App {
                     }
                     if let Some(name) = &layout.unsupported_structure {
                         ui.colored_label(
-                            egui::Color32::from_rgb(0x9a, 0x5b, 0x00),
+                            ui.visuals().warn_fg_color,
                             format!("结构 {name} 还没实现，暂按思维导图显示"),
                         );
                     }
                     if layout.skipped_aux > 0 {
                         ui.colored_label(
-                            egui::Color32::from_rgb(0x9a, 0x5b, 0x00),
+                            ui.visuals().warn_fg_color,
                             format!("{} 个概要、标注或自由主题暂不显示", layout.skipped_aux),
                         );
                     }

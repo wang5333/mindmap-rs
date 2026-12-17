@@ -76,7 +76,8 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = app;
-            cc.egui_ctx.set_theme(egui::Theme::Light);
+            cc.egui_ctx
+                .options_mut(|o| o.fallback_theme = egui::Theme::Light);
             // 给 AI Agent 开一个本机通道。开不起来不影响正常使用。
             let wake = cc.egui_ctx.clone();
             if let Ok(mut bridge) = Bridge::listen(move || wake.request_repaint())

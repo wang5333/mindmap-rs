@@ -3144,3 +3144,66 @@ fn default_zoom_menu_affects_future_tabs_only() {
     h.run();
     assert_eq!(h.state().view().zoom, 0.8);
 }
+
+#[test]
+fn appearance_menu_switches_theme() {
+    let mut h = harness();
+
+    h.get_by_label("外观").click();
+    h.run();
+
+    h.get_by_label("深色").click();
+    h.run();
+    assert_eq!(h.state().session().appearance(), "dark");
+    assert_eq!(h.ctx.theme(), egui::Theme::Dark);
+
+    h.get_by_label("外观").click();
+    h.run();
+    h.get_by_label("浅色").click();
+    h.run();
+    assert_eq!(h.state().session().appearance(), "default");
+    assert_eq!(h.ctx.theme(), egui::Theme::Light);
+
+    h.get_by_label("外观").click();
+    h.run();
+    h.get_by_label("跟随系统").click();
+    h.run();
+    assert_eq!(h.state().session().appearance(), "auto");
+    assert!(!h.state().session().is_dirty());
+}
+
+#[test]
+fn appearance_system_theme_change() {
+    let mut h = harness();
+
+    h.input_mut().system_theme = Some(egui::Theme::Light);
+    h.run();
+    assert_eq!(h.ctx.theme(), egui::Theme::Light);
+    h.input_mut().system_theme = Some(egui::Theme::Dark);
+    h.run();
+    assert_eq!(h.ctx.theme(), egui::Theme::Dark);
+    assert!(!h.state().session().is_dirty());
+}
+
+#[test]
+fn appearance_via_agent() {
+    let mut h = harness();
+
+    h.input_mut().system_theme = Some(egui::Theme::Light);
+    h.state_mut()
+        .run_for_agent(
+            "pref.appearance",
+            &serde_json::from_value(serde_json::json!({"mode": "dark"})).unwrap(),
+        )
+        .unwrap();
+    h.run();
+
+    assert_eq!(h.state().session().appearance(), "dark");
+    assert_eq!(h.ctx.theme(), egui::Theme::Dark);
+    h.input_mut().system_theme = Some(egui::Theme::Dark);
+    h.run();
+    h.input_mut().system_theme = Some(egui::Theme::Light);
+    h.run();
+    assert_eq!(h.ctx.theme(), egui::Theme::Dark);
+    assert!(!h.state().session().is_dirty());
+}
