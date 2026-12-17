@@ -78,6 +78,7 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ToggleTabBar,
     ToggleSheetBar,
     Minimize,
     ToggleFullScreen,
@@ -960,6 +961,9 @@ impl App {
             Action::ZoomReset => {
                 self.run("view.actualSize", json!({}));
             }
+            Action::ToggleTabBar => {
+                self.run("view.tabBar", json!({}));
+            }
             Action::ToggleSheetBar => {
                 self.run("view.sheetBar", json!({}));
             }
@@ -1400,7 +1404,7 @@ impl App {
         if !self.native_menu {
             egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         }
-        if self.session.tabs().count() > 1 {
+        if self.session.tab_bar_visible() {
             egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         }
         if let Access::ReadOnly(reason) = self.session.access() {

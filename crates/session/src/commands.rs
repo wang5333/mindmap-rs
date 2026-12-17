@@ -568,6 +568,20 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "view.tabBar",
+        title: "显示或隐藏整个窗口的标签页栏，省略 enabled 则切换",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let enabled = match flag(args, "enabled") {
+                Some(v) => v,
+                None => !s.tab_bar_visible(),
+            };
+            s.tab_bar = Some(enabled);
+            Ok(json!({ "enabled": enabled }))
+        },
+    },
+    CommandSpec {
         id: "view.sheetBar",
         title: "显示或隐藏画布栏",
         effect: Effect::View,

@@ -2224,3 +2224,25 @@ fn test_prev_tab_cycles_backwards() {
         assert_eq!(h.state().session().tab_index(), exp);
     }
 }
+
+#[test]
+fn desktop_tab_bar_toggle() {
+    let mut h = harness();
+    // 新建标签后标签栏可见
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    h.get_by_label("2 · 未命名");
+    // 隐藏标签栏
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::T);
+    assert!(h.query_by_label("2 · 未命名").is_none());
+    assert_eq!(h.state().session().tab_index(), 1);
+    // 切页后依然隐藏
+    h.state_mut().perform(Action::PrevTab);
+    h.run();
+    assert!(h.query_by_label("2 · 未命名").is_none());
+    assert_eq!(h.state().session().tab_index(), 0);
+    // 恢复标签栏
+    h.state_mut().perform(Action::ToggleTabBar);
+    h.run();
+    h.get_by_label("2 · 未命名");
+}

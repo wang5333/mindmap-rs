@@ -1668,3 +1668,26 @@ fn prev_tab_cycles() {
     // 多余参数应报错
     assert!(run(&mut s, "window.prevTab", json!({"extra": 1})).is_err());
 }
+
+#[test]
+fn tab_bar_visibility() {
+    let mut s = Session::blank();
+    assert!(!s.tab_bar_visible());
+    ok(&mut s, "file.newTab", json!({}));
+    assert!(s.tab_bar_visible());
+    let r = ok(&mut s, "view.tabBar", json!({}));
+    assert_eq!(r["enabled"], json!(false));
+    assert!(!s.tab_bar_visible());
+    ok(&mut s, "window.prevTab", json!({}));
+    assert!(!s.tab_bar_visible());
+    ok(&mut s, "file.new", json!({}));
+    assert!(!s.tab_bar_visible());
+    ok(&mut s, "view.tabBar", json!({"enabled": true}));
+    assert!(s.tab_bar_visible());
+    ok(&mut s, "view.tabBar", json!({"enabled": true}));
+    assert!(s.tab_bar_visible());
+    assert!(s.confirm_close_tab());
+    assert!(s.tab_bar_visible());
+    assert!(run(&mut s, "view.tabBar", json!({"enabled": 1})).is_err());
+    assert!(!s.is_dirty());
+}

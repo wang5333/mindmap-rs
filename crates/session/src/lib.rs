@@ -52,6 +52,8 @@ pub struct Session {
     // 只有活动页持有其他会话，按标签顺序存放，跳过自身位置。
     inactive: Vec<Session>,
     active: usize,
+    // 未手动切换时，仅多页显示。显隐选择属于整个窗口。
+    tab_bar: Option<bool>,
     view: ViewState,
     zoom: f64,
     doc: Document,
@@ -97,6 +99,7 @@ impl Session {
             txn: None,
             inactive: Vec::new(),
             active: 0,
+            tab_bar: None,
         }
     }
 
@@ -126,6 +129,7 @@ impl Session {
             txn: None,
             inactive: Vec::new(),
             active: 0,
+            tab_bar: None,
         })
     }
 
@@ -377,9 +381,19 @@ impl Session {
         left.iter().chain(std::iter::once(self)).chain(right.iter())
     }
 
+    pub fn tab_bar_visible(&self) -> bool {
+        self.tab_bar.unwrap_or(!self.inactive.is_empty())
+    }
+
+    fn inherit_tab_bar(&self, mut next: Session) -> Session {
+        next.tab_bar = self.tab_bar;
+        next
+    }
+
     fn take_tabs(&mut self, next: Session) -> Vec<Session> {
         let mut inactive = std::mem::take(&mut self.inactive);
         let old_active = std::mem::take(&mut self.active);
+        let next = self.inherit_tab_bar(next);
         inactive.insert(old_active, std::mem::replace(self, next));
         inactive
     }
@@ -413,7 +427,7 @@ impl Session {
     pub(crate) fn replace_with(&mut self, other: Session) {
         let old_inactive = std::mem::take(&mut self.inactive);
         let old_active = self.active;
-        *self = other;
+        *self = self.inherit_tab_bar(other);
         self.inactive = old_inactive;
         self.active = old_active;
     }
@@ -575,7 +589,7 @@ impl Session {
         }
         let mut rest = std::mem::take(&mut self.inactive);
         let next = self.active.min(rest.len() - 1);
-        *self = rest.remove(next);
+        *self = self.inherit_tab_bar(rest.remove(next));
         self.active = next;
         self.inactive = rest;
         true
