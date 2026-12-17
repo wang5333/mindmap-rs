@@ -705,3 +705,12 @@ pub(super) fn highlight_label(session: &mut Session, args: &Args) -> Result<Valu
             .is_some_and(|labels| labels.iter().any(|item| item.as_str() == Some(label)))
     })
 }
+
+pub(super) fn highlight_marker(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    highlight(session, args, "marker", |node, marker| {
+        node.extra
+            .get("markers")
+            .and_then(Value::as_array)
+            .is_some_and(|markers| markers.iter().any(|item| marker_id(item) == Some(marker)))
+    })
+}

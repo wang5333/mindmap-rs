@@ -996,3 +996,29 @@ fn label_highlight_updates_after_edits_and_can_be_cleared() {
     h.run();
     assert!(h.query_by_label("取消高亮").is_none());
 }
+
+#[test]
+fn marker_highlight_refreshes_after_undo() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut()
+        .run_for_agent(
+            "insert.marker",
+            serde_json::json!({"topic":a,"marker":"priority-1"})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.get_by_label("高亮标记 · priority-1").click();
+    h.run();
+    h.get_by_label("匹配 1 个主题");
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    h.get_by_label("匹配 0 个主题");
+    h.get_by_label("取消高亮").click();
+    h.run();
+    assert!(h.query_by_label("取消高亮").is_none());
+}

@@ -541,6 +541,24 @@ static REGISTRY: &[CommandSpec] = &[
         run: structure::follow_parent,
     },
     CommandSpec {
+        id: "marker.highlight",
+        title: "在画布上突出带指定标记的主题，其他主题变淡。按大纲顺序返回匹配的主题 ID，含折叠分支",
+        effect: Effect::Query,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，连接窗口默认当前画布，无窗口默认第一张",
+            ),
+            opt(
+                "marker",
+                ParamKind::Text,
+                "标记 ID，如 priority-1，精确匹配。省略则关闭高亮",
+            ),
+        ],
+        run: elements::highlight_marker,
+    },
+    CommandSpec {
         id: "insert.marker",
         title: "插入标记",
         effect: Effect::Edit,

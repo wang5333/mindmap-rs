@@ -54,10 +54,15 @@ impl App {
             return;
         }
         let command = active.command;
+        let (param, kind) = if command == "marker.highlight" {
+            ("marker", "标记")
+        } else {
+            ("label", "标签")
+        };
         if doc.revision() != active.revision {
             let mut args = Args::new();
             args.insert("sheet".into(), json!(self.sheet));
-            args.insert("label".into(), json!(active.value));
+            args.insert(param.into(), json!(active.value));
             match self.session.run(command, &args) {
                 Ok(result) => self.set_highlight(command, &result),
                 Err(_) => self.highlight = None,
@@ -71,7 +76,7 @@ impl App {
             ui.horizontal(|ui| {
                 clear = ui.button("取消高亮").clicked();
                 ui.label(format!("匹配 {} 个主题", active.keys.len()));
-                ui.add(egui::Label::new(format!("标签  {}", active.value)).truncate());
+                ui.add(egui::Label::new(format!("{kind}  {}", active.value)).truncate());
             });
         });
         if clear {
@@ -91,6 +96,16 @@ impl App {
             for label in labels.iter().filter_map(Value::as_str) {
                 if ui.button(format!("高亮标签 · {label}")).clicked() {
                     picked = Some(("label.highlight", json!({"label":label})));
+                }
+            }
+        }
+        if let Some(markers) = node.extra.get("markers").and_then(Value::as_array) {
+            for marker in markers
+                .iter()
+                .filter_map(|item| item.get("markerId")?.as_str())
+            {
+                if ui.button(format!("高亮标记 · {marker}")).clicked() {
+                    picked = Some(("marker.highlight", json!({"marker":marker})));
                 }
             }
         }

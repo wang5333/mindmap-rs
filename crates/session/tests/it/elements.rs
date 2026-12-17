@@ -506,3 +506,20 @@ fn label_highlight_matches_exact_labels_once_on_one_sheet() {
     assert!(run(&mut s, "label.highlight", json!({"label":" "})).is_err());
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn marker_highlight_matches_ids_including_custom_markers_without_editing() {
+    let mut s = from_content(
+        r#"[{"id":"s","rootTopic":{"id":"r","branch":"folded","markers":[{"markerId":"custom"},{"markerId":"custom"}],"children":{"attached":[{"id":"a","markers":[{"markerId":"custom-1"}]},{"id":"b","markers":[{},{"markerId":"custom"}]}]}}},{"id":"two","rootTopic":{"id":"c","markers":[{"markerId":"custom"}]}}]"#,
+    );
+    assert_eq!(
+        ok(&mut s, "marker.highlight", json!({"marker":"custom"}))["topics"],
+        json!(["r", "b"])
+    );
+    assert_eq!(
+        ok(&mut s, "marker.highlight", json!({}))["topics"],
+        json!([])
+    );
+    assert!(run(&mut s, "marker.highlight", json!({"marker":" "})).is_err());
+    assert!(!s.is_dirty() && !s.can_undo());
+}

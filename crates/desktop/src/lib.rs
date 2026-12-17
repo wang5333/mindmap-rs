@@ -369,7 +369,12 @@ impl App {
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
         if !matches!(
             id,
-            "edit.goToCentral" | "sheet.prev" | "sheet.next" | "map.topicCount" | "label.highlight"
+            "edit.goToCentral"
+                | "sheet.prev"
+                | "sheet.next"
+                | "map.topicCount"
+                | "label.highlight"
+                | "marker.highlight"
         ) {
             return self.session.run(id, args);
         }
@@ -384,6 +389,8 @@ impl App {
         }
         if id == "label.highlight" {
             self.set_highlight("label.highlight", &result);
+        } else if id == "marker.highlight" {
+            self.set_highlight("marker.highlight", &result);
         }
         if id == "map.topicCount" {
             self.cache_counts(&result);
