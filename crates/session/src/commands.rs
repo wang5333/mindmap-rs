@@ -568,6 +568,17 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "view.beginnerMode",
+        title: "显示或隐藏当前标签页的快速入门提示，省略 enabled 则切换",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let enabled = flag(args, "enabled").unwrap_or(!s.view.beginner_mode);
+            s.view.beginner_mode = enabled;
+            Ok(json!({"enabled": enabled}))
+        },
+    },
+    CommandSpec {
         id: "view.tabBar",
         title: "显示或隐藏整个窗口的标签页栏，省略 enabled 则切换",
         effect: Effect::View,

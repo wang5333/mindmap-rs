@@ -1691,3 +1691,31 @@ fn tab_bar_visibility() {
     assert!(run(&mut s, "view.tabBar", json!({"enabled": 1})).is_err());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn test_beginner_mode() {
+    let mut s = Session::blank();
+    assert!(!s.view().beginner_mode);
+
+    // 开关：默认关闭 → 开启
+    ok(&mut s, "view.beginnerMode", json!({}));
+    assert!(s.view().beginner_mode);
+
+    // 再次切换 → 关闭
+    ok(&mut s, "view.beginnerMode", json!({}));
+    assert!(!s.view().beginner_mode);
+
+    // 显式 enabled=true 幂等
+    ok(&mut s, "view.beginnerMode", json!({"enabled": true}));
+    assert!(s.view().beginner_mode);
+    ok(&mut s, "view.beginnerMode", json!({"enabled": true}));
+    assert!(s.view().beginner_mode);
+
+    // 非法参数拒绝
+    let r = run(&mut s, "view.beginnerMode", json!({"enabled": "bad"}));
+    assert!(r.is_err());
+
+    assert!(s.view().beginner_mode);
+    assert!(!s.can_undo());
+    assert!(!s.is_dirty());
+}

@@ -78,6 +78,7 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ToggleBeginner,
     ToggleTabBar,
     ToggleSheetBar,
     Minimize,
@@ -961,6 +962,9 @@ impl App {
             Action::ZoomReset => {
                 self.run("view.actualSize", json!({}));
             }
+            Action::ToggleBeginner => {
+                self.run("view.beginnerMode", json!({}));
+            }
             Action::ToggleTabBar => {
                 self.run("view.tabBar", json!({}));
             }
@@ -1432,6 +1436,9 @@ impl App {
             egui::Panel::top("search").show(ui, |ui| self.search_bar(ui));
         }
 
+        if self.session.view().beginner_mode {
+            self.beginner_bar(ui);
+        }
         self.auxiliary_selection(ui);
         self.highlight_bar(ui);
         self.refresh_layout(&ctx);
@@ -2090,6 +2097,29 @@ impl App {
         }
         Ok(result)
     }
+
+    fn beginner_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("quick_start").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("快速入门");
+                if matches!(self.session.access(), Access::ReadOnly(_)) {
+                    ui.label("只读模式，可通过主题导航浏览内容");
+                } else if self.is_editing() {
+                    ui.label("Enter 确认，Esc 取消编辑");
+                } else if self.selected().is_none() {
+                    ui.label("单击选中主题，双击修改标题");
+                } else {
+                    ui.label(
+                        "按空格改标题，按 Tab 添加子主题。用「视图」中的「适应窗口」查看全图。",
+                    );
+                }
+                if ui.button("关闭提示").clicked() {
+                    self.perform(Action::ToggleBeginner);
+                }
+            });
+        });
+    }
+
     /// 标签栏：横向滚动，每页显示带序号标题和脏标记，
     /// 点击触发 ActivateTab，末尾加号触发 NewTab。
     fn tab_bar(&mut self, ui: &mut egui::Ui) {

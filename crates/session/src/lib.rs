@@ -31,6 +31,7 @@ pub struct ViewState {
     pub minimized: bool,
     pub full_screen: bool,
     pub status_bar: bool,
+    pub beginner_mode: bool,
     pub sheet_bar: bool,
 }
 impl Default for ViewState {
@@ -43,6 +44,7 @@ impl Default for ViewState {
             minimized: false,
             full_screen: false,
             status_bar: true,
+            beginner_mode: false,
             sheet_bar: true,
         }
     }

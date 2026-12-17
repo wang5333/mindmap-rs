@@ -2246,3 +2246,42 @@ fn desktop_tab_bar_toggle() {
     h.run();
     h.get_by_label("2 · 未命名");
 }
+
+#[test]
+fn test_beginner_bar_toggle() {
+    let mut h = harness();
+
+    h.state_mut().perform(Action::ToggleBeginner);
+    h.run();
+    assert!(h.state().session().view().beginner_mode);
+
+    h.get_by_label("单击选中主题，双击修改标题");
+    h.state_mut().perform(Action::GoToCentral);
+    h.run();
+    h.get_by_label("按空格改标题，按 Tab 添加子主题。用「视图」中的「适应窗口」查看全图。");
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+    h.get_by_label("Enter 确认，Esc 取消编辑");
+    press(&mut h, Key::Escape);
+    h.get_by_label("关闭提示").click();
+    h.run();
+
+    assert!(h.query_by_label("关闭提示").is_none());
+    assert!(!h.state().session().view().beginner_mode);
+}
+
+#[test]
+fn beginner_tips_for_read_only_document() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/legacy-xml-only.xmind"),
+    ));
+    h.state_mut()
+        .run_for_agent("view.beginnerMode", &Default::default())
+        .unwrap();
+    h.run();
+    h.get_by_label("只读模式，可通过主题导航浏览内容");
+    assert!(h.query_by_label("单击选中主题，双击修改标题").is_none());
+    assert!(!h.state().session().is_dirty());
+}
