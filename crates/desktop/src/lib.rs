@@ -80,6 +80,7 @@ pub enum Action {
     MapPanel,
     Outliner,
     MindMap,
+    SwitchRepresentation,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -389,7 +390,10 @@ impl App {
             }
             return Ok(result);
         }
-        if id == "view.mindMap" {
+        if matches!(
+            id,
+            "view.mindMap" | "view.switchMapOutliner" | "view.outliner"
+        ) {
             self.session.sync_zoom(self.view.zoom);
             let result = self.session.run(id, args)?;
             if let Some(id) = self.selected.clone() {
@@ -708,6 +712,9 @@ impl App {
             }
             Action::MindMap => {
                 self.run("view.mindMap", json!({}));
+            }
+            Action::SwitchRepresentation => {
+                self.run("view.switchMapOutliner", json!({}));
             }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {

@@ -206,6 +206,16 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.switchMapOutliner",
+        title: "在导图与大纲间切换，返回 outliner 指示是否处于大纲模式",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            s.view.outliner = !s.view.outliner;
+            Ok(json!({"outliner":s.view.outliner}))
+        },
+    },
+    CommandSpec {
         id: "view.mindMap",
         title: "切换至导图视图，保持当前缩放",
         effect: Effect::View,

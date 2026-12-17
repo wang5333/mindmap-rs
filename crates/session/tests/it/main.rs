@@ -1031,3 +1031,16 @@ fn mind_map_restores_scale_after_outline() {
     assert_eq!(ok(&mut s, "view.mindMap", json!({}))["zoom"], 1.5);
     assert!(!s.view().outliner && !s.is_dirty());
 }
+
+#[test]
+fn switch_representation_alternates_without_history() {
+    let mut s = Session::blank();
+    for expected in [true, false, true] {
+        assert_eq!(
+            ok(&mut s, "view.switchMapOutliner", json!({}))["outliner"],
+            expected
+        );
+        assert_eq!(s.view().outliner, expected);
+    }
+    assert!(!s.can_undo());
+}

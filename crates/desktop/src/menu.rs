@@ -122,6 +122,7 @@ impl Action {
             Action::MapPanel => "view.formatPanel.map",
             Action::Outliner => "view.outliner",
             Action::MindMap => "view.mindMap",
+            Action::SwitchRepresentation => "view.switchMapOutliner",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_) | Action::FitScreen | Action::Quit => {
                 return None;
@@ -402,6 +403,13 @@ impl App {
                     entry("画布格式", Action::MapPanel, None, true, true),
                     entry("大纲视图", Action::Outliner, None, true, true),
                     entry("导图视图", Action::MindMap, None, true, true),
+                    entry(
+                        "切换导图与大纲",
+                        Action::SwitchRepresentation,
+                        key(mods(true, true, false), Key::M),
+                        true,
+                        true,
+                    ),
                     entry("主题导航", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

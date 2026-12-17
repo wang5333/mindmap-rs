@@ -1331,3 +1331,13 @@ fn mind_map_returns_to_outline_selection() {
     assert!(h.query_by_label("返回画布").is_none());
     assert_eq!(h.state().selected(), Some(id_by_title(&h, "A1").as_str()));
 }
+
+#[test]
+fn switch_views_shortcut_is_bidirectional() {
+    let mut h = harness();
+    let mods = Modifiers::COMMAND | Modifiers::SHIFT;
+    press_with(&mut h, mods, Key::M);
+    h.get_by_label("返回画布");
+    press_with(&mut h, mods, Key::M);
+    assert!(h.query_by_label("返回画布").is_none());
+}
