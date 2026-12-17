@@ -333,6 +333,7 @@ impl App {
             );
         }
         self.title_editor(ui, &layout, center);
+        self.floating_toolbar(ui, &layout, area);
         if self.session.add_topic_button() {
             self.add_button(ui, &layout, area);
         }
@@ -413,6 +414,95 @@ impl App {
         }
     }
 
+    fn floating_toolbar(&mut self, ui: &mut egui::Ui, layout: &SheetLayout, area: Rect) {
+        if self.selection_count() != 1
+            || self.editing.is_some()
+            || self.drag.is_some()
+            || !matches!(self.session.access(), Access::Editable)
+        {
+            return;
+        }
+
+        let Some(key) = self.selected_key() else {
+            return;
+        };
+        let Some(id) = self.id_of(key) else { return };
+
+        let Some(node) = layout.nodes.iter().find(|n| n.topic == key) else {
+            return;
+        };
+
+        let node_screen = self.view.to_screen(area.center(), node.rect);
+
+        // 概览面板打开时计算避让区域
+        let mut avoid = Rect::NOTHING;
+        if self.session.view().overview
+            && let Some(o) = crate::overview::Overview::new(area, layout.bounds, self.view)
+        {
+            avoid = o.frame;
+        }
+
+        const BAR_W: f32 = 216.0;
+        const BAR_H: f32 = 32.0;
+        const GAP: f32 = 26.0;
+
+        if !area.intersects(node_screen) || area.width() < BAR_W {
+            return;
+        }
+        let x = node_screen
+            .center()
+            .x
+            .max(area.left() + BAR_W / 2.)
+            .min(area.right() - BAR_W / 2.);
+        let Some(bar_rect) = [node_screen.top() - GAP - BAR_H, node_screen.bottom() + GAP]
+            .into_iter()
+            .map(|y| Rect::from_min_size(egui::pos2(x - BAR_W / 2., y), Vec2::new(BAR_W, BAR_H)))
+            .find(|r| {
+                area.contains_rect(*r)
+                    && !r.intersects(avoid)
+                    && !layout
+                        .nodes
+                        .iter()
+                        .any(|n| self.view.to_screen(area.center(), n.rect).intersects(*r))
+            })
+        else {
+            return;
+        };
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("floating_toolbar", key))
+                .max_rect(bar_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+
+        // 绘制浮条背景
+        child.painter().rect(
+            bar_rect,
+            6.0,
+            child.visuals().panel_fill,
+            child.visuals().window_stroke,
+            StrokeKind::Inside,
+        );
+
+        let buttons: [(&str, &str); 3] = [
+            ("快捷样式", "style"),
+            ("快捷图标", "marker"),
+            ("快捷笔记", "note"),
+        ];
+
+        child.spacing_mut().item_spacing.x = 3.;
+        for (label, action) in buttons {
+            if child
+                .add_sized([69., 28.], egui::Button::new(label))
+                .clicked()
+            {
+                self.run(
+                    "topic.floatingToolbar",
+                    json!({ "topic": id, "action": action }),
+                );
+            }
+        }
+    }
     fn add_button(&mut self, ui: &mut egui::Ui, layout: &SheetLayout, area: Rect) {
         if !matches!(self.session.access(), Access::Editable)
             || self.selection_count() != 1

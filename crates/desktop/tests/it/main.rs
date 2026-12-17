@@ -3207,3 +3207,67 @@ fn appearance_via_agent() {
     assert_eq!(h.ctx.theme(), egui::Theme::Dark);
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn floating_toolbar_marker_style_note_undo_cancel() {
+    let mut h = harness();
+    let rid = root_id(&h);
+    let pos = center_of(&h, "中心主题");
+    click_at(&mut h, pos);
+
+    h.get_by_label("快捷图标").click();
+    h.run();
+    assert_eq!(h.state().session().view().format_panel, Some("marker"),);
+    let sel = h.state().selected();
+    assert_eq!(sel, Some(rid.as_str()));
+
+    h.get_by_label("快捷样式").click();
+    h.run();
+    assert_eq!(h.state().session().view().format_panel, Some("style"),);
+
+    h.get_by_label("快捷笔记").click();
+    h.run();
+    type_text(&mut h, "测试笔记内容");
+    h.get_by_label("保存笔记").click();
+    h.run();
+
+    let d = doc(&h);
+    let topic = d.topic(d.find(&rid).unwrap()).unwrap();
+    let notes = topic.extra.get("notes").unwrap();
+    let content = notes
+        .pointer("/plain/content")
+        .and_then(|v| v.as_str())
+        .unwrap();
+    assert!(content.contains("测试笔记内容"));
+
+    h.state_mut().perform(Action::Undo);
+    let doc_after = doc(&h);
+    let topic_after = doc_after.topic(doc_after.find(&rid).unwrap()).unwrap();
+    let notes_after = topic_after.extra.get("notes");
+    assert!(notes_after.is_none());
+    h.state_mut().select(Some(&rid));
+    h.run();
+    h.get_by_label("快捷笔记").click();
+    h.run();
+    type_text(&mut h, "将被取消");
+    assert!(!h.state_mut().request_quit());
+    assert!(
+        h.state_mut()
+            .run_for_agent(
+                "insert.note",
+                serde_json::json!({"topic":rid,"text":"覆盖"})
+                    .as_object()
+                    .unwrap()
+            )
+            .is_err()
+    );
+    h.get_by_label("取消笔记").click();
+    h.run();
+    assert!(
+        !doc(&h)
+            .topic(doc(&h).find(&rid).unwrap())
+            .unwrap()
+            .extra
+            .contains_key("notes")
+    );
+}

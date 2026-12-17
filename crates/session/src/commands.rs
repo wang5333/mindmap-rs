@@ -913,6 +913,20 @@ static REGISTRY: &[CommandSpec] = &[
         run: find_replace::replace,
     },
     CommandSpec {
+        id: "topic.floatingToolbar",
+        title: "打开主题浮动工具栏入口，笔记返回纯文本，保存用 insert.note",
+        effect: Effect::View,
+        params: &[
+            TOPIC,
+            req(
+                "action",
+                ParamKind::Text,
+                "style 打开样式面板，marker 打开图标面板，note 编辑纯文本笔记",
+            ),
+        ],
+        run: floating_toolbar,
+    },
+    CommandSpec {
         id: "topic.addByButton",
         title: "点击加号追加子主题",
         effect: Effect::Edit,
@@ -2539,4 +2553,42 @@ pub fn navigate_with_layout(
         "select.boxSelect" => selection::box_select_in(s, args, Some(layout)),
         _ => Err(CommandError::BadArgs("只支持画布方向键和框选命令".into())),
     }
+}
+
+fn floating_toolbar(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let action = text(args, "action").unwrap_or_default();
+    let mut content = "";
+
+    match action {
+        "style" => {
+            s.view.format_panel = Some("style");
+        }
+        "marker" => {
+            s.view.format_panel = Some("marker");
+        }
+        "note" => {
+            if let Some(notes) = s.doc().topic(key).and_then(|t| t.extra.get("notes")) {
+                if elements::RICH_NOTES.iter().any(|k| notes.get(*k).is_some()) {
+                    return Err(CommandError::BadArgs("已有富文本笔记，跳过纯文本".into()));
+                }
+                content = notes
+                    .pointer("/plain/content")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CommandError::BadArgs("笔记格式未知，无法编辑".into()))?;
+            }
+        }
+        _ => {
+            return Err(CommandError::BadArgs(format!(
+                "未知的浮动工具栏动作 {action}"
+            )));
+        }
+    }
+
+    Ok(json!({
+        "topic": id_of(s, key),
+        "sheetIndex": s.doc().sheet_of(key),
+        "action": action,
+        "text": content,
+    }))
 }

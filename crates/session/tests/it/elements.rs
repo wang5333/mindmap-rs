@@ -523,3 +523,19 @@ fn marker_highlight_matches_ids_including_custom_markers_without_editing() {
     assert!(run(&mut s, "marker.highlight", json!({"marker":" "})).is_err());
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn floating_toolbar_does_not_offer_to_flatten_formatted_notes() {
+    let mut s = from_root(
+        r#"{"id":"r","class":"topic","title":"根","notes":{"plain":{"content":"粗"},"realHTML":{"content":"<b>粗</b>"}}}"#,
+    );
+    assert!(
+        run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({"topic":"r","action":"note"})
+        )
+        .is_err()
+    );
+    assert!(!s.is_dirty());
+}

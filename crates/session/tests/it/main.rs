@@ -2587,3 +2587,133 @@ fn appearance_persist_and_reload() {
     assert_eq!(s2.appearance(), "dark");
     assert_eq!(s2.default_zoom(), 150);
 }
+
+mod floating_toolbar_tests {
+    use super::*;
+
+    #[test]
+    fn test_floating_toolbar_style_and_marker() {
+        let mut s = Session::blank_seeded(7);
+        let id = root(&mut s, 0);
+
+        // 打开 style 面板
+        let r = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": id, "action": "style"
+            }),
+        );
+        assert!(r.is_ok());
+        assert_eq!(s.view().format_panel, Some("style"));
+
+        // 重复打开 style 不关闭
+        let r2 = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": id, "action": "style"
+            }),
+        );
+        assert!(r2.is_ok());
+        assert_eq!(s.view().format_panel, Some("style"));
+
+        // 切换到 marker
+        let r3 = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": id, "action": "marker"
+            }),
+        );
+        assert!(r3.is_ok());
+        assert_eq!(s.view().format_panel, Some("marker"));
+        assert!(!s.is_dirty());
+    }
+
+    #[test]
+    fn test_floating_toolbar_note_empty() {
+        let mut s = Session::blank_seeded(7);
+        let id = root(&mut s, 0);
+
+        let r = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": id, "action": "note"
+            }),
+        );
+        assert!(r.is_ok());
+        let v = r.unwrap();
+        assert_eq!(v["text"].as_str(), Some(""));
+        assert_eq!(v["action"].as_str(), Some("note"));
+    }
+
+    #[test]
+    fn test_floating_toolbar_note_with_content() {
+        let mut s = Session::blank_seeded(7);
+        let id = root(&mut s, 0);
+
+        // 先插入笔记
+        ok(
+            &mut s,
+            "insert.note",
+            json!({
+                "topic": id,
+                "text":"测试笔记"
+            }),
+        );
+        assert!(s.is_dirty());
+
+        let r = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": id, "action": "note"
+            }),
+        );
+        assert!(r.is_ok());
+        let v = r.unwrap();
+        assert_eq!(v["text"].as_str(), Some("测试笔记"));
+
+        // undo 一步还原
+        ok(&mut s, "edit.undo", json!({}));
+        let r2 = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": id, "action": "note"
+            }),
+        );
+        assert!(r2.is_ok());
+        assert_eq!(r2.unwrap()["text"].as_str(), Some(""));
+    }
+
+    #[test]
+    fn test_floating_toolbar_bad_action() {
+        let mut s = Session::blank_seeded(7);
+        let id = root(&mut s, 0);
+
+        let r = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": id, "action": "unknown"
+            }),
+        );
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn test_floating_toolbar_bad_id() {
+        let mut s = Session::blank_seeded(7);
+        let r = run(
+            &mut s,
+            "topic.floatingToolbar",
+            json!({
+                "topic": "nonexistent", "action": "style"
+            }),
+        );
+        assert!(r.is_err());
+    }
+}

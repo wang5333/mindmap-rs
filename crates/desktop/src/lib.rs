@@ -246,6 +246,7 @@ pub struct App {
     // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
     outline_range: Option<(String, String)>,
     editing: Option<Editing>,
+    note_draft: Option<(String, String, bool)>,
     layout: Option<SheetLayout>,
     /// 布局是按哪一版文档算的；`None` 表示要重算。
     layout_stamp: Option<(u64, usize, u64)>,
@@ -306,6 +307,7 @@ impl App {
             canvas_focus: None,
             outline_range: None,
             editing: None,
+            note_draft: None,
             layout: None,
             layout_stamp: None,
             epoch: 0,
@@ -469,6 +471,55 @@ impl App {
         if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
         }
+        if id == "topic.floatingToolbar" {
+            if let Access::ReadOnly(reason) = self.session.access() {
+                return Err(mm_session::CommandError::ReadOnly(reason.clone()));
+            }
+            if self.editing.is_some()
+                || self.rename.is_some()
+                || self.note_draft.is_some()
+                || self.pending.is_some()
+            {
+                return Err(mm_session::CommandError::BadArgs(
+                    "当前有编辑、重命名、笔记草稿或待处理操作，请先完成".into(),
+                ));
+            }
+
+            let result = self.session.run(id, args)?;
+
+            let topic = result
+                .get("topic")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| mm_session::CommandError::BadArgs("缺少 topic 字段".into()))?
+                .to_owned();
+
+            let action = result
+                .get("action")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| mm_session::CommandError::BadArgs("缺少 action 字段".into()))?;
+
+            // 切换到结果 sheet 并选中主题
+            if let Some(idx) = result.get("sheetIndex").and_then(|v| v.as_u64()) {
+                self.switch_sheet(idx as usize);
+            }
+            if self.selected() != Some(topic.as_str()) || self.selection_count() != 1 {
+                self.select_one(Some(topic.clone()));
+                self.reveal = Some(topic.clone());
+            }
+
+            // 笔记动作：设置草稿
+            if action == "note" {
+                let text = result
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                self.note_draft = Some((topic, text, true));
+            }
+
+            return Ok(result);
+        }
+
         if id == "file.closeWindow" {
             return self.close_current(args);
         }
@@ -895,7 +946,7 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
-        if self.pending.is_some() || self.quit || self.close_window {
+        if self.pending.is_some() || self.note_draft.is_some() || self.quit || self.close_window {
             return;
         }
         if matches!(action, Action::PrevTab | Action::NextTab)
@@ -1440,6 +1491,11 @@ impl App {
                 mm_session::CommandError::BadArgs("请等待用户处理未保存修改".into()).into(),
             );
         }
+        if self.note_draft.is_some()
+            && mm_session::commands::find(id).is_none_or(|c| c.effect != mm_session::Effect::Query)
+        {
+            return Err(mm_session::CommandError::BadArgs("请先结束笔记编辑".into()).into());
+        }
         use mm_session::Effect;
         if (self.editing.is_some() || self.rename.is_some())
             && mm_session::commands::find(id)
@@ -1508,7 +1564,9 @@ impl App {
         for file in ctx.input(|i| i.raw.dropped_files.clone()) {
             self.perform(Action::OpenPath(file.path().to_path_buf()));
         }
-        self.handle_shortcuts(&ctx);
+        if self.note_draft.is_none() {
+            self.handle_shortcuts(&ctx);
+        }
 
         if !self.native_menu {
             egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
@@ -1591,6 +1649,7 @@ impl App {
                 }
             });
 
+        self.note_dialog(&ctx);
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
         self.flush_full_screen(&ctx);
@@ -1600,6 +1659,9 @@ impl App {
 
     // Ctrl+Tab 也会让普通按钮获得焦点，只有文本输入需要让出切页键。
     fn typing_text(&self, ctx: &egui::Context) -> bool {
+        if self.note_draft.is_some() {
+            return true;
+        }
         if self.editing.is_some() || self.rename.is_some() {
             return true;
         }
@@ -2094,6 +2156,55 @@ impl App {
         }
     }
 
+    fn note_dialog(&mut self, ctx: &egui::Context) {
+        let Some((topic, mut new_text, first_open)) = self.note_draft.take() else {
+            return;
+        };
+        let mut save = false;
+        let mut cancel = false;
+
+        egui::Modal::new(egui::Id::unique("note_draft")).show(ctx, |ui| {
+            let heading_resp = ui.heading("主题笔记");
+            if let Some(msg) = &self.status {
+                ui.label(msg);
+            }
+            let te = egui::TextEdit::multiline(&mut new_text)
+                .desired_rows(6)
+                .desired_width(400.0);
+            let response = ui.add(te).labelled_by(heading_resp.id);
+            if first_open {
+                response.request_focus();
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!new_text.is_empty(), egui::Button::new("保存笔记"))
+                    .clicked()
+                {
+                    save = true;
+                }
+                if ui.button("取消笔记").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+
+        // Esc 取消
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+
+        if cancel
+            || (save
+                && self
+                    .run("insert.note", json!({"topic":topic,"text":new_text}))
+                    .is_some())
+        {
+            return;
+        }
+        self.note_draft = Some((topic, new_text, false));
+    }
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
         let Some(pending) = self.pending.clone() else {
             return;
