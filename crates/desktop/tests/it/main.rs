@@ -2755,3 +2755,189 @@ fn select_extend_leaves_search_keys_to_the_input() {
     assert_eq!(h.state().selected(), before.as_deref());
     assert!(h.state().is_typing());
 }
+
+fn drag_canvas(h: &mut Harness<'_, App>, from: Pos2, to: Pos2, modifiers: Modifiers) {
+    h.event(egui::Event::ModifiersChanged(modifiers));
+    h.hover_at(from);
+    h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers,
+    });
+    h.run();
+    let steps = 5;
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let pos = from + t * (to - from);
+        h.hover_at(pos);
+        h.run();
+    }
+    h.event(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers,
+    });
+    h.run();
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.run();
+}
+
+#[test]
+fn box_select_and_pan() {
+    let mut h = harness();
+    h.run();
+    let id = root_id(&h);
+    h.state_mut().select(None);
+    let rect = h.state().topic_screen_rect(&id).unwrap();
+
+    // 普通拖空白平移
+    let blank = Pos2::new(rect.right() + 60.0, rect.bottom() + 60.0);
+    let pan_before = h.state().view().pan;
+    drag_canvas(
+        &mut h,
+        blank,
+        blank + egui::vec2(65.0, 55.0),
+        Modifiers::NONE,
+    );
+    let pan_after = h.state().view().pan;
+    assert_ne!(pan_before, pan_after, "空白拖拽应平移视图");
+
+    // 缩放
+    h.state_mut().perform(Action::ZoomIn);
+    h.run();
+
+    // Shift 从根外逆向框根
+    h.state_mut().select(None);
+    let rect2 = h.state().topic_screen_rect(&id).unwrap();
+    let outside = Pos2::new(rect2.right() + 50.0, rect2.bottom() + 50.0);
+    let pan_stable = h.state().view().pan;
+    drag_canvas(
+        &mut h,
+        outside,
+        rect2.max - egui::vec2(2.0, 2.0),
+        Modifiers::SHIFT,
+    );
+    assert_eq!(h.state().selected(), Some(id.as_str()));
+    assert_eq!(h.state().view().pan, pan_stable, "框选不应平移");
+}
+
+#[test]
+fn box_select_overview_shift_drag_pans_and_keeps_selection() {
+    let mut h = harness();
+    h.run();
+    let id = root_id(&h);
+    h.state_mut().select(Some(&id));
+    h.state_mut().perform(Action::ToggleOverview);
+    h.run();
+    let center = h.state().overview_rect().unwrap().center();
+    let pan_before = h.state().view().pan.x;
+    drag_canvas(
+        &mut h,
+        center,
+        center + egui::vec2(25.0, 0.0),
+        egui::Modifiers::SHIFT,
+    );
+    assert!(h.state().view().pan.x < pan_before);
+    assert_eq!(h.state().selected(), Some(id.as_str()));
+}
+
+#[test]
+fn box_select_editing_survives_invalid_agent_and_shift_drag() {
+    let mut h = harness();
+    h.run();
+    let id = root_id(&h);
+    h.state_mut().select(Some(&id));
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+    assert!(h.state().is_editing());
+    let result = h.state_mut().run_for_agent(
+        "select.boxSelect",
+        serde_json::json!({"x1":999,"x2":1000,"y1":999,"y2":1000})
+            .as_object()
+            .unwrap(),
+    );
+    assert!(result.is_err());
+    assert_eq!(h.state().selected(), Some(id.as_str()));
+    assert!(h.state().is_editing());
+    let base = h.state().topic_screen_rect(&id).unwrap().max + egui::vec2(35.0, 35.0);
+    drag_canvas(
+        &mut h,
+        base,
+        base + egui::vec2(30.0, 20.0),
+        egui::Modifiers::SHIFT,
+    );
+    assert_eq!(h.state().selected(), Some(id.as_str()));
+    assert!(h.state().is_editing());
+}
+
+#[test]
+fn box_select_union_covers_all_nodes() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.run();
+    let root = root_id(&h);
+    let a = id_by_title(&h, "A");
+    let a1 = id_by_title(&h, "A1");
+    let b = id_by_title(&h, "B");
+    let union = h
+        .state()
+        .topic_screen_rect(&root)
+        .unwrap()
+        .union(h.state().topic_screen_rect(&a).unwrap())
+        .union(h.state().topic_screen_rect(&b).unwrap())
+        .union(h.state().topic_screen_rect(&a1).unwrap())
+        .expand(10.);
+    drag_canvas(&mut h, union.min, union.max, Modifiers::SHIFT);
+    assert_eq!(h.state().selection_count(), 4);
+    let blank = egui::Rect::from_min_size(union.min - egui::vec2(35., 35.), egui::vec2(30., 30.));
+    drag_canvas(&mut h, blank.min, blank.max, Modifiers::SHIFT);
+    assert_eq!(h.state().selection_count(), 0);
+    let nr = h.state().layout().unwrap().nodes[0].rect;
+    let edge = egui::Rect::from_min_max(
+        egui::pos2(nr.right(), nr.y),
+        egui::pos2(nr.right() + 1., nr.bottom()),
+    );
+    let r = h
+        .state_mut()
+        .run_for_agent(
+            "select.boxSelect",
+            serde_json::json!({"x1":edge.min.x,"y1":edge.min.y,"x2":edge.max.x,"y2":edge.max.y})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(r["topics"], serde_json::json!([]));
+    let inner = egui::Rect::from_min_max(
+        egui::pos2(nr.right() - 0.5, nr.y),
+        egui::pos2(nr.right() + 0.5, nr.bottom()),
+    );
+    let r2 = h.state_mut().run_for_agent(
+        "select.boxSelect",
+        serde_json::json!({"x1":inner.min.x,"y1":inner.min.y,"x2":inner.max.x,"y2":inner.max.y})
+            .as_object().unwrap(),
+    ).unwrap();
+    assert_eq!(r2["topics"], serde_json::json!([root]));
+    assert_eq!(h.state().selection_count(), 1);
+}
+
+#[test]
+fn box_select_preserves_typing_and_selection() {
+    let mut h = harness();
+    h.run();
+    let root = root_id(&h);
+    h.state_mut().select(Some(&root));
+    press_with(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "搜");
+    let before = h.state().selected().map(str::to_owned);
+    assert!(h.state().is_typing());
+    let r = h.state().topic_screen_rect(&root).unwrap();
+    let blank = egui::Rect::from_min_size(
+        egui::pos2(r.max.x + 50., r.max.y + 50.),
+        egui::vec2(30., 30.),
+    );
+    drag_canvas(&mut h, blank.min, blank.max, Modifiers::SHIFT);
+    assert_eq!(h.state().selected(), before.as_deref());
+    assert!(h.state().is_typing());
+}

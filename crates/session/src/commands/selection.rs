@@ -234,18 +234,10 @@ fn navigate_target(
         (sheet(s, args)?, None)
     };
     let root = s.doc().sheets()[page].root;
-    let estimated;
-    let layout: &SheetLayout = match visible {
-        Some(l) if l.nodes.first().is_some_and(|n| n.topic == root) => l,
-        _ => {
-            estimated = layout_sheet(s.doc(), page, &EstimateMeasurer, &Metrics::default())
-                .ok_or_else(|| CommandError::Internal("排版失败".into()))?;
-            &estimated
-        }
-    };
+    let layout = visible_layout(s, page, visible)?;
     let target = start
         .and_then(|key| layout.nodes.iter().position(|n| n.topic == key))
-        .map(|i| layout.nodes[neighbour(layout, i, direction).unwrap_or(i)].topic)
+        .map(|i| layout.nodes[neighbour(&layout, i, direction).unwrap_or(i)].topic)
         .unwrap_or(root);
     Ok((page, target))
 }
@@ -285,4 +277,66 @@ pub(super) fn extend_in(
     let mut out = result(s, page, keys.into_iter());
     out["focus"] = json!(id_of(s, target));
     Ok(out)
+}
+
+fn visible_layout<'a>(
+    s: &Session,
+    page: usize,
+    visible: Option<&'a SheetLayout>,
+) -> Result<std::borrow::Cow<'a, SheetLayout>, CommandError> {
+    if let Some(layout) = visible
+        && layout
+            .nodes
+            .first()
+            .is_some_and(|n| n.topic == s.doc().sheets()[page].root)
+    {
+        return Ok(std::borrow::Cow::Borrowed(layout));
+    }
+    layout_sheet(s.doc(), page, &EstimateMeasurer, &Metrics::default())
+        .map(std::borrow::Cow::Owned)
+        .ok_or_else(|| CommandError::Internal("排版失败".into()))
+}
+
+pub(super) fn box_select(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    box_select_in(s, args, None)
+}
+
+pub(super) fn box_select_in(
+    s: &Session,
+    args: &Args,
+    visible: Option<&SheetLayout>,
+) -> Result<Value, CommandError> {
+    fn num(args: &Args, key: &str) -> Result<f32, CommandError> {
+        args.get(key)
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| CommandError::BadArgs(format!("{key} 需要有限数值")))
+    }
+
+    let x1 = num(args, "x1")?;
+    let y1 = num(args, "y1")?;
+    let x2 = num(args, "x2")?;
+    let y2 = num(args, "y2")?;
+
+    let left = x1.min(x2);
+    let right = x1.max(x2);
+    let top = y1.min(y2);
+    let bottom = y1.max(y2);
+
+    if right <= left || bottom <= top {
+        return Err(CommandError::BadArgs("选框宽高必须大于零".into()));
+    }
+
+    let page = sheet(s, args)?;
+    let layout = visible_layout(s, page, visible)?;
+    let selected = layout
+        .nodes
+        .iter()
+        .filter(|node| {
+            let r = node.rect;
+            r.x < right && r.right() > left && r.y < bottom && r.bottom() > top
+        })
+        .map(|node| node.topic);
+    Ok(result(s, page, selected))
 }

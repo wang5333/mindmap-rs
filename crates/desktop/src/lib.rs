@@ -629,19 +629,25 @@ impl App {
         if id.starts_with("select.")
             || matches!(id, "outline.multiSelectUp" | "outline.multiSelectDown")
         {
-            if self.editing.is_some() {
-                return Err(mm_session::CommandError::BadArgs("请先结束标题编辑".into()));
+            if self.editing.is_some()
+                || (id == "select.boxSelect" && (self.is_typing() || self.rename.is_some()))
+            {
+                return Err(mm_session::CommandError::BadArgs("请先结束文本编辑".into()));
             }
             let mut args = args.clone();
             if matches!(
                 id,
-                "select.all" | "select.floating" | "select.summaries" | "select.callouts"
+                "select.all"
+                    | "select.floating"
+                    | "select.summaries"
+                    | "select.callouts"
+                    | "select.boxSelect"
             ) {
                 args.entry("sheet").or_insert(json!(self.sheet));
             }
             let directional = matches!(id, "select.navigate" | "select.extend");
-            let result = if directional {
-                if !args.contains_key("topic") && !args.contains_key("sheet") {
+            let result = if directional || id == "select.boxSelect" {
+                if directional && !args.contains_key("topic") && !args.contains_key("sheet") {
                     self.direction_origin(id, &mut args);
                 }
                 if let Some(layout) = self.layout.as_ref().filter(|_| {
@@ -1151,6 +1157,7 @@ impl App {
 
     fn switch_sheet(&mut self, index: usize) {
         if index < self.session.doc().sheets().len() && index != self.sheet {
+            self.drag = None;
             self.sheet = index;
             self.highlight = None;
             self.select_one(None);

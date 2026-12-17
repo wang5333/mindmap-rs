@@ -61,6 +61,7 @@ enum Drop {
 
 pub(crate) enum Drag {
     Pan,
+    BoxSelect { origin: Pos2 },
     Topic { node: usize, moved: bool },
 }
 
@@ -221,19 +222,35 @@ impl App {
             self.start_edit(&id, None);
         }
 
-        if response.drag_started() {
-            self.commit_edit();
-            // 拖动是在指针移开一小段之后才被认定的，要按按下时的位置判断拖的是谁。
-            let origin = ui
-                .input(|i| i.pointer.press_origin())
-                .and_then(|pos| hit_node(&layout, view, center, pos));
-            self.drag = Some(match origin.or(hit) {
-                Some(node) if node > 0 && editable => Drag::Topic { node, moved: false },
-                _ => Drag::Pan,
-            });
+        // 从按下点判断手势，越过拖动阈值时指针可能已移到另一个主题上。
+        if response.drag_started()
+            && let Some(pos) = ui.input(|i| i.pointer.press_origin())
+        {
+            let node = hit_node(&layout, view, center, pos);
+            if response.drag_started_by(egui::PointerButton::Primary)
+                && ui.input(|i| i.modifiers.shift)
+                && node.is_none()
+                && self.hit_badge(&layout, view, center, pos).is_none()
+            {
+                if !self.is_typing() && !self.typing_text(ui.ctx()) {
+                    self.drag = Some(Drag::BoxSelect { origin: pos });
+                }
+            } else {
+                self.commit_edit();
+                self.drag = Some(match node {
+                    Some(node) if node > 0 && editable => Drag::Topic { node, moved: false },
+                    _ => Drag::Pan,
+                });
+            }
         }
         let mut drop = None;
+        let mut marquee = None;
         match &mut self.drag {
+            Some(Drag::BoxSelect { origin }) => {
+                marquee = response
+                    .interact_pointer_pos()
+                    .map(|p| Rect::from_two_pos(*origin, area.clamp(p)));
+            }
             Some(Drag::Pan) => self.view.pan += response.drag_delta(),
             Some(Drag::Topic { node, moved }) => {
                 *moved |= response.drag_delta().length() > 0.0;
@@ -306,6 +323,15 @@ impl App {
         });
 
         self.paint(ui, &painter, &layout, area, drop);
+        if let Some(rect) = marquee {
+            painter.rect(
+                rect,
+                0.0,
+                SELECTION.gamma_multiply(0.12),
+                Stroke::new(1.0, SELECTION),
+                StrokeKind::Inside,
+            );
+        }
         self.title_editor(ui, &layout, center);
         // 缩放或平移后按本帧的视口重算，保持指示框和画布同步。
         if overview
@@ -314,6 +340,18 @@ impl App {
             map.paint(ui, &layout);
         }
         self.layout = Some(layout);
+        // 布局归还后再调用命令，使用实际量字的主题边界。
+        if response.drag_stopped_by(egui::PointerButton::Primary)
+            && let Some(rect) = marquee.filter(Rect::is_positive)
+        {
+            let a = (rect.min - center - view.pan) / view.zoom;
+            let b = (rect.max - center - view.pan) / view.zoom;
+            self.run(
+                "select.boxSelect",
+                json!({"x1":a.x,"y1":a.y,"x2":b.x,"y2":b.y}),
+            );
+            ui.ctx().request_repaint();
+        }
     }
 
     /// 菜单等本帧排版后执行，连接窗口的命令使用已显示的布局。

@@ -2230,3 +2230,94 @@ fn select_extend_vertical_siblings_deduplicate_and_keep_focus() {
     assert_eq!(v["topics"], json!([b, a]));
     assert_eq!(v["focus"], a);
 }
+
+#[test]
+fn box_select_basic() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "A");
+    let b = add(&mut s, &r, "B");
+
+    // 正向框选
+    let v = ok(
+        &mut s,
+        "select.boxSelect",
+        json!({"sheet": 0, "x1": -500.0, "y1": -500.0, "x2": 500.0, "y2": 500.0}),
+    );
+    assert_eq!(v["topics"], json!([r, a, b]));
+
+    // 逆向框选（对角任意方向）
+    let v2 = ok(
+        &mut s,
+        "select.boxSelect",
+        json!({"sheet": 0, "x1": 500.0, "y1": 500.0, "x2": -500.0, "y2": -500.0}),
+    );
+    assert_eq!(v, v2);
+}
+
+#[test]
+fn box_select_folded() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "A");
+    add(&mut s, &a, "隐藏");
+    ok(
+        &mut s,
+        "topic.setFolded",
+        json!({"topic": a, "folded": true}),
+    );
+
+    let v = ok(
+        &mut s,
+        "select.boxSelect",
+        json!({"sheet": 0, "x1": -500.0, "y1": -500.0, "x2": 500.0, "y2": 500.0}),
+    );
+    // 折叠后子节点不可见，根和折叠主题仍可选
+    assert_eq!(v["topics"], json!([r, a]));
+}
+
+#[test]
+fn box_select_empty_and_invalid() {
+    let mut s = Session::blank_seeded(1);
+    // 空矩形（退化）
+    let e = run(
+        &mut s,
+        "select.boxSelect",
+        json!({"sheet": 0, "x1": 10.0, "y1": 10.0, "x2": 10.0, "y2": 10.0}),
+    );
+    assert!(e.is_err());
+
+    // 超过 f32 范围
+    let e2 = run(
+        &mut s,
+        "select.boxSelect",
+        json!({"sheet": 0, "x1": 0.0, "y1": 0.0, "x2": 1e100, "y2": 1.0}),
+    );
+    assert!(e2.is_err());
+
+    // 无交集
+    let v = ok(
+        &mut s,
+        "select.boxSelect",
+        json!({"sheet": 0, "x1": 9999.0, "y1": 9999.0, "x2": 99999.0, "y2": 99999.0}),
+    );
+    assert_eq!(v["topics"], json!([]));
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn box_select_scopes_to_sheet_without_history() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let first = root(&mut s, 0);
+    let other = root(&mut s, 1);
+    let mut args = json!({"sheet":1,"x1":-9999.5,"x2":9999.0,"y1":-9999,"y2":9999});
+    let v = ok(&mut s, "select.boxSelect", args.clone());
+    assert_eq!(v["sheetIndex"], 1);
+    let topics = v["topics"].as_array().unwrap();
+    assert!(topics.contains(&json!(other)));
+    assert!(!topics.contains(&json!(first)));
+    args["sheet"] = json!(99);
+    assert!(run(&mut s, "select.boxSelect", args).is_err());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

@@ -53,6 +53,7 @@ pub enum ParamKind {
     Sheet,
     Text,
     Bool,
+    Number,
     /// 非负整数。
     Index,
     Path,
@@ -98,6 +99,7 @@ impl CommandSpec {
                 (Some(Value::Array(ids)), ParamKind::TopicSelection) => {
                     !ids.is_empty() && ids.iter().all(Value::is_string)
                 }
+                (Some(Value::Number(_)), ParamKind::Number) => true,
                 (Some(value), ParamKind::Sheet | ParamKind::Index) => value.as_u64().is_some(),
                 (Some(Value::Bool(_)), ParamKind::Bool) => true,
                 _ => false,
@@ -140,6 +142,7 @@ impl CommandSpec {
                     ParamKind::Text => "text",
                     ParamKind::Bool => "bool",
                     ParamKind::Index => "index",
+                    ParamKind::Number => "number",
                     ParamKind::Path => "path",
                 },
                 "required": p.required,
@@ -254,6 +257,23 @@ static REGISTRY: &[CommandSpec] = &[
             ),
         ],
         run: selection::extend,
+    },
+    CommandSpec {
+        id: "select.boxSelect",
+        title: "框选与矩形有面积交集的可见主题，返回 sheetIndex 和 topics。使用布局坐标，向右向下为正，无窗口时使用估算字宽",
+        effect: Effect::Query,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，默认为窗口当前画布或第一张",
+            ),
+            req("x1", ParamKind::Number, "起点横坐标，允许负数和小数"),
+            req("y1", ParamKind::Number, "起点纵坐标"),
+            req("x2", ParamKind::Number, "对角横坐标，须与 x1 不同"),
+            req("y2", ParamKind::Number, "对角纵坐标，须与 y1 不同"),
+        ],
+        run: selection::box_select,
     },
     CommandSpec {
         id: "select.floating",
@@ -2453,6 +2473,7 @@ pub fn navigate_with_layout(
     match id {
         "select.navigate" => selection::navigate_in(s, args, Some(layout)),
         "select.extend" => selection::extend_in(s, args, Some(layout)),
-        _ => Err(CommandError::BadArgs("只支持画布方向键命令".into())),
+        "select.boxSelect" => selection::box_select_in(s, args, Some(layout)),
+        _ => Err(CommandError::BadArgs("只支持画布方向键和框选命令".into())),
     }
 }
