@@ -52,7 +52,12 @@ pub(super) fn siblings(s: &mut Session, args: &Args) -> Result<Value, CommandErr
 
 pub(super) fn same_level(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let (page, key) = anchor(s, args)?;
+    Ok(result(s, page, level_keys(s, key)?.into_iter()))
+}
+
+pub(super) fn level_keys(s: &Session, key: TopicKey) -> Result<Vec<TopicKey>, CommandError> {
     let doc = s.doc();
+    let page = doc.sheet_of(key).ok_or(mm_model::ModelError::NoSuchTopic)?;
     let depth = doc.depth(key);
     let mut stack = vec![(doc.sheets()[page].root, 0)];
     let mut keys = Vec::new();
@@ -71,7 +76,7 @@ pub(super) fn same_level(s: &mut Session, args: &Args) -> Result<Value, CommandE
     if !keys.contains(&key) {
         return Err(mm_model::ModelError::NotAttached.into());
     }
-    Ok(result(s, page, keys.into_iter()))
+    Ok(keys)
 }
 
 fn auxiliary(s: &Session, args: &Args, slot: &str) -> Result<Value, CommandError> {

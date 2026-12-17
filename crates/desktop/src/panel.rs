@@ -456,6 +456,9 @@ impl App {
         if let Some(value) = choice(ui, "线样式", pattern.as_deref(), LINE_PATTERNS, DEFAULT) {
             set_value(&mut pick, &id, "style.branchPattern", value);
         }
+        if self.selection_count() == 1 && ui.button("更新样式至所有同级主题").clicked() {
+            pick = Some(("style.updateSameLevel", json!({"topic":id})));
+        }
         pick
     }
 

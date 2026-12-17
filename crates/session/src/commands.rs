@@ -1674,6 +1674,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: style::paste_style,
     },
     CommandSpec {
+        id: "style.updateSameLevel",
+        title: "用单个源主题自身支持的样式替换同页同深的其他普通主题的对应属性，保留未知属性和快速样式，返回 changed 修改数",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: style::update_same_level,
+    },
+    CommandSpec {
         id: "edit.resetStyle",
         title: "重设样式",
         effect: Effect::Edit,

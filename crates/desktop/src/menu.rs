@@ -107,6 +107,7 @@ impl Action {
             Action::Underline => "text.underline",
             Action::CopyStyle => "edit.copyStyle",
             Action::PasteStyle => "edit.pasteStyle",
+            Action::UpdateSameLevel => "style.updateSameLevel",
             Action::ResetStyle => "edit.resetStyle",
             Action::StartEdit => "topic.setTitle",
             Action::PreviousSheet => "sheet.prev",
@@ -393,6 +394,13 @@ impl App {
                         false,
                     ),
                     MenuItem::Separator,
+                    entry(
+                        "更新样式至所有同级主题",
+                        Action::UpdateSameLevel,
+                        None,
+                        edit_topic && self.selection_count() == 1,
+                        false,
+                    ),
                     entry(
                         "重设样式",
                         Action::ResetStyle,

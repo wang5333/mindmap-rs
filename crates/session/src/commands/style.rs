@@ -578,6 +578,14 @@ pub(super) fn paste_style(s: &mut Session, args: &Args) -> Result<Value, Command
         Some(c) => c.clone(),
         None => return Err(CommandError::BadArgs("剪贴板中没有样式".to_string())),
     };
+    apply_style(s, keys, clip)
+}
+
+fn apply_style(
+    s: &mut Session,
+    keys: Vec<TopicKey>,
+    clip: Map<String, Value>,
+) -> Result<Value, CommandError> {
     let mut changed = 0usize;
     for key in keys {
         let existing = copyable(s, key)?;
@@ -629,4 +637,12 @@ pub(super) fn paste_style(s: &mut Session, args: &Args) -> Result<Value, Command
         }
     }
     Ok(json!({"changed": changed}))
+}
+
+pub(super) fn update_same_level(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let clip = copyable(s, key)?;
+    let keys = super::selection::level_keys(s, key)?;
+    let others: Vec<TopicKey> = keys.into_iter().filter(|k| *k != key).collect();
+    apply_style(s, others, clip)
 }

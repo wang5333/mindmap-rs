@@ -564,3 +564,69 @@ fn paste_style_across_sheets_preserves_target_metadata_and_roundtrips() {
     assert_eq!(field(&reopened, "b", "style"), Some(expected));
     assert_eq!(field(&reopened, "c", "style"), Some(child));
 }
+
+fn batch_doc(bad: bool) -> Session {
+    let content = r##"[
+    {"id":"one","class":"sheet","rootTopic":{"id":"r","title":"根","children":{"attached":[
+        {"id":"A","title":"甲","children":{"attached":[
+            {"id":"a","title":"源","style":{"id":"sa","properties":{"fo:color":"#112233","private":"x"}}},
+            {"id":"b","title":"乙"}]}},
+        {"id":"B","title":"丙","children":{"attached":[
+            {"id":"c","title":"丁","style":{"id":"sc","properties":{"future":true}},
+            "children":{"attached":[{"id":"d","title":"深"}]}}]}}
+    ],"callout":[{"id":"co","title":"标注"}]}}},
+    {"id":"two","class":"sheet","rootTopic":{"id":"s","title":"另页","children":{"attached":[
+        {"id":"E","title":"戊","children":{"attached":[{"id":"e","title":"己"}]}}]}}}
+    ]"##;
+    if bad {
+        from_content(&content.replace(r#""future":true"#, r#""future":true,"fo:color":123"#))
+    } else {
+        from_content(content)
+    }
+}
+
+#[test]
+fn update_same_level() {
+    let mut s = batch_doc(false);
+
+    ok(&mut s, "edit.copyStyle", json!({"topic": "r"}));
+
+    let v = ok(&mut s, "style.updateSameLevel", json!({"topic": "a"}));
+    assert_eq!(v["changed"], 2);
+
+    let bp = field(&s, "b", "style").unwrap()["properties"].clone();
+    assert_eq!(bp, json!({"fo:color":"#112233"}));
+
+    let cp = field(&s, "c", "style").unwrap()["properties"].clone();
+    assert_eq!(cp["fo:color"], "#112233");
+    assert_eq!(cp["future"], true);
+
+    assert!(field(&s, "d", "style").is_none());
+    assert!(field(&s, "e", "style").is_none());
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(field(&s, "b", "style").is_none());
+    let cp2 = field(&s, "c", "style").unwrap()["properties"].clone();
+    assert_eq!(cp2["future"], true);
+    assert!(cp2.get("fo:color").is_none());
+
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(
+        field(&s, "b", "style").unwrap()["properties"]["fo:color"],
+        "#112233"
+    );
+
+    ok(&mut s, "edit.pasteStyle", json!({"topic": "b"}));
+    let bp2 = field(&s, "b", "style");
+    assert!(bp2.is_none());
+}
+
+#[test]
+fn update_same_level_bad() {
+    let mut s = batch_doc(true);
+
+    assert!(run(&mut s, "style.updateSameLevel", json!({"topic":"a"})).is_err());
+    assert!(!s.can_undo());
+    assert!(field(&s, "b", "style").is_none());
+    assert!(!s.is_dirty());
+}

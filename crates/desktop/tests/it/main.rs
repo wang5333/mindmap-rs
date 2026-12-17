@@ -722,6 +722,7 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         "text.underline",
         "edit.copyStyle",
         "edit.pasteStyle",
+        "style.updateSameLevel",
         "edit.resetStyle",
         "view.toggleFoldAll",
         "sheet.add",
@@ -3389,4 +3390,39 @@ fn paste_style_shortcut() {
     }
     h.state_mut().perform(Action::Undo);
     assert!(!doc(&h).topic(key).unwrap().extra.contains_key("style"));
+}
+
+#[test]
+fn desktop_update_same_level() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    let b = id_by_title(&h, "B");
+
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.state_mut().perform(Action::Bold);
+
+    // A 变粗体
+    assert_eq!(
+        doc(&h).topic(doc(&h).find(&a).unwrap()).unwrap().extra["style"]["properties"]["fo:font-weight"],
+        "bold"
+    );
+
+    // 同层更新 → B 也变粗体
+    h.state_mut().perform(Action::UpdateSameLevel);
+    assert_eq!(
+        doc(&h).topic(doc(&h).find(&b).unwrap()).unwrap().extra["style"]["properties"]["fo:font-weight"],
+        "bold"
+    );
+
+    // 撤销后 B 无 style
+    h.state_mut().perform(Action::Undo);
+    assert!(
+        !doc(&h)
+            .topic(doc(&h).find(&b).unwrap())
+            .unwrap()
+            .extra
+            .contains_key("style")
+    );
 }
