@@ -1212,3 +1212,15 @@ fn status_visibility_is_independent_of_sheet_tabs() {
     assert!(h.query_by_label("比例").is_some());
     assert!(h.query_by_label("＋").is_none());
 }
+
+#[test]
+fn navigation_tree_locates_nested_topics() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::ToggleOutline);
+    h.run();
+    h.get_by_label("画布 1 · 中心主题");
+    h.get_by_label("A1").click();
+    h.run();
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "A1").as_str()));
+}

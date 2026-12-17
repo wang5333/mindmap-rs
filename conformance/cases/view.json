@@ -72,6 +72,27 @@
         }
       ],
       "note": "用输入比例重建近似起点，只比较复位结果。"
+    },
+    {
+      "id": "view.navPanel.topic.open",
+      "title": "打开树形主题导航",
+      "original": "workbench.toggleTopicNavigationPanel",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "view.navPanel.topic"
+        }
+      ],
+      "expect": [
+        {
+          "query": "doc.stats",
+          "at": "/navigation",
+          "equals": "topic"
+        }
+      ],
+      "note": "只核对主题导航出现，首项内容另由桌面测试检查。"
     }
   ]
 }

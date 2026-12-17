@@ -24,12 +24,14 @@ use std::path::{Path, PathBuf};
 
 /// 临时界面状态，独立于文档和撤销栈。
 pub struct ViewState {
+    pub navigation: Option<&'static str>,
     pub status_bar: bool,
     pub sheet_bar: bool,
 }
 impl Default for ViewState {
     fn default() -> Self {
         Self {
+            navigation: None,
             status_bar: true,
             sheet_bar: true,
         }

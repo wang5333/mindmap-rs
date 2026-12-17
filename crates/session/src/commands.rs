@@ -206,6 +206,13 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.navPanel.topic",
+        title: "显示或隐藏当前画布的树形主题导航",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| Ok(navigation(s, args, "topic")),
+    },
+    CommandSpec {
         id: "view.statusBar",
         title: "显示或隐藏状态栏",
         effect: Effect::View,
@@ -1682,6 +1689,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "readOnlyReason": reason,
         "readable": session.is_readable(),
         "zoom": session.zoom,
+        "navigation": session.view.navigation,
         "dirty": session.is_dirty(),
         "canUndo": session.can_undo(),
         "canRedo": session.can_redo(),
@@ -1763,4 +1771,15 @@ fn topic_get(session: &mut Session, args: &Args) -> Result<Value, CommandError> 
 fn set_zoom(s: &mut Session, zoom: f64) -> Value {
     s.zoom = zoom.clamp(0.1, 4.0);
     json!({"zoom":s.zoom})
+}
+
+fn navigation(s: &mut Session, args: &Args, panel: &'static str) -> Value {
+    let active = s.view.navigation == Some(panel);
+    let enabled = flag(args, "enabled").unwrap_or(!active);
+    if enabled {
+        s.view.navigation = Some(panel);
+    } else if active {
+        s.view.navigation = None;
+    }
+    json!({"enabled":enabled,"navigation":s.view.navigation})
 }

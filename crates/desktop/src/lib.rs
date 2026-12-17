@@ -209,7 +209,6 @@ pub struct App {
     rename: Option<Rename>,
     search: Option<Search>,
     highlight: Option<highlight::Highlight>,
-    show_outline: bool,
     /// 只在文档、画布或版本变化时重新统计隐藏分支。
     counts: Option<((u64, usize, u64), String)>,
     /// 右侧格式面板是否展开。
@@ -256,7 +255,6 @@ impl App {
             rename: None,
             search: None,
             highlight: None,
-            show_outline: false,
             counts: None,
             show_panel: true,
             native_menu: false,
@@ -687,7 +685,9 @@ impl App {
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
             }
-            Action::ToggleOutline => self.show_outline = !self.show_outline,
+            Action::ToggleOutline => {
+                self.run("view.navPanel.topic", json!({}));
+            }
             Action::TogglePanel => self.show_panel = !self.show_panel,
             Action::GoToCentral => {
                 self.run("edit.goToCentral", json!({}));
@@ -1018,7 +1018,7 @@ impl App {
             .resizable(false)
             .exact_size(if self.show_panel { 252.0 } else { 28.0 })
             .show(ui, |ui| self.format_panel(ui));
-        if self.show_outline {
+        if self.session.view().navigation == Some("topic") {
             egui::Panel::left("outline")
                 .resizable(true)
                 .default_size(240.0)
@@ -1335,6 +1335,14 @@ impl App {
                         let mut title = topic.title_str().replace('\n', " ");
                         if title.is_empty() {
                             title = "（空）".into();
+                        }
+                        if node.depth == 0
+                            && let Some(sheet) = doc
+                                .sheets()
+                                .get(self.sheet)
+                                .and_then(|s| s.title.as_deref())
+                        {
+                            title = format!("{sheet} · {title}");
                         }
                         if node.hidden > 0 {
                             title = format!("{title}　+{}", node.hidden);

@@ -933,3 +933,15 @@ fn toggle_status_bar_without_editing() {
     assert!(s.view().status_bar);
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn topic_navigation_can_be_explicitly_reopened() {
+    let mut s = Session::blank();
+    for _ in 0..2 {
+        ok(&mut s, "view.navPanel.topic", json!({"enabled":true}));
+    }
+    assert_eq!(s.view().navigation, Some("topic"));
+    ok(&mut s, "view.navPanel.topic", json!({}));
+    assert_eq!(s.view().navigation, None);
+    assert!(!s.is_dirty() && !s.can_undo());
+}

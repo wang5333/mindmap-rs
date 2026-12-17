@@ -115,12 +115,11 @@ impl Action {
             Action::ZoomOut => "view.zoomOut",
             Action::ZoomReset => "view.actualSize",
             Action::ToggleStatusBar => "view.statusBar",
+            Action::ToggleOutline => "view.navPanel.topic",
             Action::Find => "edit.findReplace",
-            Action::SwitchSheet(_)
-            | Action::FitScreen
-            | Action::ToggleOutline
-            | Action::TogglePanel
-            | Action::Quit => return None,
+            Action::SwitchSheet(_) | Action::FitScreen | Action::TogglePanel | Action::Quit => {
+                return None;
+            }
         })
     }
 }
