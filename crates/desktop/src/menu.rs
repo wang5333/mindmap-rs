@@ -75,6 +75,7 @@ impl Action {
     /// 这个动作调用的引擎命令。纯窗口动作返回 `None`。
     pub fn command(&self) -> Option<&'static str> {
         Some(match self {
+            Action::PrevTab => "window.prevTab",
             Action::NextTab => "window.nextTab",
             Action::NewTab => "file.newTab",
             Action::ActivateTab(_) => "file.newTab",
@@ -392,6 +393,13 @@ impl App {
                     ),
                     entry("适应窗口", Action::FitScreen, None, true, true),
                     entry("最小化", Action::Minimize, key(CMD, Key::M), true, true),
+                    entry(
+                        "上一个标签页",
+                        Action::PrevTab,
+                        key(Modifiers::CTRL | SHIFT, Key::Tab),
+                        true,
+                        false,
+                    ),
                     entry(
                         "下一个标签页",
                         Action::NextTab,

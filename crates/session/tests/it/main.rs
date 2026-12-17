@@ -1635,3 +1635,36 @@ fn next_tab_cycles() {
     assert_eq!(s.doc().sheets().len(), 1);
     assert!(run(&mut s, "window.nextTab", json!({"x": true})).is_err());
 }
+
+#[test]
+fn prev_tab_cycles() {
+    let mut s = Session::blank();
+    // 单页时 prevTab 回到自身（索引 0）
+    let v = ok(&mut s, "window.prevTab", json!({}));
+    assert_eq!(v["active"], 0);
+    assert!(!s.is_dirty());
+
+    // 新建中间页（画布数 2）
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "sheet.add", json!({}));
+    // 再新建一页
+    ok(&mut s, "file.newTab", json!({}));
+
+    // 三页索引 [0,1,2]，prevTab 循环预期 [1,0,2,1]
+    let expected = [1usize, 0, 2, 1];
+    for &idx in &expected {
+        let v = ok(&mut s, "window.prevTab", json!({}));
+        assert_eq!(v["active"], idx);
+        assert_eq!(s.tab_index(), idx);
+        // 中间页（idx==1）有 2 张画布，其余页 1 张
+        let expected = if idx == 1 { 2 } else { 1 };
+        assert_eq!(s.doc().sheets().len(), expected);
+    }
+
+    // 撤销还原中间页为 1 张画布
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc().sheets().len(), 1);
+
+    // 多余参数应报错
+    assert!(run(&mut s, "window.prevTab", json!({"extra": 1})).is_err());
+}

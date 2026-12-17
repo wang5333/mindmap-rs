@@ -35,6 +35,7 @@ pub enum Action {
     CloseWindow,
     ActivateTab(usize),
     NewTab,
+    PrevTab,
     NextTab,
     New,
     Open,
@@ -437,7 +438,10 @@ impl App {
         if id == "file.closeWindow" {
             return self.close_current(args);
         }
-        if matches!(id, "file.newTab" | "window.nextTab") {
+        if matches!(id, "file.newTab" | "window.nextTab" | "window.prevTab") {
+            if id != "file.newTab" && self.is_typing() {
+                return Err(mm_session::CommandError::BadArgs("请先结束输入".into()));
+            }
             if self.editing.is_some() || self.rename.is_some() || self.pending.is_some() {
                 return Err(mm_session::CommandError::BadArgs(
                     "请先结束编辑或处理对话框".into(),
@@ -800,7 +804,7 @@ impl App {
         if self.pending.is_some() || self.quit || self.close_window {
             return;
         }
-        if matches!(action, Action::NextTab)
+        if matches!(action, Action::PrevTab | Action::NextTab)
             && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
             return;
@@ -809,6 +813,9 @@ impl App {
             self.commit_edit();
         }
         match action {
+            Action::PrevTab => {
+                self.run("window.prevTab", json!({}));
+            }
             Action::NextTab => {
                 self.run("window.nextTab", json!({}));
             }
@@ -1471,7 +1478,16 @@ impl App {
         self.rename_dialog(&ctx);
         self.flush_full_screen(&ctx);
         self.flush_minimize(&ctx);
-        self.typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
+        self.typing = self.typing_text(&ctx);
+    }
+
+    // Ctrl+Tab 也会让普通按钮获得焦点，只有文本输入需要让出切页键。
+    fn typing_text(&self, ctx: &egui::Context) -> bool {
+        if self.editing.is_some() || self.rename.is_some() {
+            return true;
+        }
+        let focused_id = ctx.memory(|m| m.focused());
+        focused_id.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -1491,7 +1507,7 @@ impl App {
                 return;
             }
         }
-        let typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
+        let typing = self.typing_text(ctx);
         let mut global: Vec<(Shortcut, Action, bool)> = self
             .modifier_shortcuts()
             .into_iter()
@@ -1512,7 +1528,7 @@ impl App {
                 self.perform(action);
             }
         }
-        if typing || self.pending.is_some() || self.rename.is_some() {
+        if typing || ctx.egui_wants_keyboard_input() || self.pending.is_some() {
             return;
         }
 

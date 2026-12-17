@@ -22,3 +22,4 @@ view.outliner.show
 view.zoomIn.step
 view.zoomOut.step
 window.nextTab.switch
+window.prevTab.return

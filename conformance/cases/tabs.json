@@ -25,6 +25,17 @@
       "steps": [{"run":"file.newTab"},{"run":"window.nextTab"}],
       "expect": [{"query":"doc.stats","at":"/active","equals":0}],
       "note": "两页场景仅核对发生切换。界面文字、单页和多页顺序待复测。"
+    },
+    {
+      "id": "window.prevTab.return",
+      "title": "切换到另一页后再切回新建页",
+      "original": "frame.previousTab",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [{"run":"file.newTab"},{"run":"window.nextTab"},{"run":"window.prevTab"}],
+      "expect": [{"query":"doc.stats","at":"/active","equals":1}],
+      "note": "仅核对两页往返。界面文字、单页和多页顺序待复测。"
     }
   ]
 }

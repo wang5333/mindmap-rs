@@ -2092,3 +2092,135 @@ fn next_tab_respects_sheet_rename() {
     );
     assert_eq!(h.state().session().tab_index(), 1);
 }
+
+#[test]
+fn desktop_prev_tab_navigate_and_discard() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let saved_titles = titles(&h);
+
+    // 新建两个标签页（共 3 页，索引 0/1/2）
+    h.state_mut().perform(Action::NewTab);
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+
+    // Ctrl+Shift+Tab 切到上一页（索引 1）
+    press_with(&mut h, Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    assert_eq!(h.state().session().tab_index(), 1);
+
+    // Agent 命令 window.prevTab 回到索引 0，标题恢复
+    let result = h
+        .state_mut()
+        .run_for_agent("window.prevTab", &Default::default())
+        .unwrap();
+    assert_eq!(h.state().session().tab_index(), 0);
+    assert_eq!(titles(&h), saved_titles);
+
+    assert_eq!(result["active"], 0);
+    // Action::PrevTab 循环到末页（索引 2）
+    h.state_mut().perform(Action::PrevTab);
+    h.run();
+    assert_eq!(h.state().session().tab_index(), 2);
+
+    // Action::Quit 弹确认框（后台脏页 0）
+    h.state_mut().perform(Action::Quit);
+    h.run();
+
+    assert_eq!(h.state().session().tab_index(), 0);
+    // 退出确认时禁止切页及显式丢弃修改
+    assert!(
+        h.state_mut()
+            .run_for_agent("window.prevTab", &Default::default())
+            .is_err()
+    );
+    let discard_params: mm_session::Args =
+        serde_json::from_value(serde_json::json!({"discardChanges": true})).unwrap();
+    assert!(
+        h.state_mut()
+            .run_for_agent("file.new", &discard_params)
+            .is_err()
+    );
+
+    // 点取消关闭确认框
+    h.get_by_label("取消").click();
+    h.run();
+
+    // 3 页仍存在，标题保留
+    assert_eq!(h.state().session().tabs().count(), 3);
+    assert_eq!(titles(&h), saved_titles);
+}
+
+#[test]
+fn desktop_prev_tab_blocked_during_edit() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+
+    // 新建第二页
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+
+    // 选中根节点并进入编辑
+    let id = root_id(&h);
+    h.state_mut().select(Some(&id));
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+    type_text(&mut h, "未完成");
+
+    // 反向快捷键被拒绝
+    press_with(&mut h, Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    // Action::PrevTab 被拒绝
+    h.state_mut().perform(Action::PrevTab);
+    h.run();
+    // Agent 命令被拒绝
+    assert!(
+        h.state_mut()
+            .run_for_agent("window.prevTab", &Default::default())
+            .is_err()
+    );
+
+    // 索引仍为 1 且处于编辑态
+    assert_eq!(h.state().session().tab_index(), 1);
+    assert!(h.state().is_editing());
+}
+
+#[test]
+fn prev_tab_search() {
+    let mut h = harness();
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    press_with(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "搜");
+    assert!(h.state().is_typing());
+
+    // 查找框输入期间，Agent 不能切走当前页
+    for id in ["window.nextTab", "window.prevTab"] {
+        assert!(
+            h.state_mut()
+                .run_for_agent(id, &Default::default())
+                .is_err()
+        );
+    }
+
+    // 标签索引不变
+    assert_eq!(h.state().session().tab_index(), 1);
+}
+
+#[test]
+fn test_prev_tab_cycles_backwards() {
+    let mut h = harness();
+
+    // 新建两个标签页，使总页数为三
+    h.state_mut().perform(Action::NewTab);
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+
+    // 当前 tab_index == 2（最后一页）
+    assert_eq!(h.state().session().tab_index(), 2);
+
+    // 反复反向切页，预期循环序列 [1, 0, 2]
+    let expected = [1, 0, 2];
+    for &exp in &expected {
+        press_with(&mut h, Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+        assert_eq!(h.state().session().tab_index(), exp);
+    }
+}
