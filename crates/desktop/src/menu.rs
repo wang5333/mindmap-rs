@@ -106,6 +106,7 @@ impl Action {
             Action::Italic => "text.italic",
             Action::Underline => "text.underline",
             Action::Copy => "edit.copy",
+            Action::Paste => "edit.paste",
             Action::CopyStyle => "edit.copyStyle",
             Action::PasteStyle => "edit.pasteStyle",
             Action::UpdateSameLevel => "style.updateSameLevel",
@@ -276,6 +277,13 @@ impl App {
                         Action::Copy,
                         key(CMD, Key::C),
                         self.selection_count() > 0,
+                        false,
+                    ),
+                    entry(
+                        "粘贴",
+                        Action::Paste,
+                        key(CMD, Key::V),
+                        edit_topic && self.session.has_copied_topics(),
                         false,
                     ),
                     entry(

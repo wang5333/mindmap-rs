@@ -23,6 +23,7 @@ use mm_model::{Document, Op, Sheet, Topic, TopicKey};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// 临时界面状态，独立于文档和撤销栈。
 pub struct ViewState {
@@ -56,6 +57,8 @@ impl Default for ViewState {
 
 // 快照保留原主题键，只在快照内部用于恢复父子关系。
 struct TopicClipboard {
+    source: Arc<()>,
+    external: HashSet<String>,
     roots: Vec<TopicKey>,
     nodes: Vec<(TopicKey, Topic)>,
 }
@@ -67,7 +70,8 @@ pub struct Session {
     // 未手动切换时，仅多页显示。显隐选择属于整个窗口。
     tab_bar: Option<bool>,
     prefs: Preferences,
-    topic_clipboard: Option<TopicClipboard>,
+    document_token: Arc<()>,
+    topic_clipboard: Option<Arc<TopicClipboard>>,
     style_clipboard: Option<serde_json::Map<String, Value>>,
     toolbar_text: bool,
     view: ViewState,
@@ -118,6 +122,7 @@ impl Session {
             tab_bar: None,
             prefs: Preferences::default(),
             toolbar_text: false,
+            document_token: Arc::new(()),
             topic_clipboard: None,
             style_clipboard: None,
         }
@@ -152,6 +157,7 @@ impl Session {
             tab_bar: None,
             prefs: Preferences::default(),
             toolbar_text: false,
+            document_token: Arc::new(()),
             topic_clipboard: None,
             style_clipboard: None,
         })
@@ -241,6 +247,10 @@ impl Session {
         self.txn = Some(Txn::default());
         let result = (spec.run)(self, args);
         let txn = self.txn.take().unwrap_or_default();
+        let result = result.and_then(|value| {
+            commands::clipboard::check_removed(self, &txn.backward)?;
+            Ok(value)
+        });
         match result {
             Ok(value) => {
                 if !txn.forward.is_empty() {
@@ -344,18 +354,8 @@ impl Session {
                 .ok_or(mm_model::ModelError::NoSuchTopic)?;
             let id = renamed.get(&topic.id).cloned().unwrap_or_default();
             let mut copy = Topic::new(id, topic.title.clone());
-            copy.folded = topic.folded;
-            copy.structure = topic.structure.clone();
-            copy.extra = topic.extra.clone();
             let (parent, slot) = (topic.parent(), topic.slot().clone());
-            for value in copy.extra.values_mut() {
-                rename_ids(value, &renamed);
-            }
-            if let Some(Value::Object(style)) = copy.extra.get_mut("style")
-                && style.get("id").is_some_and(Value::is_string)
-            {
-                style.insert("id".into(), Value::String(self.ids.next(&self.doc)));
-            }
+            copy_properties(topic, &mut copy, &renamed, &mut self.ids, &self.doc);
             let new_key = self.doc.create(copy)?;
             copies.insert(key, new_key);
             if key != root {
@@ -525,6 +525,27 @@ impl Session {
         self.path = Some(path.to_path_buf());
         self.saved_state = self.history.state();
         Ok(true)
+    }
+}
+
+fn copy_properties(
+    topic: &Topic,
+    copy: &mut Topic,
+    renamed: &HashMap<String, String>,
+    ids: &mut IdSource,
+    doc: &Document,
+) {
+    copy.folded = topic.folded;
+    copy.structure = topic.structure.clone();
+    copy.extra = topic.extra.clone();
+
+    for value in copy.extra.values_mut() {
+        rename_ids(value, renamed);
+    }
+    if let Some(Value::Object(style)) = copy.extra.get_mut("style")
+        && style.get("id").is_some_and(Value::is_string)
+    {
+        style.insert("id".into(), Value::String(ids.next(doc)));
     }
 }
 

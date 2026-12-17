@@ -69,6 +69,7 @@ pub enum Action {
     Italic,
     Underline,
     Copy,
+    Paste,
     CopyStyle,
     PasteStyle,
     UpdateSameLevel,
@@ -968,8 +969,10 @@ impl App {
         if self.pending.is_some() || self.note_draft.is_some() || self.quit || self.close_window {
             return;
         }
-        if matches!(action, Action::PrevTab | Action::NextTab | Action::Copy)
-            && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
+        if matches!(
+            action,
+            Action::PrevTab | Action::NextTab | Action::Copy | Action::Paste
+        ) && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
             return;
         }
@@ -1068,6 +1071,24 @@ impl App {
                     self.run("edit.copy", json!({"topic":self.multiple_ids()}));
                 } else if let Some(id) = self.selected_id() {
                     self.run("edit.copy", json!({"topic":id}));
+                }
+            }
+            Action::Paste => {
+                if let Some(id) = self.selected_id()
+                    && let Some(result) = self.run("edit.paste", json!({"topic":id}))
+                    && let Some(ids) = result["ids"].as_array()
+                {
+                    let first = ids.first().and_then(Value::as_str).map(str::to_owned);
+                    self.reveal = first.clone();
+                    if ids.len() == 1 {
+                        self.select_one(first);
+                    } else {
+                        self.select_one(None);
+                        self.multiple = ids
+                            .iter()
+                            .filter_map(|id| self.session.doc().find(id.as_str()?))
+                            .collect();
+                    }
                 }
             }
             Action::PasteStyle => {
@@ -1725,8 +1746,16 @@ impl App {
         }
         let typing = self.typing_text(ctx);
         // 部分后端只发送剪贴板事件。文本框自行处理，画布不访问系统剪贴板。
-        if !typing && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
-            self.perform(Action::Copy);
+        if !typing
+            && let Some(action) = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Copy => Some(Action::Copy),
+                    egui::Event::Paste(_) => Some(Action::Paste),
+                    _ => None,
+                })
+            })
+        {
+            self.perform(action);
             return;
         }
         let mut global: Vec<(Shortcut, Action, bool)> = self

@@ -3535,3 +3535,38 @@ fn copy_event_not_stolen_during_edit() {
         "编辑中 Copy 事件不应抢占剪贴板"
     );
 }
+
+#[test]
+fn desktop_paste_uses_internal_snapshot_only() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.event(egui::Event::Copy);
+    h.run();
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    // 此时内部剪贴板已有 B
+
+    h.event(egui::Event::Paste("外部".into()));
+    h.run();
+
+    assert_eq!(children_of(&h, "A"), vec!["A1", "B"]);
+}
+
+#[test]
+fn desktop_paste_during_edit() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.event(egui::Event::Copy);
+    h.run();
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    // 此时内部剪贴板已有 B
+
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+
+    h.event(egui::Event::Paste("外部".into()));
+    h.run();
+
+    assert_eq!(children_of(&h, "A"), vec!["A1"]);
+}

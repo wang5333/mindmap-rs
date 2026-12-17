@@ -4,7 +4,7 @@
 //! 调用的都是同一条命令。`crates/catalog` 里的功能清单按命令 ID 对照这张表，
 //! 生成 `docs/parity-checklist.md`。
 
-mod clipboard;
+pub(crate) mod clipboard;
 mod elements;
 pub use elements::marker_groups;
 mod fields;
@@ -1666,6 +1666,17 @@ static REGISTRY: &[CommandSpec] = &[
             "主题 ID 或同画布不重复的 ID 数组，标注等附属项随宿主拷贝",
         )],
         run: clipboard::copy,
+    },
+    CommandSpec {
+        id: "edit.paste",
+        title: "将窗口内拷贝的子树追加为目标的子主题，返回新根 ID 数组 ids。跨文档不支持包内资源或指向选区外的主题引用",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::Topic,
+            "接收子树的单个主题 ID，先在本窗口执行 edit.copy",
+        )],
+        run: clipboard::paste,
     },
     CommandSpec {
         id: "edit.copyStyle",
