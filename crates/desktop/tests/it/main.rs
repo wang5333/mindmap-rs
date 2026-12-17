@@ -1143,6 +1143,59 @@ fn duplicate_sheet_from_another_tab_and_from_agent_tracks_current_sheet() {
 }
 
 #[test]
+fn fit_map_requires_a_visible_current_layout() {
+    let mut h = harness();
+    h.run();
+    h.state_mut().perform(Action::New);
+    assert!(
+        h.state_mut()
+            .run_for_agent("view.fitMap", &Default::default())
+            .is_err()
+    );
+    h.run();
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    assert!(
+        h.state_mut()
+            .run_for_agent("view.fitMap", &Default::default())
+            .is_err()
+    );
+    h.state_mut().perform(Action::FitScreen);
+    h.state_mut().perform(Action::MindMap);
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.0);
+    h.state_mut()
+        .run_for_agent("view.fitMap", &Default::default())
+        .unwrap();
+    assert!(h.state().view().zoom > 1.5);
+}
+
+#[test]
+fn desktop_fit_screen_and_zoom_reset() {
+    let mut h = harness();
+    h.run();
+    assert_eq!(Action::FitScreen.command(), Some("view.fitMap"));
+    h.state_mut().perform(Action::FitScreen);
+    h.run();
+    let v = h.state().view();
+    let b = h.state().layout().unwrap().bounds;
+    let cx = b.x + b.w * 0.5;
+    let cy = b.y + b.h * 0.5;
+    assert!(v.zoom > 1.5);
+    assert_eq!(v.pan, egui::Vec2::new(-cx * v.zoom, -cy * v.zoom));
+    h.state_mut().perform(Action::ZoomReset);
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.0);
+    let r = h
+        .state_mut()
+        .run_for_agent("view.fitMap", &Default::default())
+        .unwrap();
+    assert_eq!(r["zoom"].as_f64().unwrap() as f32, v.zoom);
+    assert_eq!(h.state().view(), v);
+    assert!(!h.state().session().is_dirty());
+}
+
+#[test]
 fn zoom_menu_and_agent_share_scale() {
     let mut h = harness();
     h.state_mut().perform(Action::ZoomIn);

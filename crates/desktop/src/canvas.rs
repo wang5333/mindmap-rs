@@ -4,7 +4,7 @@ use crate::{Action, App};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use mm_format_xmind::Access;
 use mm_layout::{Placed, SheetLayout};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const SELECTION: Color32 = Color32::from_rgb(0x2f, 0x7b, 0xf6);
 /// 一级分支及其子树的配色，按分支轮换。和 SVG 导出用的是同一组。
@@ -348,20 +348,38 @@ impl App {
         self.layout = Some(layout);
     }
 
+    /// 菜单等本帧排版后执行，连接窗口的命令使用已显示的布局。
+    pub(crate) fn fit_map(
+        &mut self,
+        bounds: mm_layout::Rect,
+        area: Rect,
+    ) -> Result<Value, mm_session::CommandError> {
+        let mut args = mm_session::commands::Args::new();
+        args.insert("sheet".into(), json!(self.sheet));
+        args.insert("width".into(), json!(area.width().floor() as u64));
+        args.insert("height".into(), json!(area.height().floor() as u64));
+        args.insert("contentWidth".into(), json!(bounds.w.ceil() as u64));
+        args.insert("contentHeight".into(), json!(bounds.h.ceil() as u64));
+        let value = self.session.run("view.fitMap", &args)?;
+        let zoom = value["zoom"]
+            .as_f64()
+            .ok_or_else(|| mm_session::CommandError::Internal("适应画布未返回比例".into()))?
+            as f32;
+        self.view.zoom = zoom;
+        self.view.pan = -Vec2::new(bounds.x + bounds.w / 2.0, bounds.y + bounds.h / 2.0) * zoom;
+        self.view.fit_requested = false;
+        self.center_root = false;
+        self.reveal = None;
+        Ok(value)
+    }
+
     /// 处理「居中」「适应窗口」「把某个主题移进画面」这几种一次性的视图调整。
     fn place_view(&mut self, layout: &SheetLayout, area: Rect) {
         if self.view.fit_requested {
             self.view.fit_requested = false;
-            let bounds = layout.bounds;
-            if bounds.w > 0.0 && bounds.h > 0.0 {
-                let zoom = ((area.width() - 80.0) / bounds.w)
-                    .min((area.height() - 80.0) / bounds.h)
-                    .clamp(MIN_ZOOM, 1.5);
-                self.view.zoom = zoom;
-                self.view.pan =
-                    -Vec2::new(bounds.x + bounds.w / 2.0, bounds.y + bounds.h / 2.0) * zoom;
+            if let Err(error) = self.fit_map(layout.bounds, area) {
+                self.status = Some(error.to_string());
             }
-            self.center_root = false;
         }
         if self.center_root
             && let Some(root) = layout.nodes.first()

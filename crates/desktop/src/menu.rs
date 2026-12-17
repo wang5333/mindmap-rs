@@ -114,6 +114,7 @@ impl Action {
             Action::ZoomIn => "view.zoomIn",
             Action::ZoomOut => "view.zoomOut",
             Action::ZoomReset => "view.actualSize",
+            Action::FitScreen => "view.fitMap",
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
             Action::ToggleNotes => "view.navPanel.notes",
@@ -131,7 +132,7 @@ impl Action {
             Action::SelectSummaries => "select.summaries",
             Action::SelectCallouts => "select.callouts",
             Action::Find => "edit.findReplace",
-            Action::SwitchSheet(_) | Action::FitScreen | Action::Quit => {
+            Action::SwitchSheet(_) | Action::Quit => {
                 return None;
             }
         })

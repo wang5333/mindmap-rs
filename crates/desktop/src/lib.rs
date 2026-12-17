@@ -402,6 +402,31 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
+        if id == "view.fitMap" {
+            if self.session.view().outliner {
+                return Err(mm_session::CommandError::BadArgs(
+                    "请先切回导图视图再适应画布".into(),
+                ));
+            }
+            if !args.is_empty() {
+                return Err(mm_session::CommandError::BadArgs(
+                    "连接窗口时适应当前画布，无须传参".into(),
+                ));
+            }
+            let bounds = self
+                .layout
+                .as_ref()
+                .filter(|_| {
+                    self.layout_stamp.is_some_and(|(revision, sheet, _)| {
+                        revision == self.session.doc().revision() && sheet == self.sheet
+                    })
+                })
+                .ok_or_else(|| {
+                    mm_session::CommandError::BadArgs("画布布局尚未更新，请稍后重试".into())
+                })?
+                .bounds;
+            return self.fit_map(bounds, self.canvas_area);
+        }
         if matches!(
             id,
             "view.zoomIn" | "view.zoomOut" | "view.zoomScale" | "view.actualSize" | "doc.stats"
@@ -645,6 +670,7 @@ impl App {
 
     /// 换了文档之后，界面状态回到初始。
     fn document_replaced(&mut self) {
+        self.layout_stamp = None;
         self.epoch += 1;
         self.sheet = 0;
         self.select_one(None);
@@ -891,7 +917,13 @@ impl App {
             Action::SelectCallouts => {
                 self.run("select.callouts", json!({}));
             }
-            Action::FitScreen => self.view.fit_requested = true,
+            Action::FitScreen => {
+                if self.session.view().outliner {
+                    self.status = Some("请先切回导图视图再适应画布".into());
+                } else {
+                    self.view.fit_requested = true;
+                }
+            }
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
             }

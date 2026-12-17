@@ -904,6 +904,49 @@ fn zoom_percent_rejects_out_of_range_without_changing_scale() {
 }
 
 #[test]
+fn fit_map_limits_both_axes_and_preserves_history() {
+    let mut s = Session::blank();
+    for (w, h, expected) in [
+        (1440, 400, 0.5),
+        (300, 260, 2.0),
+        (10000, 10000, 0.1),
+        (100, 100, 4.0),
+    ] {
+        let v = ok(
+            &mut s,
+            "view.fitMap",
+            json!({"width":800,"height":600,"contentWidth":w,"contentHeight":h}),
+        );
+        assert_eq!(v["zoom"], expected);
+    }
+    assert!(!s.can_undo() && !s.is_dirty());
+    let r = root(&mut s, 0);
+    add(&mut s, &r, "待撤销");
+    let v = ok(&mut s, "view.fitMap", json!({"width":7680,"height":4320}));
+    assert_eq!(v["zoom"], 4.0);
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn fit_map_refuses_invalid_geometry_without_rescaling() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.zoomScale", json!({"percent":137}));
+    for args in [
+        json!({}),
+        json!({"width":0,"height":600}),
+        json!({"width":800,"height":80}),
+        json!({"width":800,"height":600,"contentWidth":400}),
+        json!({"width":800,"height":600,"contentWidth":400,"contentHeight":0}),
+        json!({"width":800,"height":600,"sheet":1}),
+    ] {
+        assert!(run(&mut s, "view.fitMap", args).is_err());
+        assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], 1.37);
+    }
+    assert!(!s.can_undo() && !s.is_dirty());
+}
+
+#[test]
 fn actual_size_does_not_consume_history() {
     let mut s = Session::blank();
     let r = root(&mut s, 0);

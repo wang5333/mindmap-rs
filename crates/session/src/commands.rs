@@ -486,6 +486,31 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "view.fitMap",
+        title: "适应画布，缩放至 10%–400%。连接窗口时不传参数并居中，无窗口时须给视口宽高",
+        effect: Effect::View,
+        params: &[
+            SHEET,
+            opt("width", ParamKind::Index, "视口宽度（逻辑像素，须大于 80）"),
+            opt(
+                "height",
+                ParamKind::Index,
+                "视口高度（逻辑像素，须大于 80）",
+            ),
+            opt(
+                "contentWidth",
+                ParamKind::Index,
+                "未缩放内容宽度，与 contentHeight 同传，省略时估算布局",
+            ),
+            opt(
+                "contentHeight",
+                ParamKind::Index,
+                "未缩放内容高度（逻辑像素）",
+            ),
+        ],
+        run: fit_map,
+    },
+    CommandSpec {
         id: "view.actualSize",
         title: "以视口中心为基准恢复到 100%",
         effect: Effect::View,
@@ -2023,6 +2048,40 @@ fn topic_get(session: &mut Session, args: &Args) -> Result<Value, CommandError> 
         "childOrderLocked": node.order_locked,
         "referenced": node.pinned,
     }))
+}
+
+fn fit_map(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let idx = sheet(s, args)?;
+    let viewport = |name: &str| {
+        args.get(name)
+            .and_then(Value::as_u64)
+            .filter(|&v| v > 80)
+            .map(|v| (v - 80) as f64)
+            .ok_or_else(|| {
+                CommandError::BadArgs(format!("视口 {name} 必须大于 80，四周各留 40 像素"))
+            })
+    };
+    let (avail_w, avail_h) = (viewport("width")?, viewport("height")?);
+    let cw = args.get("contentWidth").and_then(Value::as_u64);
+    let ch = args.get("contentHeight").and_then(Value::as_u64);
+    let (cw, ch) = match (cw, ch) {
+        (Some(cw), Some(ch)) if cw > 0 && ch > 0 => (cw as f64, ch as f64),
+        (None, None) => {
+            let layout = layout_sheet(s.doc(), idx, &EstimateMeasurer, &Metrics::default())
+                .ok_or_else(|| CommandError::BadArgs("无法获取画布布局".into()))?;
+            (f64::from(layout.bounds.w), f64::from(layout.bounds.h))
+        }
+        _ => {
+            return Err(CommandError::BadArgs(
+                "contentWidth 与 contentHeight 必须成对提供且为正整数".into(),
+            ));
+        }
+    };
+    if !(cw > 0.0 && ch > 0.0 && cw.is_finite() && ch.is_finite()) {
+        return Err(CommandError::BadArgs("导图没有有效的内容尺寸".into()));
+    }
+    let scale = (avail_w / cw).min(avail_h / ch);
+    Ok(set_zoom(s, scale))
 }
 
 fn set_zoom(s: &mut Session, zoom: f64) -> Value {
