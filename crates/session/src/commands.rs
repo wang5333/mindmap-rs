@@ -913,6 +913,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: find_replace::replace,
     },
     CommandSpec {
+        id: "topic.addByButton",
+        title: "点击加号追加子主题",
+        effect: Effect::Edit,
+        params: &[req(
+            "parent",
+            ParamKind::Topic,
+            "选中主题的 ID，在其末尾追加默认子主题并展开",
+        )],
+        run: topic_add_child,
+    },
+    CommandSpec {
         id: "topic.addChild",
         title: "插入子主题",
         effect: Effect::Edit,

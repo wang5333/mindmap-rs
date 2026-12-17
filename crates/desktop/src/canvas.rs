@@ -333,6 +333,7 @@ impl App {
             );
         }
         self.title_editor(ui, &layout, center);
+        self.add_button(ui, &layout, area);
         // 缩放或平移后按本帧的视口重算，保持指示框和画布同步。
         if overview
             && let Some(map) = crate::overview::Overview::new(area, layout.bounds, self.view)
@@ -407,6 +408,81 @@ impl App {
                     node.rect.y + node.rect.h / 2.0,
                 ) * self.view.zoom;
             }
+        }
+    }
+
+    fn add_button(&mut self, ui: &mut egui::Ui, layout: &SheetLayout, area: Rect) {
+        if !matches!(self.session.access(), Access::Editable)
+            || self.selection_count() != 1
+            || self.editing.is_some()
+            || self.drag.is_some()
+            || self.selected_topic().is_none_or(|t| t.order_locked)
+        {
+            return;
+        }
+        let Some(parent_key) = self.selected_key() else {
+            return;
+        };
+        let Some(node) = layout.nodes.iter().find(|n| n.topic == parent_key) else {
+            return;
+        };
+        let screen_rect = self.view.to_screen(area.center(), node.rect);
+
+        // 小地图区域（仅当概览开启时参与碰撞检测）
+        let overview_frame: Option<egui::Rect> = if self.session.view().overview {
+            crate::overview::Overview::new(area, layout.bounds, self.view).map(|o| o.frame)
+        } else {
+            None
+        };
+
+        // 候选位置：右上、左上、右下、左下
+        let candidates = [
+            egui::pos2(screen_rect.right() + 12.0, screen_rect.top() - 12.0),
+            egui::pos2(screen_rect.left() - 12.0, screen_rect.top() - 12.0),
+            egui::pos2(screen_rect.right() + 12.0, screen_rect.bottom() + 12.0),
+            egui::pos2(screen_rect.left() - 12.0, screen_rect.bottom() + 12.0),
+        ];
+
+        let Some(btn_rect) = candidates
+            .iter()
+            .map(|&c| Rect::from_center_size(c, Vec2::splat(20.0)))
+            .find(|r| {
+                area.contains_rect(*r)
+                    && overview_frame.is_none_or(|o| !o.intersects(*r))
+                    && !layout.nodes.iter().any(|n| {
+                        let (x, y) = n.badge_center(BADGE_GAP);
+                        let badge =
+                            area.center() + self.view.pan + Vec2::new(x, y) * self.view.zoom;
+                        self.view.to_screen(area.center(), n.rect).intersects(*r)
+                            || ((n.hidden > 0 || (n.topic == parent_key && self.has_children(n)))
+                                && r.expand((BADGE_RADIUS + 2.) * self.view.zoom)
+                                    .contains(badge))
+                    })
+            })
+        else {
+            return;
+        };
+        let center = btn_rect.center();
+        let painter = ui.painter_at(area);
+        let response = ui
+            .interact(
+                btn_rect,
+                ui.scope_id().with(("topic_add_button", parent_key)),
+                Sense::click_and_drag(),
+            )
+            .on_hover_text("追加子主题");
+        painter.circle_filled(center, 10.0, SELECTION);
+        for delta in [Vec2::X * 5., Vec2::Y * 5.] {
+            painter.line_segment(
+                [center - delta, center + delta],
+                Stroke::new(2.0, Color32::WHITE),
+            );
+        }
+        if response.clicked()
+            && let Some(parent) = self.selected.as_ref()
+            && let Some(result) = self.run("topic.addByButton", json!({"parent":parent}))
+        {
+            self.edit_new(&result);
         }
     }
 

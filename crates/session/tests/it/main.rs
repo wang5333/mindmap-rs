@@ -2321,3 +2321,41 @@ fn box_select_scopes_to_sheet_without_history() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn add_button_and_undo_redo() {
+    let mut s = Session::blank_seeded(1);
+    let r = root(&mut s, 0);
+    let jia = add(&mut s, &r, "甲");
+    add(&mut s, &jia, "乙");
+    ok(&mut s, "topic.setFolded", json!({"topic": jia}));
+    ok(&mut s, "topic.addByButton", json!({"parent": jia}));
+    let t = tree(&mut s, 0);
+    assert!(t.contains("甲"));
+    assert!(t.contains("乙"));
+    let pos_yi = t.find("乙").unwrap();
+    let pos_new = t.find("细分主题 2").unwrap();
+    assert!(pos_new > pos_yi, "细分主题 2 应在乙之后");
+    assert_eq!(t, "中心主题\n  甲\n    乙\n    细分主题 2");
+    let folded = ok(&mut s, "topic.get", json!({"topic": jia}));
+    assert_eq!(folded["folded"], json!(false));
+    ok(&mut s, "edit.undo", json!({}));
+    let t2 = tree(&mut s, 0);
+    assert!(!t2.contains("细分主题 2"));
+    let folded2 = ok(&mut s, "topic.get", json!({"topic": jia}));
+    assert_eq!(folded2["folded"], json!(true));
+    ok(&mut s, "edit.redo", json!({}));
+    let t3 = tree(&mut s, 0);
+    assert_eq!(t3, t);
+}
+
+#[test]
+fn add_button_protected_parent() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let gid = id(&mut s, "场地");
+    assert!(!gid.is_empty());
+    let r = run(&mut s, "topic.addByButton", json!({"parent": gid}));
+    assert!(r.is_err());
+    assert!(r.unwrap_err().to_string().contains("概要"));
+    assert!(!s.is_dirty());
+}

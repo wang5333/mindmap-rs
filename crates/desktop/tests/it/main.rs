@@ -2941,3 +2941,82 @@ fn box_select_preserves_typing_and_selection() {
     assert_eq!(h.state().selected(), before.as_deref());
     assert!(h.state().is_typing());
 }
+
+#[test]
+fn add_button_desktop() {
+    let mut h = harness();
+    h.run();
+    let rid = root_id(&h);
+
+    h.state_mut().select(Some(&rid));
+    h.run();
+
+    let rect = h.state().topic_screen_rect(&rid).unwrap();
+
+    drag_canvas(
+        &mut h,
+        rect.max + egui::vec2(50., 50.),
+        rect.max + egui::vec2(120., 90.),
+        Modifiers::NONE,
+    );
+    h.state_mut().perform(Action::ZoomIn);
+    h.run();
+
+    let rect = h.state().topic_screen_rect(&rid).unwrap();
+
+    assert_ne!(h.state().view().pan, egui::Vec2::ZERO);
+    let click_pos = egui::pos2(rect.right() + 12.0, rect.top() - 12.0);
+    click_at(&mut h, click_pos);
+    h.run();
+
+    let after = titles(&h);
+    assert_eq!(after, vec!["中心主题", "分支主题 1"]);
+
+    assert!(h.state().is_editing());
+
+    let new_id = id_by_title(&h, "分支主题 1");
+    assert_eq!(h.state().selected(), Some(new_id.as_str()));
+
+    press(&mut h, Key::Enter);
+    h.run();
+
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    let titles_after_undo = titles(&h);
+    assert_eq!(titles_after_undo, vec!["中心主题"]);
+}
+#[test]
+fn add_button_misses_outside() {
+    let mut h2 = harness();
+    h2.run();
+    let root_id2 = root_id(&h2);
+    h2.state_mut().select(Some(&root_id2));
+    h2.run();
+
+    let rect2 = h2.state().topic_screen_rect(&root_id2).unwrap();
+    let blank_pos = egui::pos2(rect2.right() + 35., rect2.top() - 12.);
+    click_at(&mut h2, blank_pos);
+    h2.run();
+
+    let titles_blank = titles(&h2);
+    assert_eq!(titles_blank, vec!["中心主题"], "空白点击不应追加子主题");
+}
+
+#[test]
+fn add_button_does_not_capture_clicks_for_locked_parent() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/unknown-fields.xmind"),
+    ));
+    h.run();
+    let venue = id_by_title(&h, "场地");
+    h.state_mut().select(Some(&venue));
+    h.run();
+    let rect = h.state().topic_screen_rect(&venue).unwrap();
+    click_at(&mut h, rect.right_top() + egui::vec2(12., -12.));
+    assert_eq!(h.state().selected(), None);
+    assert!(!h.state().is_editing());
+    assert!(!h.state().session().is_dirty());
+    assert!(!h.state().session().can_undo());
+}
