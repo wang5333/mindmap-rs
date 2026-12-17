@@ -721,6 +721,7 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         "text.italic",
         "text.underline",
         "edit.copyStyle",
+        "edit.pasteStyle",
         "edit.resetStyle",
         "view.toggleFoldAll",
         "sheet.add",
@@ -3352,4 +3353,40 @@ fn desktop_copy_style_shortcut_survives_new_tab() {
     h.run();
     assert_eq!(h.state().session().tab_index(), 1);
     assert!(h.state().session().has_copied_style());
+}
+
+#[test]
+fn paste_style_shortcut() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    let b = id_by_title(&h, "B");
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.state_mut().perform(Action::Bold);
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::C);
+    h.state_mut().select(Some(&b));
+    h.run();
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::V);
+    let d = doc(&h);
+    let key = d.find(&b).unwrap();
+    assert_eq!(
+        d.topic(key).unwrap().extra["style"]["properties"]["fo:font-weight"],
+        "bold"
+    );
+    h.state_mut().perform(Action::Undo);
+    assert!(!doc(&h).topic(key).unwrap().extra.contains_key("style"));
+    h.state_mut().perform(Action::SelectAll);
+    h.run();
+    assert!(h.state().selection_count() > 1);
+    h.state_mut().perform(Action::PasteStyle);
+    let d = doc(&h);
+    for k in d.walk(d.sheets()[0].root) {
+        assert_eq!(
+            d.topic(k).unwrap().extra["style"]["properties"]["fo:font-weight"],
+            "bold"
+        );
+    }
+    h.state_mut().perform(Action::Undo);
+    assert!(!doc(&h).topic(key).unwrap().extra.contains_key("style"));
 }

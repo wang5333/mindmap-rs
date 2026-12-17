@@ -444,3 +444,123 @@ fn copy_style_includes_callout_shape() {
         json!({"callout-shape-class":"org.xmind.calloutTopicShape.balloon.rectangle"})
     );
 }
+
+#[test]
+fn paste_style_snapshot_across_tabs() {
+    let mut s = styled();
+    ok(
+        &mut s,
+        "style.fillColor",
+        json!({"topic":"m","value":"#123456"}),
+    );
+    ok(&mut s, "edit.copyStyle", json!({"topic":"m"}));
+    ok(
+        &mut s,
+        "style.fillColor",
+        json!({"topic":"m","value":"#654321"}),
+    );
+    ok(&mut s, "file.newTab", json!({}));
+    let target = root(&mut s, 0);
+    ok(&mut s, "edit.pasteStyle", json!({"topic":target}));
+    assert_eq!(props(&s, &target), json!({"svg:fill":"#123456"}));
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(!s.is_dirty());
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(props(&s, &target), json!({"svg:fill":"#123456"}));
+}
+
+#[test]
+fn paste_style_empty_clears_known_only() {
+    let mut s = styled();
+    ok(&mut s, "edit.copyStyle", json!({"topic":"n"}));
+    ok(
+        &mut s,
+        "style.fillColor",
+        json!({"topic":"m","value":"#123456"}),
+    );
+    ok(&mut s, "edit.pasteStyle", json!({"topic":"m"}));
+    let st = field(&s, "m", "style").unwrap();
+    assert_eq!(st, json!({"id":"st","properties":{"zz-unknown":"1"}}));
+    ok(&mut s, "edit.undo", json!({}));
+    let st2 = field(&s, "m", "style").unwrap();
+    assert_eq!(st2["properties"]["svg:fill"].as_str().unwrap(), "#123456");
+}
+
+#[test]
+fn paste_style_is_atomic_for_incompatible_shapes_and_bad_selections() {
+    let mut s = styled();
+    assert!(run(&mut s, "edit.pasteStyle", json!({"topic":"n"})).is_err());
+    ok(
+        &mut s,
+        "style.shape",
+        json!({"topic":"m","value":"ellipse"}),
+    );
+    ok(&mut s, "edit.copyStyle", json!({"topic":"m"}));
+    for targets in [
+        json!(["n", "co"]),
+        json!(["n", "n"]),
+        json!(["n", "unknown"]),
+        json!([]),
+    ] {
+        assert!(run(&mut s, "edit.pasteStyle", json!({"topic":targets})).is_err());
+        assert_eq!(field(&s, "n", "style"), None);
+    }
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn paste_style_protects_read_only_file_with_populated_clipboard() {
+    let mut s = styled();
+    ok(&mut s, "edit.copyStyle", json!({"topic":"m"}));
+    ok(
+        &mut s,
+        "file.open",
+        json!({"path":fixture("legacy-xml-only.xmind")}),
+    );
+    assert!(s.has_copied_style());
+    assert_eq!(
+        run(&mut s, "edit.pasteStyle", json!({"topic":"m"}))
+            .unwrap_err()
+            .code(),
+        "read-only"
+    );
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn paste_style_across_sheets_preserves_target_metadata_and_roundtrips() {
+    let mut s = from_content(
+        r##"[
+        {"id":"one","class":"sheet","rootTopic":{"id":"a","title":"源","style":{"id":"src","properties":{"fo:color":"#112233","source-only":"x"}}}},
+        {"id":"two","class":"sheet","rootTopic":{"id":"b","title":"目的","class":"minorTopic","style":{"id":"dst","ext":[1,2],"properties":{"fo:font-style":"italic","future":{"x":true}}},"children":{"attached":[{"id":"c","title":"子"}]}}}
+    ]"##,
+    );
+    let before = field(&s, "b", "style");
+    ok(&mut s, "edit.copyStyle", json!({"topic":"a"}));
+    assert!(run(&mut s, "edit.pasteStyle", json!({"topic":["a","b"]})).is_err());
+    assert!(run(&mut s, "edit.copyStyle", json!({"topic":"invalid"})).is_err());
+    let args = json!({"topic":["b","c"]});
+    assert_eq!(ok(&mut s, "edit.pasteStyle", args.clone())["changed"], 2);
+    let expected =
+        json!({"id":"dst","ext":[1,2],"properties":{"fo:color":"#112233","future":{"x":true}}});
+    assert_eq!(field(&s, "b", "style"), Some(expected.clone()));
+    assert_eq!(field(&s, "b", "class"), Some(json!("minorTopic")));
+    assert_eq!(props(&s, "c"), json!({"fo:color":"#112233"}));
+    let child = field(&s, "c", "style").unwrap();
+    assert!(child["id"].is_string());
+    assert_ne!(child["id"], "src");
+    assert_eq!(ok(&mut s, "edit.pasteStyle", args)["changed"], 0);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(field(&s, "b", "style"), before);
+    assert_eq!(field(&s, "c", "style"), None);
+    assert!(!s.is_dirty());
+    ok(&mut s, "edit.redo", json!({}));
+    let dir = TempDir::new("paste-style");
+    let path = dir.path("style.xmind");
+    ok(&mut s, "file.saveAs", json!({"path":path}));
+    let reopened = Session::open(std::path::Path::new(&path)).unwrap();
+    assert_eq!(field(&reopened, "b", "style"), Some(expected));
+    assert_eq!(field(&reopened, "c", "style"), Some(child));
+}

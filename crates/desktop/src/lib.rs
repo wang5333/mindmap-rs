@@ -69,6 +69,7 @@ pub enum Action {
     Italic,
     Underline,
     CopyStyle,
+    PasteStyle,
     ResetStyle,
     StartEdit,
     PreviousSheet,
@@ -835,22 +836,27 @@ impl App {
         Ok(result)
     }
 
-    fn direction_origin(&self, id: &str, args: &mut Args) {
-        if id == "select.extend" && !self.multiple.is_empty() {
-            // 多选集合没有顺序，按文档顺序收集并把上次焦点放到末尾。
-            let doc = self.session.doc();
-            let mut ids = Vec::with_capacity(self.multiple.len());
-            let mut focus = None;
-            if let Some(page) = doc.sheets().get(self.sheet) {
-                for key in doc.walk(page.root).filter(|k| self.multiple.contains(k)) {
-                    if Some(key) == self.canvas_focus {
-                        focus = self.id_of(key);
-                    } else if let Some(id) = self.id_of(key) {
-                        ids.push(id);
-                    }
+    fn multiple_ids(&self) -> Vec<String> {
+        // 多选集合没有顺序，按文档顺序收集并把上次焦点放到末尾。
+        let doc = self.session.doc();
+        let mut ids = Vec::with_capacity(self.multiple.len());
+        let mut focus = None;
+        if let Some(page) = doc.sheets().get(self.sheet) {
+            for key in doc.walk(page.root).filter(|k| self.multiple.contains(k)) {
+                if Some(key) == self.canvas_focus {
+                    focus = self.id_of(key);
+                } else if let Some(id) = self.id_of(key) {
+                    ids.push(id);
                 }
             }
-            ids.extend(focus);
+        }
+        ids.extend(focus);
+        ids
+    }
+
+    fn direction_origin(&self, id: &str, args: &mut Args) {
+        if id == "select.extend" && !self.multiple.is_empty() {
+            let ids = self.multiple_ids();
             if ids.is_empty() {
                 args.insert("sheet".into(), json!(self.sheet));
             } else {
@@ -1052,6 +1058,13 @@ impl App {
                     None => json!({ "sheet": self.sheet }),
                 };
                 self.run("view.toggleFoldAll", args);
+            }
+            Action::PasteStyle => {
+                if !self.multiple.is_empty() {
+                    self.run("edit.pasteStyle", json!({"topic":self.multiple_ids()}));
+                } else if let Some(id) = self.selected_id() {
+                    self.run("edit.pasteStyle", json!({"topic":id}));
+                }
             }
             Action::MoveUp
             | Action::MoveDown

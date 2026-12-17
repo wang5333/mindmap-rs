@@ -106,6 +106,7 @@ impl Action {
             Action::Italic => "text.italic",
             Action::Underline => "text.underline",
             Action::CopyStyle => "edit.copyStyle",
+            Action::PasteStyle => "edit.pasteStyle",
             Action::ResetStyle => "edit.resetStyle",
             Action::StartEdit => "topic.setTitle",
             Action::PreviousSheet => "sheet.prev",
@@ -271,6 +272,13 @@ impl App {
                         Action::CopyStyle,
                         key(mods(true, false, true), Key::C),
                         selected && self.selection_count() == 1,
+                        false,
+                    ),
+                    entry(
+                        "粘贴样式",
+                        Action::PasteStyle,
+                        key(mods(true, false, true), Key::V),
+                        editable && self.selection_count() > 0 && self.session.has_copied_style(),
                         false,
                     ),
                     entry(

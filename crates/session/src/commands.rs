@@ -1663,6 +1663,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: style::copy_style,
     },
     CommandSpec {
+        id: "edit.pasteStyle",
+        title: "用窗口内拷贝的样式替换已支持的自身属性，保留未知属性和快速样式类别，返回 changed 修改数",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "目标主题 ID 或同一画布内不重复的 ID 数组，整批一次撤销。须先在同一窗口执行 edit.copyStyle",
+        )],
+        run: style::paste_style,
+    },
+    CommandSpec {
         id: "edit.resetStyle",
         title: "重设样式",
         effect: Effect::Edit,

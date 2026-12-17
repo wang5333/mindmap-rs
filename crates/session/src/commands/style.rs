@@ -4,8 +4,10 @@
 //! 设置命令的 `value` 不填时清掉主题自己的设置，回到跟随画布风格。
 
 use super::fields::{
-    Owner, effective_style, field, primary_class, set_field, set_style, style_toward, unknown_shape,
+    Owner, effective_style, field, object_field, primary_class, set_field, set_style, style_toward,
+    unknown_shape,
 };
+use super::topic_edit::targets;
 use super::{Args, flag, required_topic, text};
 use crate::{CommandError, Session};
 use mm_model::TopicKey;
@@ -568,4 +570,63 @@ pub(super) fn copy_style(s: &mut Session, args: &Args) -> Result<Value, CommandE
     let copyable = copyable(s, key)?;
     s.style_clipboard = Some(copyable.clone());
     Ok(json!({ "properties": copyable }))
+}
+
+pub(super) fn paste_style(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let keys = targets(s, args)?;
+    let clip = match &s.style_clipboard {
+        Some(c) => c.clone(),
+        None => return Err(CommandError::BadArgs("剪贴板中没有样式".to_string())),
+    };
+    let mut changed = 0usize;
+    for key in keys {
+        let existing = copyable(s, key)?;
+        let is_co = is_callout(s, key);
+        if is_co && clip.contains_key("shape-class") {
+            return Err(CommandError::BadArgs(
+                "标注不能使用普通主题形状".to_string(),
+            ));
+        }
+        if !is_co && clip.contains_key("callout-shape-class") {
+            return Err(CommandError::BadArgs(
+                "普通主题不能使用标注形状".to_string(),
+            ));
+        }
+        if existing == clip {
+            continue;
+        }
+        let style_opt = object_field(s, Owner::Topic(key), "style")?;
+        let mut map = match style_opt {
+            Some(m) => m,
+            None => {
+                let mut m = Map::new();
+                m.insert("id".to_string(), Value::String(s.fresh_id()));
+                m
+            }
+        };
+        let props = map
+            .entry("properties")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| unknown_shape("style.properties"))?;
+        // 只替换能从目标中拷贝的属性，保留其余属性和样式元数据。
+        for name in existing.keys() {
+            if !clip.contains_key(name) {
+                props.shift_remove(name);
+            }
+        }
+        for (k, v) in &clip {
+            props.insert(k.clone(), v.clone());
+        }
+        let clear = props.is_empty() && map.keys().all(|k| k == "id" || k == "properties");
+        if set_field(
+            s,
+            Owner::Topic(key),
+            "style",
+            (!clear).then_some(Value::Object(map)),
+        )? {
+            changed += 1;
+        }
+    }
+    Ok(json!({"changed": changed}))
 }

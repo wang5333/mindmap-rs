@@ -81,8 +81,8 @@ fn check_callout_structure(session: &Session, mut key: TopicKey) -> Result<(), C
     Ok(())
 }
 
-/// 标注是独立的附属主题。先检查整组选区，再分配 ID，避免失败时留下无用的主题。
-pub(super) fn add_callout(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+/// 接受单个主题或同一画布内的多选，保持输入顺序。
+pub(super) fn targets(session: &Session, args: &Args) -> Result<Vec<TopicKey>, CommandError> {
     let input = args
         .get("topic")
         .ok_or_else(|| CommandError::BadArgs("缺少主题".into()))?;
@@ -93,7 +93,7 @@ pub(super) fn add_callout(session: &mut Session, args: &Args) -> Result<Value, C
     let doc = session.doc();
     let mut seen = HashSet::new();
     let mut sheet = None;
-    let mut parents = Vec::new();
+    let mut keys = Vec::new();
     for target in targets {
         let id = target
             .as_str()
@@ -111,12 +111,23 @@ pub(super) fn add_callout(session: &mut Session, args: &Args) -> Result<Value, C
         {
             return Err(CommandError::BadArgs("多选主题必须在同一张画布上".into()));
         }
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
+/// 标注是独立的附属主题。先检查整组选区，再分配 ID，避免失败时留下无用的主题。
+pub(super) fn add_callout(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let doc = session.doc();
+    let mut parents = Vec::new();
+    for key in targets(session, args)? {
         let node = doc.topic(key).ok_or(mm_model::ModelError::NoSuchTopic)?;
         // docs/inventory/01 插入菜单：标注自身不能再插入标注。
         if matches!(node.slot(), Slot::Aux(kind) if !matches!(kind.as_str(), "detached" | "summary"))
         {
             return Err(CommandError::BadArgs(format!(
-                "主题 {id} 的类别不支持插入标注"
+                "主题 {} 的类别不支持插入标注",
+                node.id
             )));
         }
         check_callout_structure(session, key)?;
