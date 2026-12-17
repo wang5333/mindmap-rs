@@ -28,6 +28,7 @@ pub struct ViewState {
     pub format_panel: Option<&'static str>,
     pub outliner: bool,
     pub navigation: Option<&'static str>,
+    pub minimized: bool,
     pub full_screen: bool,
     pub status_bar: bool,
     pub sheet_bar: bool,
@@ -39,6 +40,7 @@ impl Default for ViewState {
             format_panel: Some("style"),
             outliner: false,
             navigation: None,
+            minimized: false,
             full_screen: false,
             status_bar: true,
             sheet_bar: true,
@@ -135,6 +137,11 @@ impl Session {
     /// 同步系统窗口状态，不写入文档。
     pub fn sync_full_screen(&mut self, enabled: bool) {
         self.view.full_screen = enabled;
+    }
+
+    /// 系统从任务栏或程序坞恢复窗口后也要更新状态。
+    pub fn sync_minimized(&mut self, minimized: bool) {
+        self.view.minimized = minimized;
     }
 
     pub fn view(&self) -> &ViewState {

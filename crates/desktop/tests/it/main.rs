@@ -1767,3 +1767,53 @@ fn full_screen_shortcut_preserves_selection() {
     press_with(&mut h, mods, key);
     assert!(!h.state().session().view().full_screen);
 }
+
+#[test]
+fn minimize_desktop_round_trip() {
+    let mut h = harness();
+    assert_eq!(Action::Minimize.command(), Some("window.minimize"));
+
+    // 触发最小化动作
+    h.state_mut().perform(Action::Minimize);
+    h.step();
+
+    // 验证发出一次 Minimized(true) 命令
+    let root = egui::ViewportId::ROOT;
+    let cmds = &h.output().viewport_output[&root].commands;
+    let count = cmds
+        .iter()
+        .filter(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+        .count();
+    assert_eq!(count, 1);
+
+    assert!(h.state().session().view().minimized);
+    // 下一帧无重发
+    h.step();
+    let cmds2 = &h.output().viewport_output[&root].commands;
+    let count2 = cmds2
+        .iter()
+        .filter(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+        .count();
+    assert_eq!(count2, 0);
+
+    // 模拟窗口恢复
+    h.input_mut().viewports.get_mut(&root).unwrap().minimized = Some(false);
+    h.step();
+
+    // 验证会话状态已同步
+    assert!(!h.state().session().view().minimized);
+
+    // 再次通过 agent 请求最小化
+    h.state_mut()
+        .run_for_agent("window.minimize", &Default::default())
+        .unwrap();
+    h.step();
+
+    // 检查请求已发出
+    let cmds3 = &h.output().viewport_output[&root].commands;
+    let count3 = cmds3
+        .iter()
+        .filter(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+        .count();
+    assert_eq!(count3, 1);
+}

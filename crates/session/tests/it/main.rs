@@ -1499,3 +1499,31 @@ fn full_screen_is_transient() {
     assert!(s.view().full_screen);
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn minimize_is_idempotent() {
+    let mut s = Session::blank();
+
+    // 第一次请求最小化
+    let r1 = ok(&mut s, "window.minimize", json!({}));
+    assert_eq!(r1, json!({"minimized": true}));
+    assert!(s.view().minimized);
+
+    // 第二次请求最小化（幂等）
+    let r2 = ok(&mut s, "window.minimize", json!({}));
+    assert_eq!(r2, json!({"minimized": true}));
+    assert!(s.view().minimized);
+
+    // 模拟恢复
+    s.sync_minimized(false);
+    assert!(!s.view().minimized);
+
+    // 未知参数拒绝且状态保持
+    let err = run(&mut s, "window.minimize", json!({"extra": 1}));
+    assert!(err.is_err());
+    assert!(!s.view().minimized);
+
+    // 无脏标记、无撤销
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

@@ -41,6 +41,7 @@ fn code(key: egui::Key) -> Option<Code> {
         K::D => Code::KeyD,
         K::F => Code::KeyF,
         K::I => Code::KeyI,
+        K::M => Code::KeyM,
         K::N => Code::KeyN,
         K::O => Code::KeyO,
         K::R => Code::KeyR,
@@ -131,6 +132,7 @@ impl NativeMenu {
         ])?;
         menu.append(&app_menu)?;
 
+        let window = Submenu::new("窗口", true);
         let mut entries = Vec::new();
         for (m, group) in app.menus().iter().enumerate() {
             let submenu = Submenu::new(group.title, true);
@@ -153,7 +155,12 @@ impl NativeMenu {
                         let id = format!("{m}.{i}");
                         let native =
                             MenuItem::with_id(MenuId::new(&id), label, entry.enabled, accel);
-                        submenu.append(&native)?;
+                        // 沿用系统的窗口菜单，动作仍由统一的命令入口处理。
+                        if matches!(entry.action, Action::Minimize) {
+                            window.append(&native)?;
+                        } else {
+                            submenu.append(&native)?;
+                        }
                         entries.push(Slot {
                             id,
                             item: native,
@@ -166,11 +173,7 @@ impl NativeMenu {
             menu.append(&submenu)?;
         }
 
-        let window = Submenu::new("窗口", true);
-        window.append_items(&[
-            &PredefinedMenuItem::minimize(Some("最小化")),
-            &PredefinedMenuItem::maximize(Some("缩放")),
-        ])?;
+        window.append(&PredefinedMenuItem::maximize(Some("缩放")))?;
         menu.append(&window)?;
         window.set_as_windows_menu_for_nsapp();
 

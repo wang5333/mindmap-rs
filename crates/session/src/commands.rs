@@ -466,6 +466,16 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, args| Ok(navigation(s, args, "topic")),
     },
     CommandSpec {
+        id: "window.minimize",
+        title: "最小化当前窗口，无窗口时仅记录目标状态",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            s.view.minimized = true;
+            Ok(json!({"minimized": s.view.minimized}))
+        },
+    },
+    CommandSpec {
         id: "view.fullScreen",
         title: "全屏视图：无窗口时仅记录目标状态",
         effect: Effect::View,

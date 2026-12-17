@@ -74,6 +74,7 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     ToggleSheetBar,
+    Minimize,
     ToggleFullScreen,
     ToggleStatusBar,
     ToggleNotes,
@@ -234,6 +235,7 @@ pub struct App {
     /// 右侧格式面板是否展开。
     /// 菜单由系统顶部菜单栏显示时为真，窗口里就不再画一份。
     full_screen: bool,
+    pending_minimize: bool,
     pending_full_screen: Option<bool>,
     native_menu: bool,
     /// 上一帧光标是否在输入框里。
@@ -280,6 +282,7 @@ impl App {
             highlight: None,
             counts: None,
             full_screen: false,
+            pending_minimize: false,
             pending_full_screen: None,
             native_menu: false,
             typing: false,
@@ -407,6 +410,11 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
+        if id == "window.minimize" {
+            let value = self.session.run(id, args)?;
+            self.pending_minimize = self.session.view().minimized;
+            return Ok(value);
+        }
         if id == "view.fullScreen" {
             self.session.sync_full_screen(self.full_screen);
             let value = self.session.run(id, args)?;
@@ -882,6 +890,9 @@ impl App {
             Action::ToggleSheetBar => {
                 self.run("view.sheetBar", json!({}));
             }
+            Action::Minimize => {
+                self.run("window.minimize", json!({}));
+            }
             Action::ToggleFullScreen => {
                 self.run("view.fullScreen", json!({}));
             }
@@ -1257,6 +1268,14 @@ impl App {
         }
     }
 
+    fn flush_minimize(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.pending_minimize) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        } else if let Some(value) = ctx.input(|i| i.viewport().minimized) {
+            self.session.sync_minimized(value);
+        }
+    }
+
     fn flush_full_screen(&mut self, ctx: &egui::Context) {
         if let Some(target) = self.pending_full_screen.take() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(target));
@@ -1360,6 +1379,7 @@ impl App {
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
         self.flush_full_screen(&ctx);
+        self.flush_minimize(&ctx);
         self.typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
     }
 

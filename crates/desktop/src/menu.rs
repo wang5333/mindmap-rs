@@ -115,6 +115,7 @@ impl Action {
             Action::ZoomOut => "view.zoomOut",
             Action::ZoomReset => "view.actualSize",
             Action::FitScreen => "view.fitMap",
+            Action::Minimize => "window.minimize",
             Action::ToggleFullScreen => "view.fullScreen",
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
@@ -376,6 +377,7 @@ impl App {
                         true,
                     ),
                     entry("适应窗口", Action::FitScreen, None, true, true),
+                    entry("最小化", Action::Minimize, key(CMD, Key::M), true, true),
                     entry(
                         "切换全屏",
                         Action::ToggleFullScreen,
