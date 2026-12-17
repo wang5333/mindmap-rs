@@ -295,6 +295,22 @@ impl App {
             if editable
                 && self
                     .selected_topic()
+                    .and_then(mm_session::commands::attachment_entry)
+                    .is_some()
+            {
+                for (label, action) in [
+                    ("另存附件…", Action::SaveAttachment),
+                    ("移除附件", Action::RemoveAttachment),
+                ] {
+                    if ui.button(label).clicked() {
+                        chosen = Some(action);
+                        ui.close();
+                    }
+                }
+            }
+            if editable
+                && self
+                    .selected_topic()
                     .and_then(mm_session::commands::topic_image_entry)
                     .is_some()
                 && ui.button("另存主题图片…").clicked()

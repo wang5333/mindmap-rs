@@ -474,7 +474,7 @@ fn is_attachment(href: &str) -> bool {
 fn refuse_attachment(session: &Session, key: TopicKey) -> Result<(), CommandError> {
     if href(session, key).is_some_and(is_attachment) {
         return Err(CommandError::BadArgs(
-            "主题上的链接是附件，附件还没有实现，不改动它".into(),
+            "不能直接改动包内链接。移除附件请用 attachment.remove".into(),
         ));
     }
     Ok(())
@@ -713,4 +713,19 @@ pub(super) fn highlight_marker(session: &mut Session, args: &Args) -> Result<Val
             .and_then(Value::as_array)
             .is_some_and(|markers| markers.iter().any(|item| marker_id(item) == Some(marker)))
     })
+}
+
+/// 只解除当前引用。其他主题和未建模字段可能仍使用同一个资源。
+pub(super) fn remove_attachment(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    if session
+        .doc()
+        .topic(key)
+        .and_then(super::attachment_entry)
+        .is_none()
+    {
+        return Err(CommandError::BadArgs("该主题没有可移除的包内附件".into()));
+    }
+    let changed = set_field(session, Owner::Topic(key), "href", None)?;
+    Ok(json!({"changed":changed}))
 }

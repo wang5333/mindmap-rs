@@ -37,6 +37,7 @@ pub enum Action {
     Save,
     SaveAs,
     SaveAttachment,
+    RemoveAttachment,
     SaveTopicImage,
     ExportSvg,
     ExportMarkdown,
@@ -534,6 +535,9 @@ impl App {
                 {
                     self.edit_new(&result);
                 }
+            }
+            Action::RemoveAttachment => {
+                self.run("attachment.remove", json!({"topic":self.selected}));
             }
             Action::Delete => self.delete_selected(),
             Action::DeleteSingle => {

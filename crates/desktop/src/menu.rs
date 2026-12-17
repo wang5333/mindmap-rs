@@ -79,6 +79,7 @@ impl Action {
             Action::Open | Action::OpenPath(_) => "file.open",
             Action::Save => "file.save",
             Action::SaveAs => "file.saveAs",
+            Action::RemoveAttachment => "attachment.remove",
             Action::SaveAttachment => "export.saveAttachment",
             Action::SaveTopicImage => "export.saveTopicImage",
             Action::ExportSvg => "file.export.svg",
@@ -228,6 +229,17 @@ impl App {
                         Action::Duplicate,
                         key(CMD, Key::D),
                         edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "移除附件",
+                        Action::RemoveAttachment,
+                        None,
+                        editable
+                            && self
+                                .selected_topic()
+                                .and_then(mm_session::commands::attachment_entry)
+                                .is_some(),
                         false,
                     ),
                     entry(

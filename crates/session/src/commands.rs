@@ -723,6 +723,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: elements::insert_web_link,
     },
     CommandSpec {
+        id: "attachment.remove",
+        title: "解除指定主题与包内附件的关联，可撤销。保留资源条目和其他主题的引用，拒绝普通链接",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: elements::remove_attachment,
+    },
+    CommandSpec {
         id: "edit.removeLink",
         title: "移除链接",
         effect: Effect::Edit,

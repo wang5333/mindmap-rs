@@ -1086,3 +1086,21 @@ fn save_topic_image_from_desktop_keeps_original_png() {
     assert_eq!(std::fs::read(path).unwrap(), original);
     assert!(!app.session().is_dirty());
 }
+
+#[test]
+fn remove_attachment_on_real_topic_can_be_undone() {
+    let mut app = App::new(attachment_sample(), Box::new(FakeDialogs::default()));
+    let id = "2ba4c9fa-5bb4-4715-985f-d8316e1c6b55";
+    app.select(Some(id));
+    let before = app.session().doc().clone();
+    app.perform(Action::RemoveAttachment);
+    let doc = app.session().doc();
+    assert!(
+        !doc.topic(doc.find(id).unwrap())
+            .unwrap()
+            .extra
+            .contains_key("href")
+    );
+    app.perform(Action::Undo);
+    assert!(app.session().doc().content_eq(&before));
+}
