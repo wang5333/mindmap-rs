@@ -891,3 +891,14 @@ fn zoom_out_reverses_zoom_in_and_stops_at_ten_percent() {
     assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], 0.1);
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn zoom_percent_rejects_out_of_range_without_changing_scale() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.zoomScale", json!({"percent":137}));
+    for value in [json!(9), json!(401), json!(100.5)] {
+        assert!(run(&mut s, "view.zoomScale", json!({"percent":value})).is_err());
+    }
+    assert_eq!(ok(&mut s, "doc.stats", json!({}))["zoom"], 1.37);
+    assert!(!s.is_dirty() && !s.can_undo());
+}

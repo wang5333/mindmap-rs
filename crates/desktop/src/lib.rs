@@ -371,7 +371,10 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
-        if matches!(id, "view.zoomIn" | "view.zoomOut" | "doc.stats") {
+        if matches!(
+            id,
+            "view.zoomIn" | "view.zoomOut" | "view.zoomScale" | "doc.stats"
+        ) {
             self.session.sync_zoom(self.view.zoom);
             let result = self.session.run(id, args)?;
             if id != "doc.stats"
@@ -1223,7 +1226,27 @@ impl App {
                 chosen = Some(Action::AddSheet);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(format!("{:.0}%", self.view.zoom * 100.0));
+                let mut percent = (self.view.zoom * 100.0).round() as u32;
+                let previous = percent;
+                ui.menu_button("比例", |ui| {
+                    for value in [25, 50, 80, 100, 120, 150, 200, 300, 400] {
+                        if ui
+                            .selectable_value(&mut percent, value, format!("{value}%"))
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    }
+                });
+                ui.add(
+                    egui::DragValue::new(&mut percent)
+                        .range(10..=400)
+                        .suffix("%"),
+                )
+                .on_hover_text("拖动调整，点击输入比例");
+                if previous != percent {
+                    self.run("view.zoomScale", json!({"percent":percent}));
+                }
                 // 用系统菜单栏时窗口里没有菜单栏，状态消息改放在这里。
                 if self.native_menu
                     && let Some(status) = &self.status

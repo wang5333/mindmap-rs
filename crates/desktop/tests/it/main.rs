@@ -1160,3 +1160,13 @@ fn zoom_out_shortcut_reverses_menu_zoom() {
     press_with(&mut h, Modifiers::COMMAND, Key::Minus);
     assert_eq!(h.state().view().zoom, 1.0);
 }
+
+#[test]
+fn zoom_preset_sets_canvas_scale() {
+    let mut h = harness();
+    h.get_by_label("比例").click();
+    h.run();
+    h.get_by_label("150%").click();
+    h.run();
+    assert_eq!(h.state().view().zoom, 1.5);
+}

@@ -206,6 +206,24 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.zoomScale",
+        title: "按整数百分比设置当前视图缩放",
+        effect: Effect::View,
+        params: &[req(
+            "percent",
+            ParamKind::Index,
+            "百分比 10 至 400，100 表示原始大小",
+        )],
+        run: |s, args| {
+            let Some(percent @ 10..=400) = index(args, "percent") else {
+                return Err(CommandError::BadArgs(
+                    "缩放比例应在 10% 到 400% 之间".into(),
+                ));
+            };
+            Ok(set_zoom(s, percent as f64 / 100.0))
+        },
+    },
+    CommandSpec {
         id: "view.zoomOut",
         title: "以视口中心缩小至当前的 1/1.2，最低 10%",
         effect: Effect::View,
