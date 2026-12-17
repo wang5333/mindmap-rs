@@ -1518,3 +1518,41 @@ fn select_floating_follows_current_sheet() {
     // 第二张画布无自由主题，选区应为空
     assert_eq!(h.state().selected(), None);
 }
+
+#[test]
+fn select_callouts_picks_callout_topic() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    ));
+    h.run();
+
+    let tid = id_by_title(&h, "Callout");
+
+    h.state_mut().perform(Action::SelectCallouts);
+    h.run();
+
+    assert_eq!(h.state().selected(), Some(tid.as_str()));
+    h.get_by_label("已选附属主题 1");
+}
+
+#[test]
+fn select_callouts_follows_current_sheet() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    ));
+    h.run();
+
+    // 切换到第二张画布（无标注）
+    h.state_mut().perform(Action::SwitchSheet(1));
+    h.run();
+
+    h.state_mut().perform(Action::SelectCallouts);
+    h.run();
+
+    // 第二张画布无标注，选区应为空
+    assert_eq!(h.state().selected(), None);
+}

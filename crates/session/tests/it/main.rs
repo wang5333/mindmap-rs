@@ -1267,3 +1267,50 @@ fn floating_does_not_dirty_session() {
     ok(&mut s, "select.floating", json!({"sheet": 0}));
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn callouts_selects_callout_topic() {
+    let mut s = Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    )
+    .unwrap();
+    let tid = id(&mut s, "Callout");
+    let val = ok(&mut s, "select.callouts", json!({"sheet": 0}));
+    assert_eq!(val["topics"], json!([tid]));
+    assert_eq!(val["sheetIndex"], json!(0));
+}
+
+#[test]
+fn callouts_empty_on_second_sheet() {
+    let mut s = Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    )
+    .unwrap();
+    let val = ok(&mut s, "select.callouts", json!({"sheet": 1}));
+    assert_eq!(val["topics"], json!([]));
+    assert_eq!(val["sheetIndex"], json!(1));
+}
+
+#[test]
+fn callouts_rejects_invalid_sheet() {
+    let mut s = Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    )
+    .unwrap();
+    let r = run(&mut s, "select.callouts", json!({"sheet": 99}));
+    assert!(r.is_err());
+}
+
+#[test]
+fn callouts_does_not_dirty_session() {
+    let mut s = Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    )
+    .unwrap();
+    ok(&mut s, "select.callouts", json!({"sheet": 0}));
+    assert!(!s.is_dirty());
+}
