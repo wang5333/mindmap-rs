@@ -466,6 +466,16 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, args| Ok(navigation(s, args, "topic")),
     },
     CommandSpec {
+        id: "view.fullScreen",
+        title: "全屏视图：无窗口时仅记录目标状态",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            s.view.full_screen = flag(args, "enabled").unwrap_or(!s.view.full_screen);
+            Ok(json!({"enabled": s.view.full_screen}))
+        },
+    },
+    CommandSpec {
         id: "view.statusBar",
         title: "显示或隐藏状态栏",
         effect: Effect::View,

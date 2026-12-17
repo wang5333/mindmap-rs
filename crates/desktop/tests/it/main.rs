@@ -1684,3 +1684,86 @@ fn shift_arrow_down_up_selects() {
     assert_eq!(h.state().selection_count(), 1);
     assert_eq!(h.state().selected(), Some(id_by_title(&h, "A").as_str()));
 }
+
+#[test]
+fn test_full_screen_desktop() {
+    let mut h = harness();
+    assert_eq!(Action::ToggleFullScreen.command(), Some("view.fullScreen"));
+
+    // 切换进入全屏
+    h.state_mut().perform(Action::ToggleFullScreen);
+    h.step();
+    let cmds = &h.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Fullscreen(true)))
+    );
+
+    // 下一帧不重发
+    h.step();
+    let cmds2 = &h.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(
+        !cmds2
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Fullscreen(_)))
+    );
+
+    // 模拟系统反馈全屏已生效
+    h.input_mut()
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .fullscreen = Some(true);
+    h.step();
+
+    // 再次切换应退出全屏
+    let result = h
+        .state_mut()
+        .run_for_agent("view.fullScreen", &Default::default())
+        .unwrap();
+    assert_eq!(result["enabled"], false);
+
+    h.step();
+    assert!(
+        h.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Fullscreen(false)))
+    );
+    // 模拟从系统菜单再次全屏和退出
+    h.step();
+    assert!(h.state().session().view().full_screen);
+
+    h.input_mut()
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .fullscreen = Some(false);
+    h.step();
+
+    // 外部退出后再次进入
+    let result2 = h
+        .state_mut()
+        .run_for_agent("view.fullScreen", &Default::default())
+        .unwrap();
+    assert_eq!(result2["enabled"], true);
+}
+
+#[test]
+fn full_screen_shortcut_preserves_selection() {
+    let mut h = harness();
+    let selected = h.state().selected().map(str::to_owned);
+    let (mods, key) = if cfg!(target_os = "macos") {
+        (
+            Modifiers::CTRL | Modifiers::MAC_CMD | Modifiers::COMMAND,
+            Key::F,
+        )
+    } else {
+        (Modifiers::NONE, Key::F11)
+    };
+    press_with(&mut h, mods, key);
+    assert!(h.state().session().view().full_screen);
+    assert_eq!(h.state().selected(), selected.as_deref());
+    press_with(&mut h, mods, key);
+    assert!(!h.state().session().view().full_screen);
+}

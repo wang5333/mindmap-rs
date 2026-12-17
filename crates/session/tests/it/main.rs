@@ -1481,3 +1481,21 @@ fn multi_select_down() {
         .is_err()
     );
 }
+
+#[test]
+fn full_screen_is_transient() {
+    let mut s = Session::blank();
+    assert!(!s.view().full_screen);
+    ok(&mut s, "view.fullScreen", json!({}));
+    assert!(s.view().full_screen);
+    ok(&mut s, "view.fullScreen", json!({}));
+    assert!(!s.view().full_screen);
+    ok(&mut s, "view.fullScreen", json!({"enabled": true}));
+    assert!(s.view().full_screen);
+    ok(&mut s, "view.fullScreen", json!({"enabled": true}));
+    assert!(s.view().full_screen);
+    let r = run(&mut s, "view.fullScreen", json!({"enabled": "bad"}));
+    assert!(r.is_err());
+    assert!(s.view().full_screen);
+    assert!(!s.is_dirty() && !s.can_undo());
+}

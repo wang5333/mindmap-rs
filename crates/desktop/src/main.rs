@@ -25,6 +25,7 @@ impl eframe::App for Shell {
         }
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
+            self.app.observe_full_screen(&ctx);
             for action in menu.take_actions() {
                 self.app.perform(action);
             }

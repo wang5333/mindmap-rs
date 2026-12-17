@@ -2,6 +2,17 @@
   "title": "视图与交互",
   "cases": [
     {
+      "id": "view.fullScreen.enter",
+      "title": "进入窗口全屏不改变文档",
+      "original": "toggleFullScreen",
+      "source": "observed/01 §1.8 窗口与文件",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [{"run": "view.fullScreen"}],
+      "expect": [{"unchanged": true}],
+      "note": "仅核对首次派发的文档差分。窗口尺寸及恢复见 03-界面探针.md，未验证。"
+    },
+    {
       "id": "view.zoomIn.step",
       "title": "从原始大小放大到 120%",
       "original": "editor.zoomIn",

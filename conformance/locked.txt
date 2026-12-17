@@ -13,6 +13,7 @@ moveDown.first
 select.all.default5
 view.actualSize.reset
 view.formatPanel.style.open
+view.fullScreen.enter
 view.navPanel.markers.empty
 view.navPanel.notes.empty
 view.navPanel.topic.open

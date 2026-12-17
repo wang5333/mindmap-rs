@@ -170,7 +170,6 @@ impl NativeMenu {
         window.append_items(&[
             &PredefinedMenuItem::minimize(Some("最小化")),
             &PredefinedMenuItem::maximize(Some("缩放")),
-            &PredefinedMenuItem::fullscreen(Some("进入全屏幕")),
         ])?;
         menu.append(&window)?;
         window.set_as_windows_menu_for_nsapp();

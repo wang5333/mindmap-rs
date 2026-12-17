@@ -74,6 +74,7 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     ToggleSheetBar,
+    ToggleFullScreen,
     ToggleStatusBar,
     ToggleNotes,
     ToggleTags,
@@ -232,6 +233,8 @@ pub struct App {
     counts: Option<((u64, usize, u64), String)>,
     /// 右侧格式面板是否展开。
     /// 菜单由系统顶部菜单栏显示时为真，窗口里就不再画一份。
+    full_screen: bool,
+    pending_full_screen: Option<bool>,
     native_menu: bool,
     /// 上一帧光标是否在输入框里。
     typing: bool,
@@ -276,6 +279,8 @@ impl App {
             search: None,
             highlight: None,
             counts: None,
+            full_screen: false,
+            pending_full_screen: None,
             native_menu: false,
             typing: false,
             drag: None,
@@ -402,6 +407,14 @@ impl App {
 
     /// 窗口和连接到窗口的 Agent 用同一条路径处理依赖当前画布的命令。
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
+        if id == "view.fullScreen" {
+            self.session.sync_full_screen(self.full_screen);
+            let value = self.session.run(id, args)?;
+            self.full_screen = self.session.view().full_screen;
+            self.pending_full_screen = Some(self.full_screen);
+            return Ok(value);
+        }
+
         if id == "view.fitMap" {
             if self.session.view().outliner {
                 return Err(mm_session::CommandError::BadArgs(
@@ -869,6 +882,9 @@ impl App {
             Action::ToggleSheetBar => {
                 self.run("view.sheetBar", json!({}));
             }
+            Action::ToggleFullScreen => {
+                self.run("view.fullScreen", json!({}));
+            }
             Action::ToggleStatusBar => {
                 self.run("view.statusBar", json!({}));
             }
@@ -1230,7 +1246,25 @@ impl App {
         }
     }
 
+    /// 系统可自行进出全屏。保留本帧尚未发出的请求。
+    pub fn observe_full_screen(&mut self, ctx: &egui::Context) {
+        let reported = ctx.input(|i| i.viewport().fullscreen);
+        if self.pending_full_screen.is_none()
+            && let Some(actual) = reported
+        {
+            self.full_screen = actual;
+            self.session.sync_full_screen(actual);
+        }
+    }
+
+    fn flush_full_screen(&mut self, ctx: &egui::Context) {
+        if let Some(target) = self.pending_full_screen.take() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(target));
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.observe_full_screen(ui.ctx());
         self.frames += 1;
         self.serve_agent();
         self.multiple.retain(|&k| {
@@ -1325,6 +1359,7 @@ impl App {
 
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
+        self.flush_full_screen(&ctx);
         self.typing = self.editing.is_some() || ctx.egui_wants_keyboard_input();
     }
 

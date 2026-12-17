@@ -115,6 +115,7 @@ impl Action {
             Action::ZoomOut => "view.zoomOut",
             Action::ZoomReset => "view.actualSize",
             Action::FitScreen => "view.fitMap",
+            Action::ToggleFullScreen => "view.fullScreen",
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
             Action::ToggleNotes => "view.navPanel.notes",
@@ -375,6 +376,17 @@ impl App {
                         true,
                     ),
                     entry("适应窗口", Action::FitScreen, None, true, true),
+                    entry(
+                        "切换全屏",
+                        Action::ToggleFullScreen,
+                        if cfg!(target_os = "macos") {
+                            key(CMD | Modifiers::CTRL, Key::F)
+                        } else {
+                            key(Modifiers::NONE, Key::F11)
+                        },
+                        true,
+                        true,
+                    ),
                     MenuItem::Separator,
                     entry(
                         "折叠或展开",
@@ -496,7 +508,7 @@ impl App {
         for menu in self.menus() {
             for entry in menu.entries() {
                 if let Some(shortcut) = entry.shortcut
-                    && !shortcut.is_plain()
+                    && (!shortcut.is_plain() || shortcut.key == Key::F11)
                     && !all.iter().any(|(s, _)| *s == shortcut)
                 {
                     all.push((shortcut, entry.clone()));

@@ -28,6 +28,7 @@ pub struct ViewState {
     pub format_panel: Option<&'static str>,
     pub outliner: bool,
     pub navigation: Option<&'static str>,
+    pub full_screen: bool,
     pub status_bar: bool,
     pub sheet_bar: bool,
 }
@@ -38,6 +39,7 @@ impl Default for ViewState {
             format_panel: Some("style"),
             outliner: false,
             navigation: None,
+            full_screen: false,
             status_bar: true,
             sheet_bar: true,
         }
@@ -128,6 +130,11 @@ impl Session {
         if zoom.is_finite() && self.zoom as f32 != zoom {
             self.zoom = f64::from(zoom).clamp(0.1, 4.0);
         }
+    }
+
+    /// 同步系统窗口状态，不写入文档。
+    pub fn sync_full_screen(&mut self, enabled: bool) {
+        self.view.full_screen = enabled;
     }
 
     pub fn view(&self) -> &ViewState {
