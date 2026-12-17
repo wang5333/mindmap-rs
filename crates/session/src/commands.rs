@@ -1657,6 +1657,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: style::preset,
     },
     CommandSpec {
+        id: "edit.cut",
+        title: "剪切普通主题子树到窗口内，返回原根 ID 数组 roots、主题总数 count 和建议选中的 next。一步撤销保留剪贴板，不影响系统剪贴板",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "普通主题 ID 或同画布不重复的 ID 数组，按文档顺序剪切，祖孙重选只剪一次",
+        )],
+        run: clipboard::cut,
+    },
+    CommandSpec {
         id: "edit.copy",
         title: "拷贝主题子树到窗口内，返回文档顺序的根 ID 数组 roots 和主题总数 count。祖孙重选只拷贝一次，不影响系统剪贴板",
         effect: Effect::View,
@@ -1674,7 +1685,7 @@ static REGISTRY: &[CommandSpec] = &[
         params: &[req(
             "topic",
             ParamKind::Topic,
-            "接收子树的单个主题 ID，先在本窗口执行 edit.copy",
+            "接收子树的单个主题 ID，先在本窗口执行 edit.copy 或 edit.cut",
         )],
         run: clipboard::paste,
     },

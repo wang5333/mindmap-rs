@@ -181,3 +181,111 @@ fn paste_rejects_empty_missing_resource_and_locked_target() {
     assert!(run(&mut s, "edit.paste", json!({"topic":"r"})).is_err());
     assert!(!s.can_undo() && !s.is_dirty());
 }
+
+#[test]
+fn cut_multiple_subtrees_undo_then_paste() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    let a1 = add(&mut s, &a, "甲一");
+    let b = add(&mut s, &r, "乙");
+    let c = add(&mut s, &r, "丙");
+
+    let before = tree(&mut s, 0);
+
+    let result = ok(&mut s, "edit.cut", json!({"topic": [b, a1, a]}));
+    assert_eq!(result["roots"], json!([a, b]));
+    assert_eq!(result["next"], json!(c));
+    assert_eq!(result["count"], json!(3));
+
+    // 剪后 r 下仅剩丙
+    let after_cut = tree(&mut s, 0);
+    assert!(after_cut.contains("丙"));
+    assert!(!after_cut.contains("甲"));
+    assert!(!after_cut.contains("乙"));
+
+    // undo 后树恢复
+    ok(&mut s, "edit.undo", json!({}));
+    let after_undo = tree(&mut s, 0);
+    assert_eq!(after_undo, before);
+
+    // 粘贴到 r，树恢复并追加甲甲一乙
+    ok(&mut s, "edit.paste", json!({"topic": r}));
+    let after_paste = tree(&mut s, 0);
+    assert_eq!(after_paste, before + "\n  甲\n    甲一\n  乙");
+    assert!(after_paste.contains("甲"));
+    assert!(after_paste.contains("甲一"));
+    assert!(after_paste.contains("乙"));
+}
+
+#[test]
+fn cut_missing_resource_keeps_previous_clipboard() {
+    let raw = r#"{"id":"r","title":"根","children":{"attached":[
+        {"id":"a","href":"xap:resources/missing"},
+        {"id":"b","title":"乙"}
+    ]}}"#;
+    let mut s = from_root(raw);
+
+    let original = tree(&mut s, 0);
+
+    // 先复制 b
+    ok(&mut s, "edit.copy", json!({"topic": "b"}));
+
+    // 剪 a 失败（a 无 title 且 href 指向缺失资源）
+    assert!(run(&mut s, "edit.cut", json!({"topic": "a"})).is_err());
+
+    // 剪根也失败
+    assert!(run(&mut s, "edit.cut", json!({"topic": "r"})).is_err());
+
+    assert!(!s.is_dirty() && !s.can_undo());
+    assert_eq!(tree(&mut s, 0), original);
+    // 粘贴到 r，树等于原来加乙
+    ok(&mut s, "edit.paste", json!({"topic": "r"}));
+    let after_paste = tree(&mut s, 0);
+    assert!(after_paste.contains("乙"));
+    assert!(after_paste.contains("根"));
+    assert_eq!(after_paste, original + "\n  乙");
+}
+
+#[test]
+fn cut_rollback_on_live_link_restores_clipboard_and_history() {
+    let mut s = from_root(
+        r##"{"id":"r","title":"根","children":{"attached":[
+        {"id":"a","title":"甲","href":"xmind:#b"},{"id":"b","title":"乙"},{"id":"c","title":"丙"}
+    ]}}"##,
+    );
+    assert!(run(&mut s, "edit.cut", json!({"topic":"r"})).is_err());
+    // 逆序先拆下丙，再遇到受保护的乙，整批恢复。
+    let original = tree(&mut s, 0);
+    assert!(run(&mut s, "edit.cut", json!({"topic":["b","c"]})).is_err());
+    assert_eq!(tree(&mut s, 0), original);
+    assert!(!s.can_undo() && !s.has_copied_topics());
+
+    ok(&mut s, "edit.copy", json!({"topic":["a","b"]}));
+    let pasted = ok(&mut s, "edit.paste", json!({"topic":"r"}));
+    ok(&mut s, "edit.copy", json!({"topic":"c"}));
+    let before = tree(&mut s, 0);
+    // 新粘贴的乙未标记 pinned，直到事务末尾才发现甲仍引用它。
+    assert!(run(&mut s, "edit.cut", json!({"topic":pasted["ids"][1]})).is_err());
+    assert_eq!(tree(&mut s, 0), before);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(tree(&mut s, 0), original);
+    ok(&mut s, "edit.paste", json!({"topic":"r"}));
+    assert_eq!(tree(&mut s, 0), original + "\n  丙");
+}
+
+#[test]
+fn cut_refuses_locked_parent_and_locked_descendant() {
+    let raw = r#"{"id":"r","children":{"attached":[
+        {"id":"p","boundaries":[{}],"children":{"attached":[{"id":"a"}]}},
+        {"id":"b","children":{"attached":[{"id":"g","summaries":[{}]}]}}
+    ]}}"#;
+
+    let mut s = from_root(raw);
+    let init = tree(&mut s, 0);
+    for target in [json!("a"), json!("b"), json!(["a", "b"])] {
+        assert!(run(&mut s, "edit.cut", json!({"topic":target})).is_err());
+        assert_eq!(tree(&mut s, 0), init);
+        assert!(!s.can_undo() && !s.is_dirty() && !s.has_copied_topics());
+    }
+}

@@ -105,6 +105,7 @@ impl Action {
             Action::Bold => "text.bold",
             Action::Italic => "text.italic",
             Action::Underline => "text.underline",
+            Action::Cut => "edit.cut",
             Action::Copy => "edit.copy",
             Action::Paste => "edit.paste",
             Action::CopyStyle => "edit.copyStyle",
@@ -270,6 +271,13 @@ impl App {
                         Action::StartEdit,
                         key(NONE, Key::Space),
                         edit_topic,
+                        false,
+                    ),
+                    entry(
+                        "剪切",
+                        Action::Cut,
+                        key(CMD, Key::X),
+                        editable && self.selection_count() > 0,
                         false,
                     ),
                     entry(

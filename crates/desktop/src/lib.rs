@@ -68,6 +68,7 @@ pub enum Action {
     Bold,
     Italic,
     Underline,
+    Cut,
     Copy,
     Paste,
     CopyStyle,
@@ -706,6 +707,24 @@ impl App {
             self.center_root = false;
             return Ok(result);
         }
+        if id == "edit.cut" {
+            if self.is_typing()
+                || self.editing.is_some()
+                || self.rename.is_some()
+                || self.note_draft.is_some()
+            {
+                return Err(mm_session::CommandError::BadArgs("请先结束文本编辑".into()));
+            }
+            let result = self.session.run(id, args)?;
+            if let Some(next) = result["next"].as_str()
+                && let Some(key) = self.session.doc().find(next)
+                && self.session.doc().sheet_of(key) == Some(self.sheet)
+            {
+                self.select_one(Some(next.to_owned()));
+                self.reveal = self.selected.clone();
+            }
+            return Ok(result);
+        }
         if id.starts_with("select.")
             || matches!(id, "outline.multiSelectUp" | "outline.multiSelectDown")
         {
@@ -971,7 +990,7 @@ impl App {
         }
         if matches!(
             action,
-            Action::PrevTab | Action::NextTab | Action::Copy | Action::Paste
+            Action::PrevTab | Action::NextTab | Action::Cut | Action::Copy | Action::Paste
         ) && (self.editing.is_some() || self.rename.is_some() || self.is_typing())
         {
             return;
@@ -1066,11 +1085,18 @@ impl App {
                 };
                 self.run("view.toggleFoldAll", args);
             }
-            Action::Copy => {
-                if !self.multiple.is_empty() {
-                    self.run("edit.copy", json!({"topic":self.multiple_ids()}));
+            Action::Cut | Action::Copy => {
+                let args = if !self.multiple.is_empty() {
+                    json!({"topic":self.multiple_ids()})
                 } else if let Some(id) = self.selected_id() {
-                    self.run("edit.copy", json!({"topic":id}));
+                    json!({"topic":id})
+                } else {
+                    return;
+                };
+                if matches!(action, Action::Cut) {
+                    self.run("edit.cut", args);
+                } else {
+                    self.run("edit.copy", args);
                 }
             }
             Action::Paste => {
@@ -1749,6 +1775,7 @@ impl App {
         if !typing
             && let Some(action) = ctx.input(|i| {
                 i.events.iter().find_map(|e| match e {
+                    egui::Event::Cut => Some(Action::Cut),
                     egui::Event::Copy => Some(Action::Copy),
                     egui::Event::Paste(_) => Some(Action::Paste),
                     _ => None,

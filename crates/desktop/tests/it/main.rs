@@ -3570,3 +3570,58 @@ fn desktop_paste_during_edit() {
 
     assert_eq!(children_of(&h, "A"), vec!["A1"]);
 }
+
+#[test]
+fn desktop_cut_selects_next_sibling() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    let b = id_by_title(&h, "B");
+
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.event(egui::Event::Cut);
+    h.run();
+
+    assert_eq!(children_of(&h, "中心主题"), ["B"]);
+    assert_eq!(h.state().selected(), Some(b.as_str()));
+    assert!(h.state().session().has_copied_topics());
+}
+
+#[test]
+fn desktop_cut_during_edit_does_not_steal() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.state_mut().perform(Action::StartEdit);
+    h.run();
+
+    h.event(egui::Event::Cut);
+    h.run();
+
+    press_with(&mut h, Modifiers::COMMAND, Key::X);
+    assert!(h.state().is_typing());
+    assert_eq!(children_of(&h, "中心主题"), ["A", "B"]);
+    assert!(!h.state().session().has_copied_topics());
+}
+
+#[test]
+fn desktop_cut_shortcut_then_undo_keeps_subtree_for_paste() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    h.run();
+    press_with(&mut h, Modifiers::COMMAND, Key::X);
+    assert_eq!(children_of(&h, "中心主题"), ["B"]);
+    press_with(&mut h, Modifiers::COMMAND, Key::Z);
+    assert_eq!(children_of(&h, "中心主题"), ["A", "B"]);
+    let b = id_by_title(&h, "B");
+    h.state_mut().select(Some(&b));
+    h.state_mut().perform(Action::Paste);
+    h.run();
+    assert_eq!(children_of(&h, "B"), ["A"]);
+}

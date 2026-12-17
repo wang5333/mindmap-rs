@@ -2,6 +2,21 @@
   "title": "增加、删除、复制、移动主题",
   "cases": [
     {
+      "id": "edit.cut.first",
+      "title": "剪切首个分支，撤销一步恢复",
+      "original": "cut",
+      "source": "observed/01 第二节 cut",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "edit.cut", "args": {"topic": "@Main Topic 1"}}],
+      "expect": [
+        {"topics": 4},
+        {"outline": ["Central Topic", "  Main Topic 2", "  Main Topic 3", "  Main Topic 4"]},
+        {"undo": 1}
+      ],
+      "note": "选中第二个分支由桌面测试覆盖。第五节第 22 条所述粘贴来源待复测。"
+    },
+    {
       "id": "addChild.defaultTitle",
       "title": "给分支主题插入子主题，不给标题",
       "original": "editor.addSubTopic",

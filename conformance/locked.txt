@@ -9,6 +9,7 @@ clearText.branch
 delete.branch
 deleteSingleTopic.leaf
 duplicate.branch
+edit.cut.first
 file.newTab.untitled
 moveDown.first
 select.all.default5

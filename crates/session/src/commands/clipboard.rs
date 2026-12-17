@@ -86,6 +86,53 @@ pub(super) fn copy(s: &mut Session, args: &Args) -> Result<Value, CommandError> 
     }))
 }
 
+pub(super) fn cut(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let clip = snapshot(s, args)?;
+    validate(s, &clip)?;
+
+    let first = clip
+        .roots
+        .first()
+        .copied()
+        .ok_or_else(|| CommandError::BadArgs("空选区".into()))?;
+    let topic = s
+        .doc()
+        .topic(first)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+
+    let parent_key = topic
+        .parent()
+        .ok_or_else(|| CommandError::BadArgs("中心主题不可剪切".into()))?;
+    let parent = s
+        .doc()
+        .topic(parent_key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let siblings = parent.children();
+    let first_pos = siblings
+        .iter()
+        .position(|k| *k == first)
+        .ok_or_else(|| CommandError::BadArgs("只支持剪切普通分支".into()))?;
+    let root_set: HashSet<TopicKey> = clip.roots.iter().copied().collect();
+    let next = siblings[first_pos + 1..]
+        .iter()
+        .chain(siblings[..first_pos].iter().rev())
+        .copied()
+        .find(|k| !root_set.contains(k))
+        .unwrap_or(parent_key);
+    let next_id = super::id_of(s, next);
+
+    let orig_ids: Vec<String> = clip.roots.iter().map(|key| super::id_of(s, *key)).collect();
+
+    for key in clip.roots.iter().rev() {
+        s.apply(Op::Detach { topic: *key })?;
+    }
+
+    let count = clip.nodes.len();
+    s.topic_clipboard = Some(Arc::new(clip));
+
+    Ok(json!({ "roots": orig_ids, "count": count, "next": next_id }))
+}
+
 fn strings(t: &Topic) -> impl Iterator<Item = &str> {
     let mut stack: Vec<_> = t.extra.values().collect();
     std::iter::from_fn(move || {

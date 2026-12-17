@@ -244,6 +244,8 @@ impl Session {
         if let Access::ReadOnly(reason) = self.package.access() {
             return Err(CommandError::ReadOnly(reason.clone()));
         }
+        // 剪切写入快照后，事务结束时的引用检查仍可能拒绝删除。
+        let previous_clipboard = self.topic_clipboard.clone();
         self.txn = Some(Txn::default());
         let result = (spec.run)(self, args);
         let txn = self.txn.take().unwrap_or_default();
@@ -259,6 +261,7 @@ impl Session {
                 Ok(value)
             }
             Err(error) => {
+                self.topic_clipboard = previous_clipboard;
                 for op in txn.backward.into_iter().rev() {
                     self.doc
                         .apply(op)
