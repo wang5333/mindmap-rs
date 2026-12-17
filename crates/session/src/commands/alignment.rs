@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub(crate) enum Alignment {
+    Middle,
     Top,
     Right,
     Center,
@@ -21,6 +22,7 @@ pub(crate) fn mode(id: &str) -> Option<Alignment> {
         "topic.alignCenter" => Some(Alignment::Center),
         "topic.alignRight" => Some(Alignment::Right),
         "topic.alignTop" => Some(Alignment::Top),
+        "topic.alignMiddle" => Some(Alignment::Middle),
         _ => None,
     }
 }
@@ -83,7 +85,7 @@ pub(crate) fn align(
             .get(&key)
             .ok_or_else(|| CommandError::BadArgs("自由主题没有可用布局".into()))?;
         let (center, half) = match mode {
-            Alignment::Top => (y, f64::from(rect.h) / 2.0),
+            Alignment::Top | Alignment::Middle => (y, f64::from(rect.h) / 2.0),
             Alignment::Left | Alignment::Center | Alignment::Right => (x, f64::from(rect.w) / 2.0),
         };
         min = min.min(center - half);
@@ -98,6 +100,7 @@ pub(crate) fn align(
             Alignment::Top => ("y", min + half),
             Alignment::Right => ("x", max - half),
             Alignment::Center => ("x", (min + max) / 2.0),
+            Alignment::Middle => ("y", (min + max) / 2.0),
         };
         if new_center.abs() > 1e7 {
             return Err(CommandError::BadArgs("对齐后的位置超出范围".into()));

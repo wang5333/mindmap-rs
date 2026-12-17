@@ -142,3 +142,17 @@ fn align_top() {
         |rs| rs.iter().map(|r| r.y).fold(f32::MAX, f32::min),
     );
 }
+
+#[test]
+fn align_middle() {
+    check_alignment(
+        "topic.alignMiddle",
+        "y",
+        |r| r.center_y(),
+        |rs| {
+            let top = rs.iter().map(|r| r.y).fold(f32::MAX, f32::min);
+            let bottom = rs.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
+            (top + bottom) / 2.0
+        },
+    );
+}

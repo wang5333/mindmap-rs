@@ -96,6 +96,7 @@ impl Action {
             Action::AlignCenter => "topic.alignCenter",
             Action::AlignRight => "topic.alignRight",
             Action::AlignTop => "topic.alignTop",
+            Action::AlignMiddle => "topic.alignMiddle",
             Action::AddFloating => "topic.addFloating",
             Action::AddChild => "topic.addChild",
             Action::AddSibling { .. } => "topic.addSibling",
@@ -480,6 +481,13 @@ impl App {
                     ),
                     entry("自由主题居右", Action::AlignRight, None, can_align, false),
                     entry("自由主题居上", Action::AlignTop, None, can_align, false),
+                    entry(
+                        "自由主题水平居中",
+                        Action::AlignMiddle,
+                        None,
+                        can_align,
+                        false,
+                    ),
                     entry(
                         "重设样式",
                         Action::ResetStyle,
