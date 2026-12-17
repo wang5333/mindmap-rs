@@ -1224,3 +1224,22 @@ fn navigation_tree_locates_nested_topics() {
     h.run();
     assert_eq!(h.state().selected(), Some(id_by_title(&h, "A1").as_str()));
 }
+
+#[test]
+fn note_navigation_switches_sheets() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleNotes);
+    h.run();
+    h.get_by_label("没有笔记");
+    let r = root_id(&h);
+    let args = serde_json::json!({"topic":r,"text":"周报"});
+    h.state_mut()
+        .run_for_agent("insert.note", args.as_object().unwrap())
+        .unwrap();
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    h.get_by_label("1 · 中心主题\n周报").click();
+    h.run();
+    assert_eq!(h.state().selected(), Some(r.as_str()));
+    assert_eq!(root_id(&h), r);
+}

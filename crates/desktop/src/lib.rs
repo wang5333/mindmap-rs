@@ -74,6 +74,7 @@ pub enum Action {
     ZoomReset,
     ToggleSheetBar,
     ToggleStatusBar,
+    ToggleNotes,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -681,6 +682,9 @@ impl App {
             Action::ToggleStatusBar => {
                 self.run("view.statusBar", json!({}));
             }
+            Action::ToggleNotes => {
+                self.run("view.navPanel.notes", json!({}));
+            }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
@@ -1018,6 +1022,11 @@ impl App {
             .resizable(false)
             .exact_size(if self.show_panel { 252.0 } else { 28.0 })
             .show(ui, |ui| self.format_panel(ui));
+        if self.session.view().navigation == Some("notes") {
+            egui::Panel::left("notes")
+                .default_size(270.0)
+                .show(ui, |ui| self.notes_panel(ui));
+        }
         if self.session.view().navigation == Some("topic") {
             egui::Panel::left("outline")
                 .resizable(true)
@@ -1309,6 +1318,49 @@ impl App {
         });
         if let Some(action) = chosen {
             self.perform(action);
+        }
+    }
+
+    fn notes_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("笔记");
+        let mut filter = self.session.view().note_filter.clone();
+        if ui
+            .add(egui::TextEdit::singleline(&mut filter).hint_text("搜索所有画布的笔记"))
+            .changed()
+        {
+            self.run("view.navPanel.notes", json!({"enabled":true,"text":filter}));
+        }
+        let rows = self.session.note_rows();
+        if rows.is_empty() {
+            ui.label(if filter.is_empty() {
+                "没有笔记"
+            } else {
+                "没有匹配的笔记"
+            });
+        }
+        let mut target = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for r in rows {
+                let label = format!(
+                    "{} · {}\n{}",
+                    r.sheet + 1,
+                    r.topic.title_str(),
+                    r.content.unwrap_or("该笔记没有纯文本预览")
+                );
+                if ui
+                    .selectable_label(self.selected.as_deref() == Some(&r.topic.id), label)
+                    .clicked()
+                {
+                    target = Some((r.sheet, r.topic.id.clone()));
+                }
+            }
+        });
+        if let Some((sheet, id)) = target {
+            self.commit_edit();
+            self.switch_sheet(sheet);
+            self.center_root = false;
+            self.reveal = Some(id.clone());
+            self.selected = Some(id);
         }
     }
 

@@ -116,6 +116,7 @@ impl Action {
             Action::ZoomReset => "view.actualSize",
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
+            Action::ToggleNotes => "view.navPanel.notes",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_) | Action::FitScreen | Action::TogglePanel | Action::Quit => {
                 return None;
@@ -391,6 +392,7 @@ impl App {
                         true,
                         true,
                     ),
+                    entry("笔记导航", Action::ToggleNotes, None, true, true),
                     entry("大纲", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",

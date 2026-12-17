@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 /// 临时界面状态，独立于文档和撤销栈。
 pub struct ViewState {
+    pub note_filter: String,
     pub navigation: Option<&'static str>,
     pub status_bar: bool,
     pub sheet_bar: bool,
@@ -31,6 +32,7 @@ pub struct ViewState {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
+            note_filter: String::new(),
             navigation: None,
             status_bar: true,
             sheet_bar: true,
@@ -428,4 +430,37 @@ fn new_sheet(
         root,
         extra: sheet_extra(),
     })
+}
+
+pub struct NoteRow<'a> {
+    pub sheet: usize,
+    pub topic: &'a Topic,
+    pub content: Option<&'a str>,
+}
+impl Session {
+    /// 在所有画布上检索纯文本。没有纯文本的富文本笔记仍列出所属主题。
+    pub fn note_rows(&self) -> Vec<NoteRow<'_>> {
+        let needle = self.view.note_filter.to_lowercase();
+        let mut rows = Vec::new();
+        for (sheet, page) in self.doc.sheets().iter().enumerate() {
+            for key in self.doc.walk(page.root) {
+                let Some(topic) = self.doc.topic(key) else {
+                    continue;
+                };
+                let Some(note) = topic.extra.get("notes") else {
+                    continue;
+                };
+                let content = note.pointer("/plain/content").and_then(Value::as_str);
+                if needle.is_empty() || content.is_some_and(|s| s.to_lowercase().contains(&needle))
+                {
+                    rows.push(NoteRow {
+                        sheet,
+                        topic,
+                        content,
+                    });
+                }
+            }
+        }
+        rows
+    }
 }

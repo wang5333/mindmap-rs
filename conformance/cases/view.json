@@ -93,6 +93,32 @@
         }
       ],
       "note": "只核对主题导航出现，首项内容另由桌面测试检查。"
+    },
+    {
+      "id": "view.navPanel.notes.empty",
+      "title": "空文档打开笔记导航后没有笔记",
+      "original": "workbench.toggleNoteNavigationPanel",
+      "source": "observed/01 §三",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "view.navPanel.notes"
+        }
+      ],
+      "expect": [
+        {
+          "query": "doc.stats",
+          "at": "/navigation",
+          "equals": "notes"
+        },
+        {
+          "query": "doc.stats",
+          "at": "/visibleNotes",
+          "equals": 0
+        }
+      ],
+      "note": "只核对空状态，不推断其他画布的查找范围。"
     }
   ]
 }

@@ -206,6 +206,29 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.navPanel.notes",
+        title: "切换笔记导航，返回各画布匹配的主题与笔记，无纯文本时 content 为空",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt(
+                "text",
+                ParamKind::Text,
+                "笔记正文包含的文字，忽略大小写。空串清除筛选，搜索时传 enabled=true",
+            ),
+        ],
+        run: |s, args| {
+            if let Some(filter) = text(args, "text") {
+                s.view.note_filter = filter.to_owned();
+            }
+            let mut result = navigation(s, args, "notes");
+            if s.view.navigation == Some("notes") {
+                result["items"]=Value::Array(s.note_rows().iter().map(|r|json!({"sheet":r.sheet,"topic":r.topic.id,"title":r.topic.title_str(),"content":r.content})).collect());
+            }
+            Ok(result)
+        },
+    },
+    CommandSpec {
         id: "view.navPanel.topic",
         title: "显示或隐藏当前画布的树形主题导航",
         effect: Effect::View,
@@ -1690,6 +1713,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "readable": session.is_readable(),
         "zoom": session.zoom,
         "navigation": session.view.navigation,
+        "visibleNotes": (session.view.navigation==Some("notes")).then(||session.note_rows().len()),
         "dirty": session.is_dirty(),
         "canUndo": session.can_undo(),
         "canRedo": session.can_redo(),

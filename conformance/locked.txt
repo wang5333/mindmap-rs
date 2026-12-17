@@ -11,6 +11,7 @@ deleteSingleTopic.leaf
 duplicate.branch
 moveDown.first
 view.actualSize.reset
+view.navPanel.notes.empty
 view.navPanel.topic.open
 view.zoomIn.step
 view.zoomOut.step

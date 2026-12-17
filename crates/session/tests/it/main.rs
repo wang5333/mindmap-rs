@@ -945,3 +945,25 @@ fn topic_navigation_can_be_explicitly_reopened() {
     assert_eq!(s.view().navigation, None);
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn note_search_filters_contents_and_switches_panels() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "insert.note",
+        json!({"topic":r,"text":"Review 方案"}),
+    );
+    ok(&mut s, "view.navPanel.topic", json!({}));
+    let rev = s.doc().revision();
+    let rows = ok(&mut s, "view.navPanel.notes", json!({"text":"VIEW 方"}));
+    assert_eq!(rows["items"][0]["topic"], r);
+    let empty = ok(
+        &mut s,
+        "view.navPanel.notes",
+        json!({"enabled":true,"text":"别的"}),
+    );
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(s.doc().revision(), rev);
+}
