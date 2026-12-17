@@ -2456,3 +2456,48 @@ fn palette_panel_colors_canvas_and_keeps_selection() {
     h.run();
     assert!(!h.state().panel_open());
 }
+
+#[test]
+fn desktop_colored_branch() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::MapPanel);
+    h.run();
+    h.get_by_label("分支·松雾").click();
+    h.run();
+    let c1: Vec<String> = h
+        .state()
+        .layout()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|n| n.depth == 1)
+        .map(|n| n.style.line_color.to_hex())
+        .collect();
+    assert_eq!(c1.len(), 2);
+    assert_ne!(c1[0], c1[1]);
+    h.get_by_label("关闭彩虹分支").click();
+    h.run();
+    let c2: Vec<String> = h
+        .state()
+        .layout()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|n| n.depth == 1)
+        .map(|n| n.style.line_color.to_hex())
+        .collect();
+    assert_eq!(c2[0], c2[1]);
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    let c3: Vec<String> = h
+        .state()
+        .layout()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter(|n| n.depth == 1)
+        .map(|n| n.style.line_color.to_hex())
+        .collect();
+    assert_eq!(c3, c1);
+}

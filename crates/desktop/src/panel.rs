@@ -472,6 +472,46 @@ impl App {
             }
             pick = Some(("map.background", args));
         }
+        ui.separator();
+        ui.strong("彩虹分支");
+        let page = self.session.doc().sheets().get(sheet)?;
+        if page
+            .extra
+            .get("style")
+            .and_then(|v| v.pointer("/properties/multi-line-colors"))
+            .is_some()
+        {
+            ui.label("画布已有手动分支配色，暂不支持覆盖。");
+        } else {
+            let current = page
+                .extra
+                .get("theme")
+                .and_then(|v| v.pointer("/map/properties/multi-line-colors"))
+                .and_then(Value::as_str);
+            for palette in mm_session::commands::PALETTES {
+                ui.horizontal(|ui| {
+                    let active = current == Some(palette.lines);
+                    let label = format!("分支·{}", palette.name);
+                    let mut clicked = ui.selectable_label(active, &label).clicked();
+                    for hex in palette.lines.split_whitespace() {
+                        clicked |= swatch(ui, &label, hex, active);
+                    }
+                    if clicked {
+                        pick = Some((
+                            "map.coloredBranch",
+                            json!({"sheet":sheet,"value":palette.id}),
+                        ));
+                    }
+                });
+            }
+            if ui
+                .selectable_label(current == Some("none"), "关闭彩虹分支")
+                .clicked()
+            {
+                pick = Some(("map.coloredBranch", json!({"sheet":sheet,"value":"none"})));
+            }
+        }
+        ui.separator();
         // 画布的结构就是中心主题的结构。
         let root = self.session.doc().sheets().get(sheet)?.root;
         let root_id = self.id_of(root)?;

@@ -50,10 +50,7 @@ pub(super) fn apply(
         .ok_or_else(|| CommandError::BadArgs(format!("未知配色方案 {palette_id}")))?;
 
     let owner = Owner::Sheet(index);
-    let existing = object_field(s, owner, "theme")?;
-    let mut theme = existing
-        .map(Value::Object)
-        .unwrap_or_else(mm_layout::builtin_theme);
+    let mut theme = load_theme(s, owner)?;
 
     paint(&mut theme, palette)?;
     let changed = set_field(s, owner, "theme", Some(theme))?;
@@ -91,4 +88,37 @@ fn paint(theme: &mut Value, p: &Palette) -> Result<(), CommandError> {
     put(theme, "mainTopic", "fo:color", p.ink)?;
     put(theme, "subTopic", "fo:color", p.ink)?;
     Ok(())
+}
+
+fn load_theme(s: &Session, owner: Owner) -> Result<Value, CommandError> {
+    Ok(object_field(s, owner, "theme")?
+        .map(Value::Object)
+        .unwrap_or_else(mm_layout::builtin_theme))
+}
+
+pub(super) fn colored_branch(s: &mut Session, args: &super::Args) -> Result<Value, CommandError> {
+    let idx = super::sheet(s, args)?;
+    let owner = Owner::Sheet(idx);
+    let name = super::text(args, "value").unwrap_or("");
+    let lines: &str = if name == "none" {
+        "none"
+    } else {
+        PALETTES
+            .iter()
+            .find(|p| p.id == name)
+            .ok_or_else(|| CommandError::BadArgs(format!("未知分支配色 {name}")))?
+            .lines
+    };
+    if super::fields::field(s, owner, "style")
+        .and_then(|v| v.pointer("/properties/multi-line-colors"))
+        .is_some()
+    {
+        return Err(CommandError::BadArgs(
+            "画布已有手动分支配色，暂不支持覆盖".to_string(),
+        ));
+    }
+    let mut t = load_theme(s, owner)?;
+    put(&mut t, "map", "multi-line-colors", lines)?;
+    let changed = set_field(s, owner, "theme", Some(t))?;
+    Ok(json!({"changed": changed, "sheetIndex": idx}))
 }

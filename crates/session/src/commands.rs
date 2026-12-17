@@ -1660,6 +1660,20 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_fields::topic_count,
     },
     CommandSpec {
+        id: "map.coloredBranch",
+        title: "开关彩虹分支或切换线色组，保留背景和主题样式。画布已有手动分支色覆盖时拒绝",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req(
+                "value",
+                ParamKind::Text,
+                "none 关闭，bay 海湾、mist 松雾或 clay 陶土开启并按组轮换",
+            ),
+        ],
+        run: palette::colored_branch,
+    },
+    CommandSpec {
         id: "map.background",
         title: "设置画布背景色，或应用一整套背景、主题和分支配色",
         effect: Effect::Edit,

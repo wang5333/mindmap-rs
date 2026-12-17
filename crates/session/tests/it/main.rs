@@ -1902,3 +1902,60 @@ fn readonly_palette_panel_allows_preview_only() {
     ));
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn colored_branch_preserves_other_real_theme_properties() {
+    let mut s = summary_sample();
+    let before = sheet_field(&s, 0, "theme").unwrap();
+    let mut expected = before.clone();
+    expected["map"]["properties"]["multi-line-colors"] = json!("none");
+    ok(&mut s, "map.coloredBranch", json!({"value":"none"}));
+    assert_eq!(sheet_field(&s, 0, "theme"), Some(expected));
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(sheet_field(&s, 0, "theme"), Some(before));
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn colored_branch_protects_manual_colors_and_refuses_bad_sheets() {
+    let mut s = from_content(
+        r##"[{"id":"s","rootTopic":{"id":"r","title":"根"},"style":{"properties":{"multi-line-colors":"#303030 #FFEEFF"}}}]"##,
+    );
+    let before = s.doc().sheets()[0].extra.clone();
+    for args in [
+        json!({"value":"none"}),
+        json!({"value":"clay"}),
+        json!({"sheet":1,"value":"bay"}),
+    ] {
+        assert!(run(&mut s, "map.coloredBranch", args).is_err());
+    }
+    assert_eq!(s.doc().sheets()[0].extra, before);
+    assert!(!s.can_undo() && !s.is_dirty());
+}
+
+#[test]
+fn colored_branch_toggle() {
+    let mut s = Session::blank();
+    let before: Option<Value> = sheet_field(&s, 0, "theme");
+
+    // 应用调色板 "mist"
+    ok(&mut s, "map.coloredBranch", json!({"value": "mist"}));
+    let t = sheet_field(&s, 0, "theme").unwrap();
+    assert_eq!(
+        t["map"]["properties"]["multi-line-colors"],
+        "#2c8558 #537831 #207779 #97732a"
+    );
+
+    // 用 "none" 关闭
+    ok(&mut s, "map.coloredBranch", json!({"value": "none"}));
+    let t = sheet_field(&s, 0, "theme").unwrap();
+    assert_eq!(t["map"]["properties"]["multi-line-colors"], "none");
+
+    // 非法值 "zzz" 应报错
+    assert!(run(&mut s, "map.coloredBranch", json!({"value": "zzz"})).is_err());
+
+    // 两次撤销回到初始状态
+    ok(&mut s, "edit.undo", json!({}));
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(sheet_field(&s, 0, "theme"), before);
+}
