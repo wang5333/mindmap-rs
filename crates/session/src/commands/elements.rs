@@ -368,7 +368,7 @@ pub(super) fn remove_labels(session: &mut Session, args: &Args) -> Result<Value,
 // ---- 笔记 ----
 
 /// 带格式的笔记写法（docs/format/02 §10）。本软件只会写纯文本。
-const RICH_NOTES: [&str; 3] = ["realHTML", "ops", "html"];
+pub(super) const RICH_NOTES: [&str; 3] = ["realHTML", "ops", "html"];
 
 /// 把笔记内容设为纯文本。笔记里有带格式的内容时，原版显示优先用它，只改纯文本
 /// 不会生效，所以要明确同意丢掉格式（discardFormatting）才去掉这些内容。

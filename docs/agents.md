@@ -40,6 +40,21 @@ claude mcp add mindmap -- /绝对路径/mm mcp --attach
 
 不支持 MCP 的 Agent 可以直接用命令行：`mm commands --json` 查命令，`mm run <文件> -c '<命令> <JSON 参数>' --save` 执行。
 
+## 查找与替换
+
+用 `doc.search` 预览，给 `edit.findReplace` 传入相同条件和替换文字。下面的例子把所有画布中标题和笔记里的“周一”换成“周二”，结果另存为副本。
+
+```bash
+mm run 计划.xmind -c 'doc.search {"text":"周一","includeNotes":true,"occurrence":0}'
+mm run 计划.xmind -c 'edit.findReplace {"text":"周一","includeNotes":true,"replacement":"周二","all":true}' --out 计划副本.xmind
+```
+
+- 默认查找标题，不区分大小写。用 `caseSensitive: true` 区分大小写，`exact: true` 要求整个标题或整条笔记匹配。按字面匹配，替换文字可以为空。
+- `occurrence` 从 0 起，按画布和大纲顺序逐处计数，每个主题先查标题再查笔记。查询时传入它可得到总数 `count` 和单处预览 `match`。不传则仍按主题返回列表。
+- 替换时不传序号只替换第一处。单次替换后可从 `nextOccurrence` 继续查找。用 `all: true` 一次替换所有不重叠的匹配，不能同时传序号。返回的 `replaced` 是实际改动处数。一次命令可以一步撤销。
+- 勾选“包含笔记”或传 `includeNotes: true` 时只搜笔记的纯文本。按位置查找和替换时，`skippedNotes` 表示缺少纯文本而跳过的笔记数。需要改写带格式的标题或笔记时，或改写后的字段总量超过 64 MiB 时，整次替换会被拒绝。
+- 以上匹配规则是本项目约定，未经原版实机核对。
+
 ## 连到窗口是怎么回事
 
 窗口启动时在本机回环地址（127.0.0.1）开一个端口，把端口号和随机口令写进只有当前用户能读的文件：

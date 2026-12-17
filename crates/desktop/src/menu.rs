@@ -102,7 +102,7 @@ impl Action {
             Action::AddSheet => "sheet.add",
             Action::RemoveSheet(_) => "sheet.remove",
             Action::RenameSheet(_) => "sheet.rename",
-            Action::Find => "doc.search",
+            Action::Find => "edit.findReplace",
             Action::SwitchSheet(_)
             | Action::ZoomIn
             | Action::ZoomOut
@@ -232,7 +232,7 @@ impl App {
                         false,
                     ),
                     MenuItem::Separator,
-                    entry("查找…", Action::Find, key(CMD, Key::F), true, true),
+                    entry("查找与替换…", Action::Find, key(CMD, Key::F), true, true),
                 ],
             },
             Menu {

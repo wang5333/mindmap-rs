@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod elements;
+mod find_replace;
 mod sheet_fields;
 mod structure;
 mod style;

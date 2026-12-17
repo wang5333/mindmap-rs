@@ -12,6 +12,8 @@ mod menu;
 #[cfg(target_os = "macos")]
 pub mod native_menu;
 mod panel;
+mod search;
+use search::Search;
 
 use eframe::egui;
 use mm_format_xmind::Access;
@@ -92,13 +94,6 @@ enum Pending {
 struct Rename {
     sheet: usize,
     text: String,
-    focus: bool,
-}
-
-struct Search {
-    text: String,
-    hits: Vec<(String, String)>,
-    current: usize,
     focus: bool,
 }
 
@@ -560,13 +555,7 @@ impl App {
             Action::ToggleOutline => self.show_outline = !self.show_outline,
             Action::TogglePanel => self.show_panel = !self.show_panel,
             Action::Find => {
-                let text = self.search.take().map(|s| s.text).unwrap_or_default();
-                self.search = Some(Search {
-                    text,
-                    hits: Vec::new(),
-                    current: 0,
-                    focus: true,
-                });
+                self.search.get_or_insert_default().focus = true;
             }
             Action::Quit => self.guarded(Pending::Quit),
         }
@@ -790,6 +779,7 @@ impl App {
             // 换了文档：之前的选中项、编辑框、视图都不再适用。
             self.epoch += 1;
             self.layout_stamp = None;
+            self.search = None;
             self.selected = None;
             self.editing = None;
             self.sheet = 0;
@@ -1061,83 +1051,6 @@ impl App {
         });
         if let Some(action) = chosen {
             self.perform(action);
-        }
-    }
-
-    fn search_bar(&mut self, ui: &mut egui::Ui) {
-        let Some(mut search) = self.search.take() else {
-            return;
-        };
-        let mut keep = true;
-        let mut jump = false;
-        ui.horizontal(|ui| {
-            ui.label("查找");
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut search.text)
-                    .desired_width(240.0)
-                    .hint_text("输入要找的文字"),
-            );
-            if search.focus {
-                field.request_focus();
-                search.focus = false;
-            }
-            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if field.changed() {
-                search.hits.clear();
-                search.current = 0;
-            }
-            if entered || ui.button("下一个").clicked() {
-                jump = true;
-                field.request_focus();
-            }
-            if !search.hits.is_empty() {
-                ui.label(format!("{} / {}", search.current + 1, search.hits.len()));
-            }
-            if ui.button("关闭").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                keep = false;
-            }
-        });
-        if jump && !search.text.is_empty() {
-            if search.hits.is_empty() {
-                let found = self.run("doc.search", json!({ "text": search.text, "limit": 1000 }));
-                search.hits = found
-                    .as_ref()
-                    .and_then(Value::as_array)
-                    .map(|rows| {
-                        rows.iter()
-                            .filter_map(|row| {
-                                Some((
-                                    row.get("id")?.as_str()?.to_string(),
-                                    row.get("sheet")?.as_str()?.to_string(),
-                                ))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                search.current = 0;
-            } else {
-                search.current = (search.current + 1) % search.hits.len();
-            }
-            match search.hits.get(search.current).cloned() {
-                Some((topic, sheet)) => {
-                    if let Some(index) = self
-                        .session
-                        .doc()
-                        .sheets()
-                        .iter()
-                        .position(|s| s.id == sheet)
-                    {
-                        self.switch_sheet(index);
-                    }
-                    self.center_root = false;
-                    self.reveal = Some(topic.clone());
-                    self.selected = Some(topic);
-                }
-                None => self.status = Some(format!("没有找到「{}」", search.text)),
-            }
-        }
-        if keep {
-            self.search = Some(search);
         }
     }
 

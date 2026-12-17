@@ -814,3 +814,58 @@ fn a_file_handed_over_by_the_system_is_opened_with_file_open() {
     assert_eq!(harness.state().session().path(), Some(sample.as_path()));
     assert_eq!(harness.state().window_title(), "重构路线.xmind");
 }
+
+#[test]
+fn find_replace_selects_an_occurrence_and_undoes_replace_all_in_one_step() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    press_with(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "a");
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "A").as_str()));
+    h.get_by_label("下一个").click();
+    h.run();
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "A1").as_str()));
+    h.get_by_label("换成").click();
+    h.run();
+    type_text(&mut h, "乙");
+    h.get_by_label("替换").click();
+    h.run();
+    assert_eq!(titles(&h), ["中心主题", "A", "乙1", "B"]);
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    h.get_by_label("全部替换").click();
+    h.run();
+    assert_eq!(titles(&h), ["中心主题", "乙", "乙1", "B"]);
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert_eq!(titles(&h), ["中心主题", "A", "A1", "B"]);
+}
+
+#[test]
+fn find_replace_advances_past_inserted_matches_and_invalidates_stale_hits() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a1 = id_by_title(&h, "A1");
+    press_with(&mut h, Modifiers::COMMAND, Key::F);
+    type_text(&mut h, "A");
+    press(&mut h, Key::Enter);
+    h.get_by_label("换成").click();
+    h.run();
+    type_text(&mut h, "AA");
+    h.get_by_label("替换").click();
+    h.run();
+    assert_eq!(titles(&h), ["中心主题", "AA", "A1", "B"]);
+    assert_eq!(h.state().selected(), Some(a1.as_str()));
+    // 撤销后结果序号已变，不能再按旧序号执行单次替换。
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    h.get_by_label("替换").click();
+    h.run();
+    assert_eq!(titles(&h), ["中心主题", "A", "A1", "B"]);
+    h.get_by_label("精确匹配").click();
+    h.run();
+    h.get_by_label("全部替换").click();
+    h.run();
+    assert_eq!(titles(&h), ["中心主题", "AA", "A1", "B"]);
+}

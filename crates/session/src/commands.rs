@@ -6,6 +6,7 @@
 
 mod elements;
 mod fields;
+mod find_replace;
 mod sheet_fields;
 mod structure;
 mod style;
@@ -166,6 +167,18 @@ const fn opt(name: &'static str, kind: ParamKind, doc: &'static str) -> ParamSpe
 }
 
 const TOPIC: ParamSpec = req("topic", ParamKind::Topic, "主题 ID");
+const SEARCH_TEXT: ParamSpec = req(
+    "text",
+    ParamKind::Text,
+    "按字面查找的文字，默认不区分大小写",
+);
+const MATCH_CASE: ParamSpec = opt("caseSensitive", ParamKind::Bool, "区分大小写");
+const EXACT: ParamSpec = opt("exact", ParamKind::Bool, "只匹配整个标题或整条笔记");
+const NOTES: ParamSpec = opt(
+    "includeNotes",
+    ParamKind::Bool,
+    "同时搜索笔记的纯文本，默认只搜标题。按位置查找和替换时 skippedNotes 表示没有纯文本的笔记数",
+);
 const SHEET: ParamSpec = opt("sheet", ParamKind::Sheet, "画布 ID 或序号，默认第一张");
 const DISCARD: ParamSpec = opt("discardChanges", ParamKind::Bool, "放弃未保存的修改");
 const DISCARD_FORMAT: ParamSpec = opt(
@@ -270,6 +283,33 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::History,
         params: &[],
         run: edit_redo,
+    },
+    CommandSpec {
+        id: "edit.findReplace",
+        title: "按画布和大纲顺序替换文字，返回命中次数 count 和实际替换次数 replaced。匹配到受保护的富文本时整批拒绝",
+        effect: Effect::Edit,
+        params: &[
+            SEARCH_TEXT,
+            req(
+                "replacement",
+                ParamKind::Text,
+                "替换成的文字，可为空。查找文字不能为空",
+            ),
+            MATCH_CASE,
+            EXACT,
+            NOTES,
+            opt(
+                "occurrence",
+                ParamKind::Index,
+                "替换第几处，从 0 开始，默认第一处。可先用相同条件的 doc.search 定位。返回的 nextOccurrence 从插入文字末尾继续，超出范围时可回到 0",
+            ),
+            opt(
+                "all",
+                ParamKind::Bool,
+                "替换全部不重叠的匹配，一步撤销。不能同时指定 occurrence",
+            ),
+        ],
+        run: find_replace::replace,
     },
     CommandSpec {
         id: "topic.addChild",
@@ -1075,10 +1115,18 @@ static REGISTRY: &[CommandSpec] = &[
         title: "查找",
         effect: Effect::Query,
         params: &[
-            req("text", ParamKind::Text, "要找的文字，不区分大小写"),
-            opt("limit", ParamKind::Index, "最多返回多少条，默认 100"),
+            SEARCH_TEXT,
+            MATCH_CASE,
+            EXACT,
+            NOTES,
+            opt("limit", ParamKind::Index, "最多返回多少个主题，默认 100"),
+            opt(
+                "occurrence",
+                ParamKind::Index,
+                "改为按出现位置查找，从 0 开始。返回总数 count 和指定的 match，按画布和大纲顺序，先标题后笔记。不能同时给 limit",
+            ),
         ],
-        run: doc_search,
+        run: find_replace::search,
     },
     CommandSpec {
         id: "topic.get",
@@ -1468,25 +1516,6 @@ fn doc_outline(session: &mut Session, args: &Args) -> Result<Value, CommandError
         }
     }
     Ok(Value::Array(rows))
-}
-
-fn doc_search(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let doc = session.doc();
-    let needle = text(args, "text").unwrap_or_default().to_lowercase();
-    let limit = index(args, "limit").unwrap_or(100);
-    let mut hits = Vec::new();
-    'sheets: for sheet in doc.sheets() {
-        for key in doc.walk(sheet.root) {
-            let Some(node) = doc.topic(key) else { continue };
-            if node.title_str().to_lowercase().contains(&needle) {
-                if hits.len() >= limit {
-                    break 'sheets;
-                }
-                hits.push(json!({ "id": node.id, "title": node.title, "sheet": sheet.id }));
-            }
-        }
-    }
-    Ok(Value::Array(hits))
 }
 
 fn topic_get(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
