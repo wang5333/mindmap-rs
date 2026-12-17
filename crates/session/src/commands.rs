@@ -989,7 +989,21 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[
             TOPIC,
-            req("parent", ParamKind::Topic, "新的父主题 ID"),
+            opt(
+                "parent",
+                ParamKind::Topic,
+                "调整父级或顺序时必填。自由主题同时指定 dx 和 dy，不传 parent、before、after 或 index",
+            ),
+            opt(
+                "dx",
+                ParamKind::Number,
+                "画布直属自由主题水平位移，文档坐标，向右为正",
+            ),
+            opt(
+                "dy",
+                ParamKind::Number,
+                "画布直属自由主题垂直位移，文档坐标，向下为正",
+            ),
             opt("before", ParamKind::Topic, "放在这个同级主题之前"),
             opt("after", ParamKind::Topic, "放在这个同级主题之后"),
             opt(
@@ -1996,6 +2010,17 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "topic.smartGuideline",
+        title: "当前标签页拖动主题时显示对齐提示，省略 enabled 则切换，不自动吸附",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s: &mut Session, args: &Args| -> Result<Value, CommandError> {
+            let enabled = flag(args, "enabled").unwrap_or(!s.view.smart_guideline);
+            s.view.smart_guideline = enabled;
+            Ok(json!({"enabled": enabled}))
+        },
+    },
+    CommandSpec {
         id: "map.overview",
         title: "显示或隐藏当前标签页的画布概览，省略 enabled 则切换。导图中可点击定位、拖动视口",
         effect: Effect::View,
@@ -2371,6 +2396,20 @@ fn topic_delete(session: &mut Session, args: &Args) -> Result<Value, CommandErro
 }
 
 fn topic_move(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    if args.contains_key("dx") || args.contains_key("dy") {
+        let has_dx = args.contains_key("dx");
+        let has_dy = args.contains_key("dy");
+        let has_exclusive = ["parent", "before", "after", "index"]
+            .iter()
+            .any(|k| args.contains_key(*k));
+        if !(has_dx && has_dy) || has_exclusive {
+            return Err(CommandError::BadArgs(
+                "移动自由主题 需要同时提供 dx 和 dy，且不能含 parent/before/after/index".into(),
+            ));
+        }
+        return topic_edit::move_floating(session, args);
+    }
+
     let key = required_topic(session, args, "topic")?;
     let parent = required_topic(session, args, "parent")?;
     let before = topic(session, args, "before")?;
@@ -2512,6 +2551,7 @@ fn doc_stats(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
         "navigation": session.view.navigation,
         "outliner":session.view.outliner,
         "overview":session.view.overview,
+        "smartGuideline":session.view.smart_guideline,
         "appearance":session.appearance(),
     "floatingToolbar":session.floating_toolbar_mode(),
         "defaultZoom":session.default_zoom(),

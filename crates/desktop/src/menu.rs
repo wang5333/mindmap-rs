@@ -136,6 +136,7 @@ impl Action {
             Action::ToolbarStyle(_) => "view.toolbarStyle",
             Action::ToggleBeginner => "view.beginnerMode",
             Action::ToggleAddTopicButton => "pref.addTopicButton",
+            Action::ToggleGuideline => "topic.smartGuideline",
             Action::ToggleOverview => "map.overview",
             Action::ToggleTabBar => "view.tabBar",
             Action::ToggleSheetBar => "view.sheetBar",
@@ -642,6 +643,13 @@ impl App {
                     entry(
                         "显示或隐藏添加主题按钮",
                         Action::ToggleAddTopicButton,
+                        None,
+                        true,
+                        true,
+                    ),
+                    entry(
+                        "显示或隐藏智能辅助线",
+                        Action::ToggleGuideline,
                         None,
                         true,
                         true,

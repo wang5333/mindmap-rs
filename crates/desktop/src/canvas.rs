@@ -61,8 +61,14 @@ enum Drop {
 
 pub(crate) enum Drag {
     Pan,
-    BoxSelect { origin: Pos2 },
-    Topic { node: usize, moved: bool },
+    BoxSelect {
+        origin: Pos2,
+    },
+    Topic {
+        node: usize,
+        key: mm_model::TopicKey,
+        origin: Vec2,
+    },
 }
 
 /// 按布局给的图元画一个标记。`origin` 是方格的左上角，`cell` 是它的边长。
@@ -245,12 +251,23 @@ impl App {
             } else {
                 self.commit_edit();
                 self.drag = Some(match node {
-                    Some(node) if node > 0 && editable => Drag::Topic { node, moved: false },
+                    Some(node)
+                        if node > 0
+                            && editable
+                            && response.drag_started_by(egui::PointerButton::Primary) =>
+                    {
+                        Drag::Topic {
+                            node,
+                            key: layout.nodes[node].topic,
+                            origin: (pos - center - view.pan) / view.zoom,
+                        }
+                    }
                     _ => Drag::Pan,
                 });
             }
         }
         let mut drop = None;
+        let mut preview = None;
         let mut marquee = None;
         match &mut self.drag {
             Some(Drag::BoxSelect { origin }) => {
@@ -259,19 +276,35 @@ impl App {
                     .map(|p| Rect::from_two_pos(*origin, area.clamp(p)));
             }
             Some(Drag::Pan) => self.view.pan += response.drag_delta(),
-            Some(Drag::Topic { node, moved }) => {
-                *moved |= response.drag_delta().length() > 0.0;
-                if *moved && let Some(pos) = pointer {
-                    drop = drop_target(&layout, view, center, pos, *node);
+            Some(Drag::Topic { node, key, origin }) => {
+                if let Some(pos) = pointer
+                    && let Some(source) = layout.nodes.get(*node).filter(|n| n.topic == *key)
+                {
+                    let delta = (pos - center - self.view.pan) / self.view.zoom - *origin;
+                    // 先序布局中除了中心主题，只有自由分支的根没有连向父级的线。
+                    let floating = source.parent.is_none();
+                    if !floating {
+                        drop = drop_target(&layout, self.view, center, pos, *node);
+                    }
+                    preview = Some((*node, delta, floating));
                 }
             }
             None => {}
         }
-        if response.drag_stopped()
-            && let Some(Drag::Topic { node, .. }) = self.drag.take()
-            && let Some(target) = drop.take()
+        if response.drag_stopped_by(egui::PointerButton::Primary)
+            && let Some((node, delta, floating)) = preview.take()
         {
-            self.move_topic(&layout, node, target);
+            if floating && let Some(id) = self.id_of(layout.nodes[node].topic) {
+                if self
+                    .run("topic.move", json!({"topic":id,"dx":delta.x,"dy":delta.y}))
+                    .is_some()
+                {
+                    self.select_one(Some(id));
+                    ui.ctx().request_repaint();
+                }
+            } else if let Some(target) = drop.take() {
+                self.move_topic(&layout, node, target);
+            }
         }
         if !response.dragged() {
             self.drag = None;
@@ -360,6 +393,30 @@ impl App {
         });
 
         self.paint(ui, &painter, &layout, area, drop);
+        if let Some((idx, delta, floating)) = preview {
+            let source = &layout.nodes[idx];
+            let moving = self
+                .view
+                .to_screen(center, source.rect)
+                .translate(delta * self.view.zoom);
+            if floating {
+                painter.rect_stroke(moving, 4.0, Stroke::new(1.5, SELECTION), StrokeKind::Inside);
+            }
+            if self.session.view().smart_guideline {
+                // 先序排列，排除随拖动一起移动的整棵子树。
+                let rest = layout.nodes[idx + 1..]
+                    .iter()
+                    .skip_while(|n| n.depth > source.depth);
+                let targets = layout.nodes[..idx]
+                    .iter()
+                    .chain(rest)
+                    .map(|n| self.view.to_screen(center, n.rect))
+                    .filter(|r| area.intersects(*r));
+                for line in guide_lines(moving, targets) {
+                    painter.line_segment(line, Stroke::new(1.0, Color32::from_rgb(212, 57, 145)));
+                }
+            }
+        }
         if let Some(rect) = marquee {
             painter.rect(
                 rect,
@@ -1013,4 +1070,109 @@ fn drop_target(
     } else {
         Drop::Child(target)
     })
+}
+
+fn guide_lines(moving: Rect, targets: impl Iterator<Item = Rect>) -> Vec<[Pos2; 2]> {
+    let mut best = [None; 2];
+    let mut distance = [f32::INFINITY; 2];
+    for t in targets {
+        for (axis, pairs) in [
+            [
+                (moving.center().x, t.center().x),
+                (moving.left(), t.left()),
+                (moving.right(), t.right()),
+            ],
+            [
+                (moving.center().y, t.center().y),
+                (moving.top(), t.top()),
+                (moving.bottom(), t.bottom()),
+            ],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (me, other) in pairs {
+                let d = (me - other).abs();
+                if d <= 4.0 && d < distance[axis] {
+                    let span = moving.union(t);
+                    distance[axis] = d;
+                    best[axis] = Some(if axis == 0 {
+                        [
+                            Pos2::new(other, span.top()),
+                            Pos2::new(other, span.bottom()),
+                        ]
+                    } else {
+                        [
+                            Pos2::new(span.left(), other),
+                            Pos2::new(span.right(), other),
+                        ]
+                    });
+                }
+            }
+        }
+    }
+    best.into_iter().flatten().collect()
+}
+
+#[cfg(test)]
+mod guideline_tests {
+    use super::*;
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+        Rect {
+            min: Pos2 { x: x0, y: y0 },
+            max: Pos2 { x: x1, y: y1 },
+        }
+    }
+
+    #[test]
+    fn no_targets_no_lines() {
+        let m = rect(10.0, 10.0, 50.0, 50.0);
+        let lines = guide_lines(m, std::iter::empty());
+        assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn vertical_alignment() {
+        let m = rect(100.0, 50.0, 140.0, 90.0);
+        let t = rect(100.0, 200.0, 160.0, 240.0);
+        let lines = guide_lines(m, [t].into_iter());
+        assert_eq!(lines.len(), 1);
+        assert!((lines[0][0].x - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn horizontal_alignment() {
+        let m = rect(50.0, 100.0, 90.0, 140.0);
+        let t = rect(200.0, 100.0, 240.0, 160.0);
+        let lines = guide_lines(m, [t].into_iter());
+        assert_eq!(lines.len(), 1);
+        assert!((lines[0][0].y - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn both_axes_two_lines() {
+        let m = rect(100.0, 100.0, 140.0, 140.0);
+        let t = rect(100.0, 200.0, 160.0, 240.0);
+        let other = rect(300.0, 103.0, 380.0, 175.0);
+        let lines = guide_lines(m, [t, other].into_iter());
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn beyond_threshold_no_line() {
+        let m = rect(100.0, 50.0, 140.0, 90.0);
+        let t = rect(110.0, 200.0, 160.0, 240.0);
+        let lines = guide_lines(m, [t].into_iter());
+        assert!(lines.is_empty());
+    }
+
+    #[test]
+    fn center_alignment() {
+        let m = rect(100.0, 50.0, 140.0, 90.0);
+        let t = rect(80.0, 200.0, 160.0, 240.0);
+        let lines = guide_lines(m, [t].into_iter());
+        assert_eq!(lines.len(), 1);
+        assert!((lines[0][0].x - 120.0).abs() < 0.01);
+    }
 }

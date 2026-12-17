@@ -102,6 +102,7 @@ pub enum Action {
     ToggleBeginner,
     ToggleAddTopicButton,
     ToggleOverview,
+    ToggleGuideline,
     ToggleTabBar,
     ToggleSheetBar,
     Minimize,
@@ -1244,6 +1245,9 @@ impl App {
             }
             Action::ToggleAddTopicButton => {
                 self.run("pref.addTopicButton", json!({}));
+            }
+            Action::ToggleGuideline => {
+                self.run("topic.smartGuideline", json!({}));
             }
             Action::ToggleOverview => {
                 self.run("map.overview", json!({}));

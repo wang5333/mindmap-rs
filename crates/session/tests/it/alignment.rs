@@ -287,3 +287,62 @@ fn distribute_v_rolls_back_out_of_range() {
     assert!(s.doc().content_eq(&before));
     assert!(!s.can_undo());
 }
+
+#[test]
+fn test_smart_guideline_and_move_floating() {
+    let mut s = session_with_three();
+    let c = s.doc().find("c").unwrap();
+
+    // 无参切换：默认开 -> 关，不脏不入栈
+    assert_eq!(
+        ok(&mut s, "topic.smartGuideline", json!({}))["enabled"],
+        false
+    );
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+    ok(&mut s, "topic.smartGuideline", json!({}));
+    assert!(!s.is_dirty());
+
+    assert!(s.view().smart_guideline);
+    // 普通主题拒绝
+    let m = "m";
+    let r = run(
+        &mut s,
+        "topic.move",
+        json!({"topic": m, "dx": 10, "dy": 20}),
+    );
+    assert!(r.is_err());
+
+    for args in [
+        json!({"topic":"c","dx":2}),
+        json!({"topic":"c","parent":"r","dx":2,"dy":4}),
+        json!({"topic":"c","dy":4,"dx":0,"index":1}),
+    ] {
+        assert!(run(&mut s, "topic.move", args).is_err());
+    }
+    assert!(!s.can_undo());
+    // 小数位移保留
+    ok(
+        &mut s,
+        "topic.move",
+        json!({"topic": "c", "dx": 10.5, "dy": -20.3}),
+    );
+    let pos = &s.doc().topic(c).unwrap().extra["position"];
+    assert!((pos["x"].as_f64().unwrap() - 290.5).abs() < 1e-9);
+    assert!((pos["y"].as_f64().unwrap() - 159.7).abs() < 1e-9);
+
+    assert_eq!(pos["z"], 99);
+    // 越界拒绝
+    let r = run(
+        &mut s,
+        "topic.move",
+        json!({"topic": "c", "dx": 1e7, "dy": 0}),
+    );
+    assert!(r.is_err());
+
+    // undo 恢复
+    ok(&mut s, "edit.undo", json!({}));
+    let pos = &s.doc().topic(c).unwrap().extra["position"];
+    assert!((pos["x"].as_f64().unwrap() - 280.0).abs() < 1e-9);
+    assert!((pos["y"].as_f64().unwrap() - 180.0).abs() < 1e-9);
+}

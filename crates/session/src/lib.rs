@@ -36,6 +36,7 @@ pub struct ViewState {
     pub status_bar: bool,
     pub beginner_mode: bool,
     pub overview: bool,
+    pub smart_guideline: bool,
     pub sheet_bar: bool,
 }
 impl Default for ViewState {
@@ -50,6 +51,7 @@ impl Default for ViewState {
             status_bar: true,
             beginner_mode: false,
             overview: false,
+            smart_guideline: true,
             sheet_bar: true,
         }
     }

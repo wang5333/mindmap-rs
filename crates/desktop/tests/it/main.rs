@@ -4008,3 +4008,98 @@ fn test_distribute_h() {
 fn test_distribute_v() {
     check_window_distribution(Action::DistributeV, |r| r.y, |r| r.bottom());
 }
+
+#[test]
+fn test_desktop_floating_drag() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ZoomIn);
+    h.run();
+
+    h.state_mut()
+        .run_for_agent(
+            "topic.addFloating",
+            serde_json::json!({"x": -120, "y": -100, "title": "甲"})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+
+    h.run();
+    let blank = center_of(&h, "中心主题") + egui::vec2(140.0, 150.0);
+    drag_canvas(
+        &mut h,
+        blank,
+        blank + egui::vec2(25.0, 15.0),
+        Modifiers::NONE,
+    );
+    assert!(h.state().view().zoom > 1.0);
+    assert_ne!(h.state().view().pan, egui::Vec2::ZERO);
+    let before = center_of(&h, "甲");
+    let from = Pos2::new(before.x + 5.0, before.y + 5.0);
+    let to = Pos2::new(before.x + 55.0, before.y + 45.0);
+    drag_canvas(&mut h, from, to, Modifiers::NONE);
+
+    let after = center_of(&h, "甲");
+    assert!((after.x - before.x - 50.0).abs() < 2.0);
+    assert!((after.y - before.y - 40.0).abs() < 2.0);
+
+    h.state_mut().perform(Action::Undo);
+    h.run();
+
+    let restored = center_of(&h, "甲");
+    assert!((restored.x - before.x).abs() < 1.0);
+    assert!((restored.y - before.y).abs() < 1.0);
+}
+
+#[test]
+fn smart_guideline_floating_drag() {
+    let mut h = harness();
+    h.state_mut()
+        .run_for_agent(
+            "topic.addFloating",
+            serde_json::json!({"x": -120, "y": -100, "title": "甲"})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    h.run();
+
+    let center = center_of(&h, "中心主题");
+    let float = center_of(&h, "甲");
+
+    // 只检查贯穿两个主题的竖线
+    h.hover_at(float);
+    h.run();
+    let has_line = |h: &Harness<'_, App>| {
+        h.output().shapes.iter().any(|e| {
+            matches!(&e.shape,
+                egui::Shape::LineSegment { points, .. }
+                if (points[0].x - center.x).abs() < 0.5
+                    && (points[1].x - center.x).abs() < 0.5
+                    && points[0].y <= center.y-140.0 && points[1].y >= center.y
+            )
+        })
+    };
+
+    let target = egui::pos2(center.x + 2.0, center.y - 140.0);
+    for enabled in [true, false] {
+        h.hover_at(float);
+        h.run();
+        assert!(!has_line(&h));
+        pointer(&mut h, float, true);
+        h.run();
+        h.hover_at(target);
+        h.run();
+        assert_eq!(has_line(&h), enabled);
+        assert_eq!(center_of(&h, "甲"), float);
+        pointer(&mut h, target, false);
+        h.run();
+        assert!(!has_line(&h));
+        assert!(center_of(&h, "甲").distance(target) < 0.5);
+        h.state_mut().perform(Action::Undo);
+        h.run();
+        assert_eq!(center_of(&h, "甲"), float);
+        h.state_mut().perform(Action::ToggleGuideline);
+        h.run();
+    }
+}

@@ -445,3 +445,42 @@ pub(super) fn add_floating(session: &mut Session, args: &Args) -> Result<Value, 
 
     Ok(json!({ "id": id_of(session, topic) }))
 }
+
+pub(super) fn move_floating(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let page = session
+        .doc()
+        .sheet_of(key)
+        .ok_or_else(|| CommandError::BadArgs("找不到画布".into()))?;
+    let root = session.doc().sheets()[page].root;
+    let topic = session
+        .doc()
+        .topic(key)
+        .ok_or_else(|| CommandError::BadArgs("找不到主题".into()))?;
+    if topic.parent() != Some(root) || !matches!(topic.slot(), Slot::Aux(k) if k == "detached") {
+        return Err(CommandError::BadArgs("只能移动画布直属的自由主题".into()));
+    }
+    let mut pos = topic
+        .extra
+        .get("position")
+        .cloned()
+        .ok_or_else(|| CommandError::BadArgs("自由主题缺少坐标".into()))?;
+    for (axis, delta) in [("x", "dx"), ("y", "dy")] {
+        let d = args
+            .get(delta)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| CommandError::BadArgs(format!("{delta} 需要数值")))?;
+        let old = pos[axis]
+            .as_f64()
+            .ok_or_else(|| CommandError::BadArgs(format!("{axis} 坐标无效")))?;
+        let new = old + d;
+        if old.abs() > 1e7 || new.abs() > 1e7 {
+            return Err(CommandError::BadArgs(format!("{axis} 坐标超出范围")));
+        }
+        if d != 0.0 {
+            pos[axis] = json!(new);
+        }
+    }
+    let changed = set_field(session, Owner::Topic(key), "position", Some(pos.clone()))?;
+    Ok(json!({ "changed": changed,"position":pos }))
+}
