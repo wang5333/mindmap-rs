@@ -43,6 +43,7 @@ fn code(key: egui::Key) -> Option<Code> {
         K::I => Code::KeyI,
         K::N => Code::KeyN,
         K::O => Code::KeyO,
+        K::R => Code::KeyR,
         K::S => Code::KeyS,
         K::U => Code::KeyU,
         K::Y => Code::KeyY,

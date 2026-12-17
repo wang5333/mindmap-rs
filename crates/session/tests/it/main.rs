@@ -821,3 +821,15 @@ fn every_edit_command_is_refused_on_a_read_only_file() {
     }
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn central_target_is_resolved_by_sheet_id_without_an_edit() {
+    let mut s = launch_plan();
+    let id = s.doc().sheets()[1].id.clone();
+    let before = s.doc().revision();
+    let result = ok(&mut s, "edit.goToCentral", json!({"sheet":id}));
+    assert_eq!(result["sheetIndex"], 1);
+    assert_eq!(result["rootTopic"], root(&mut s, 1));
+    assert!(run(&mut s, "edit.goToCentral", json!({"sheet":7})).is_err());
+    assert_eq!(s.doc().revision(), before);
+}

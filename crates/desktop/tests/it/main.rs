@@ -869,3 +869,28 @@ fn find_replace_advances_past_inserted_matches_and_invalidates_stale_hits() {
     h.run();
     assert_eq!(titles(&h), ["中心主题", "AA", "A1", "B"]);
 }
+
+#[test]
+fn central_shortcut_recenters_on_the_active_sheet_and_preserves_zoom() {
+    let mut h = harness();
+    h.state_mut().perform(Action::AddSheet);
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::ZoomIn);
+    h.run();
+    let zoom = h.state().view().zoom;
+    let root = root_id(&h);
+    let before = doc(&h).revision();
+    press_with(&mut h, Modifiers::COMMAND, Key::R);
+    assert_eq!(h.state().selected(), Some(root.as_str()));
+    assert_eq!(h.state().view().zoom, zoom);
+    assert_eq!(doc(&h).revision(), before);
+    let result = h
+        .state_mut()
+        .run_for_agent(
+            "edit.goToCentral",
+            serde_json::json!({"sheet":0}).as_object().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(h.state().sheet(), 0);
+    assert_eq!(h.state().selected(), result["rootTopic"].as_str());
+}

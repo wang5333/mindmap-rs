@@ -102,6 +102,7 @@ impl Action {
             Action::AddSheet => "sheet.add",
             Action::RemoveSheet(_) => "sheet.remove",
             Action::RenameSheet(_) => "sheet.rename",
+            Action::GoToCentral => "edit.goToCentral",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_)
             | Action::ZoomIn
@@ -232,6 +233,13 @@ impl App {
                         false,
                     ),
                     MenuItem::Separator,
+                    entry(
+                        "定位中心主题",
+                        Action::GoToCentral,
+                        key(CMD, Key::R),
+                        !self.session.doc().sheets().is_empty(),
+                        true,
+                    ),
                     entry("查找与替换…", Action::Find, key(CMD, Key::F), true, true),
                 ],
             },

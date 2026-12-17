@@ -292,6 +292,7 @@ impl App {
             let mut chosen = None;
             let has = self.selected.is_some();
             for (label, enabled, action) in [
+                ("定位中心主题", true, Action::GoToCentral),
                 ("插入子主题", editable, Action::AddChild),
                 (
                     "插入同级主题",

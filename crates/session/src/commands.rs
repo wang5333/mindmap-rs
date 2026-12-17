@@ -285,6 +285,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: edit_redo,
     },
     CommandSpec {
+        id: "edit.goToCentral",
+        title: "定位并选中画布的中心主题，返回 sheetIndex 和 rootTopic。连接窗口时默认当前画布",
+        effect: Effect::Query,
+        params: &[SHEET],
+        run: go_to_central,
+    },
+    CommandSpec {
         id: "edit.findReplace",
         title: "按画布和大纲顺序替换文字，返回命中次数 count 和实际替换次数 replaced。匹配到受保护的富文本时整批拒绝",
         effect: Effect::Edit,
@@ -1413,6 +1420,12 @@ fn topic_set_folded(session: &mut Session, args: &Args) -> Result<Value, Command
 }
 
 // ---- 画布 ----
+
+fn go_to_central(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let target = &session.doc().sheets()[index];
+    Ok(json!({"sheetIndex": index, "sheet": target.id, "rootTopic": id_of(session, target.root)}))
+}
 
 fn sheet_add(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let count = session.doc().sheets().len();
