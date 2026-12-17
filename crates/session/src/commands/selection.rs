@@ -24,6 +24,10 @@ fn anchor(s: &Session, args: &Args) -> Result<(usize, TopicKey), CommandError> {
 
 pub(super) fn descendants(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let (page, key) = anchor(s, args)?;
+    Ok(result(s, page, descendant_keys(s, key).into_iter()))
+}
+
+pub(super) fn descendant_keys(s: &Session, key: TopicKey) -> Vec<TopicKey> {
     let mut stack = vec![key];
     let mut keys = Vec::new();
     while let Some(k) = stack.pop() {
@@ -34,7 +38,7 @@ pub(super) fn descendants(s: &mut Session, args: &Args) -> Result<Value, Command
             stack.extend(topic.children().iter().rev().copied());
         }
     }
-    Ok(result(s, page, keys.into_iter()))
+    keys
 }
 
 pub(super) fn siblings(s: &mut Session, args: &Args) -> Result<Value, CommandError> {

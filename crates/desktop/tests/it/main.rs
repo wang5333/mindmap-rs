@@ -724,6 +724,7 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         "edit.pasteStyle",
         "style.updateSameLevel",
         "style.updateSameType",
+        "style.updateSubtopics",
         "edit.resetStyle",
         "view.toggleFoldAll",
         "sheet.add",
@@ -3460,6 +3461,37 @@ fn update_same_type_desktop() {
     assert!(
         !doc(&h)
             .topic(doc(&h).find(&b).unwrap())
+            .unwrap()
+            .extra
+            .contains_key("style")
+    );
+}
+
+#[test]
+fn update_subtopics_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.state_mut().perform(Action::Bold);
+    h.state_mut().perform(Action::UpdateSubtopics);
+    let a1 = id_by_title(&h, "A1");
+    let b = id_by_title(&h, "B");
+    let props =
+        doc(&h).topic(doc(&h).find(&a1).unwrap()).unwrap().extra["style"]["properties"].clone();
+    assert_eq!(props["fo:font-weight"], "bold");
+    assert!(
+        !doc(&h)
+            .topic(doc(&h).find(&b).unwrap())
+            .unwrap()
+            .extra
+            .contains_key("style")
+    );
+    h.state_mut().perform(Action::Undo);
+    assert!(
+        !doc(&h)
+            .topic(doc(&h).find(&a1).unwrap())
             .unwrap()
             .extra
             .contains_key("style")

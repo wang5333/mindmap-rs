@@ -667,3 +667,10 @@ pub(super) fn update_same_type(s: &mut Session, args: &Args) -> Result<Value, Co
     }
     apply_style(s, targets, clip)
 }
+
+pub(super) fn update_subtopics(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(s, args, "topic")?;
+    let clip = copyable(s, key)?;
+    let keys = super::selection::descendant_keys(s, key);
+    apply_style(s, keys, clip)
+}

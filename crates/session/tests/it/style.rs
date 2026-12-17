@@ -682,3 +682,92 @@ fn update_same_type_separates_main_topics_and_callouts() {
     );
     assert_eq!(props(&s, "A"), json!({"svg:fill":"#123456"}));
 }
+
+#[test]
+fn update_subtopics_session() {
+    let mut s = batch_doc(false);
+    ok(&mut s, "edit.copyStyle", json!({"topic":"b"}));
+    ok(
+        &mut s,
+        "style.fillColor",
+        json!({"topic":"B","value":"#123456"}),
+    );
+    let r = ok(&mut s, "style.updateSubtopics", json!({"topic":"B"}));
+    assert_eq!(r["changed"], 2);
+    let c = field(&s, "c", "style").unwrap();
+    assert_eq!(c["properties"]["svg:fill"], "#123456");
+    assert_eq!(c["properties"]["future"], true);
+    let d = field(&s, "d", "style").unwrap();
+    assert_eq!(d["properties"]["svg:fill"], "#123456");
+    assert_eq!(props(&s, "a")["fo:color"], "#112233");
+    assert!(field(&s, "e", "style").is_none());
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(
+        field(&s, "c", "style").unwrap()["properties"]
+            .get("svg:fill")
+            .is_none()
+    );
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(
+        field(&s, "c", "style").unwrap()["properties"]["svg:fill"],
+        "#123456"
+    );
+    ok(&mut s, "edit.pasteStyle", json!({"topic":"d"}));
+    assert!(field(&s, "d", "style").is_none());
+}
+
+#[test]
+fn update_subtopics_rollback() {
+    let mut s2 = batch_doc(true);
+    ok(&mut s2, "edit.copyStyle", json!({"topic":"r"}));
+    let res = run(&mut s2, "style.updateSubtopics", json!({"topic":"r"}));
+    assert!(res.is_err());
+    assert!(!s2.can_undo());
+    assert!(!s2.is_dirty());
+    assert_eq!(
+        field(&s2, "a", "style").unwrap()["properties"]["fo:color"],
+        "#112233"
+    );
+}
+
+#[test]
+fn update_subtopics_skips_auxiliary_branches_and_leaves() {
+    let mut s = batch_doc(false);
+    ok(
+        &mut s,
+        "style.fillColor",
+        json!({"topic":"r","value":"#123456"}),
+    );
+    assert_eq!(
+        ok(&mut s, "style.updateSubtopics", json!({"topic":"r"}))["changed"],
+        6
+    );
+    assert!(field(&s, "co", "style").is_none());
+    assert_eq!(props(&s, "a"), json!({"private":"x","svg:fill":"#123456"}));
+    assert_eq!(
+        ok(&mut s, "style.updateSubtopics", json!({"topic":"a"}))["changed"],
+        0
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(props(&s, "a")["fo:color"], "#112233");
+}
+
+#[test]
+fn batch_style_updates_reject_read_only_files_and_multiple_sources() {
+    let mut editable = batch_doc(false);
+    let mut locked = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    for command in [
+        "style.updateSameLevel",
+        "style.updateSameType",
+        "style.updateSubtopics",
+    ] {
+        assert!(run(&mut editable, command, json!({"topic":["a","b"]})).is_err());
+        assert_eq!(
+            run(&mut locked, command, json!({"topic":"a"}))
+                .unwrap_err()
+                .code(),
+            "read-only"
+        );
+    }
+    assert!(!editable.can_undo() && !locked.can_undo());
+}

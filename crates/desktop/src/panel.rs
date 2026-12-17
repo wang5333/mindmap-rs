@@ -456,11 +456,17 @@ impl App {
         if let Some(value) = choice(ui, "线样式", pattern.as_deref(), LINE_PATTERNS, DEFAULT) {
             set_value(&mut pick, &id, "style.branchPattern", value);
         }
-        if self.selection_count() == 1 && ui.button("更新样式至所有同级主题").clicked() {
-            pick = Some(("style.updateSameLevel", json!({"topic":id})));
-        }
-        if self.selection_count() == 1 && ui.button("更新样式至所有同类主题").clicked() {
-            pick = Some(("style.updateSameType", json!({"topic":id})));
+        if self.selection_count() == 1 {
+            ui.separator();
+            for (label, command) in [
+                ("更新样式至所有同级主题", "style.updateSameLevel"),
+                ("更新样式至所有同类主题", "style.updateSameType"),
+                ("更新样式至所有细分主题", "style.updateSubtopics"),
+            ] {
+                if ui.button(label).clicked() {
+                    pick = Some((command, json!({"topic":id})));
+                }
+            }
         }
         pick
     }

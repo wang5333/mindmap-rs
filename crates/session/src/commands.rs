@@ -1688,6 +1688,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: style::update_same_type,
     },
     CommandSpec {
+        id: "style.updateSubtopics",
+        title: "用单个源主题自身支持的样式替换该主题下各层普通子主题（不含附属分支）的对应属性，保留未知属性和快速样式，返回 changed 修改数",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: style::update_subtopics,
+    },
+    CommandSpec {
         id: "edit.resetStyle",
         title: "重设样式",
         effect: Effect::Edit,
