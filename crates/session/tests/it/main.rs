@@ -1022,3 +1022,12 @@ fn entering_outline_twice_preserves_mode_and_document() {
     assert!(s.view().outliner);
     assert!(!s.can_undo() && !s.is_dirty());
 }
+
+#[test]
+fn mind_map_restores_scale_after_outline() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.zoomScale", json!({"percent":150}));
+    ok(&mut s, "view.outliner", json!({}));
+    assert_eq!(ok(&mut s, "view.mindMap", json!({}))["zoom"], 1.5);
+    assert!(!s.view().outliner && !s.is_dirty());
+}

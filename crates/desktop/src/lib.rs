@@ -79,6 +79,7 @@ pub enum Action {
     ToggleTags,
     MapPanel,
     Outliner,
+    MindMap,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -385,6 +386,15 @@ impl App {
             {
                 self.view.fit_requested = false;
                 self.view.set_zoom(zoom as f32, None);
+            }
+            return Ok(result);
+        }
+        if id == "view.mindMap" {
+            self.session.sync_zoom(self.view.zoom);
+            let result = self.session.run(id, args)?;
+            if let Some(id) = self.selected.clone() {
+                self.center_root = false;
+                self.reveal = Some(id);
             }
             return Ok(result);
         }
@@ -695,6 +705,9 @@ impl App {
             }
             Action::Outliner => {
                 self.run("view.outliner", json!({}));
+            }
+            Action::MindMap => {
+                self.run("view.mindMap", json!({}));
             }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {

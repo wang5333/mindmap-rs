@@ -2,7 +2,6 @@
 use crate::{Action, App};
 use eframe::egui::{self, Key, Modifiers};
 use mm_model::TopicKey;
-use serde_json::json;
 
 impl App {
     fn outline_rows(&self) -> Vec<(TopicKey, usize)> {
@@ -40,7 +39,7 @@ impl App {
             ui.heading("大纲视图");
             if ui.button("返回画布").clicked() {
                 self.commit_edit();
-                self.run("view.outliner", json!({"enabled":false}));
+                self.perform(Action::MindMap);
             }
         });
         if let Some(edit) = self.editing.as_mut() {

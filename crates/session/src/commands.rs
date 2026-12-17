@@ -206,6 +206,16 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.mindMap",
+        title: "切换至导图视图，保持当前缩放",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            s.view.outliner = false;
+            Ok(json!({"outliner":false,"zoom":s.zoom}))
+        },
+    },
+    CommandSpec {
         id: "view.outliner",
         title: "进入大纲视图，传 enabled=false 可退出",
         effect: Effect::View,

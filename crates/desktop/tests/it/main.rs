@@ -1315,3 +1315,19 @@ fn outline_uses_tree_order_and_edits_title() {
     h.run();
     assert!(!h.state().session().view().outliner);
 }
+
+#[test]
+fn mind_map_returns_to_outline_selection() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::Outliner);
+    h.run();
+    h.get_by_label("A1").click();
+    h.run();
+    h.state_mut()
+        .run_for_agent("view.mindMap", &Default::default())
+        .unwrap();
+    h.run();
+    assert!(h.query_by_label("返回画布").is_none());
+    assert_eq!(h.state().selected(), Some(id_by_title(&h, "A1").as_str()));
+}
