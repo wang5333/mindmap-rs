@@ -72,6 +72,7 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ToggleSheetBar,
     FitScreen,
     ToggleOutline,
     ToggleCounts,
@@ -675,6 +676,9 @@ impl App {
             Action::ZoomReset => {
                 self.run("view.actualSize", json!({}));
             }
+            Action::ToggleSheetBar => {
+                self.run("view.sheetBar", json!({}));
+            }
             Action::FitScreen => self.view.fit_requested = true,
             Action::ToggleCounts => {
                 self.run("map.topicCount", json!({"enabled": self.counts.is_none()}));
@@ -1190,42 +1194,44 @@ impl App {
             .collect();
         let several = titles.len() > 1;
         ui.horizontal(|ui| {
-            for (index, title) in titles.iter().enumerate() {
-                let label = if title.is_empty() {
-                    "未命名画布"
-                } else {
-                    title
-                };
-                let tab = ui.selectable_label(index == self.sheet, label);
-                if tab.clicked() {
-                    chosen = Some(Action::SwitchSheet(index));
-                }
-                if tab.double_clicked() {
-                    chosen = Some(Action::RenameSheet(index));
-                }
-                tab.context_menu(|ui| {
-                    if ui
-                        .add_enabled(
-                            matches!(self.session.access(), Access::Editable),
-                            egui::Button::new("复制画布"),
-                        )
-                        .clicked()
-                    {
-                        chosen = Some(Action::DuplicateSheet(index));
-                        ui.close();
+            if self.session.view().sheet_bar {
+                for (index, title) in titles.iter().enumerate() {
+                    let label = if title.is_empty() {
+                        "未命名画布"
+                    } else {
+                        title
+                    };
+                    let tab = ui.selectable_label(index == self.sheet, label);
+                    if tab.clicked() {
+                        chosen = Some(Action::SwitchSheet(index));
                     }
-                    if ui.button("重命名…").clicked() {
+                    if tab.double_clicked() {
                         chosen = Some(Action::RenameSheet(index));
-                        ui.close();
                     }
-                    if ui.add_enabled(several, egui::Button::new("删除")).clicked() {
-                        chosen = Some(Action::RemoveSheet(index));
-                        ui.close();
-                    }
-                });
-            }
-            if ui.button("＋").on_hover_text("新画布").clicked() {
-                chosen = Some(Action::AddSheet);
+                    tab.context_menu(|ui| {
+                        if ui
+                            .add_enabled(
+                                matches!(self.session.access(), Access::Editable),
+                                egui::Button::new("复制画布"),
+                            )
+                            .clicked()
+                        {
+                            chosen = Some(Action::DuplicateSheet(index));
+                            ui.close();
+                        }
+                        if ui.button("重命名…").clicked() {
+                            chosen = Some(Action::RenameSheet(index));
+                            ui.close();
+                        }
+                        if ui.add_enabled(several, egui::Button::new("删除")).clicked() {
+                            chosen = Some(Action::RemoveSheet(index));
+                            ui.close();
+                        }
+                    });
+                }
+                if ui.button("＋").on_hover_text("新画布").clicked() {
+                    chosen = Some(Action::AddSheet);
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut percent = (self.view.zoom * 100.0).round() as u32;

@@ -913,3 +913,13 @@ fn actual_size_does_not_consume_history() {
     ok(&mut s, "edit.undo", json!({}));
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn toggle_sheet_bar_without_editing() {
+    let mut s = Session::blank();
+    ok(&mut s, "view.sheetBar", json!({"enabled":false}));
+    assert!(!s.view().sheet_bar);
+    ok(&mut s, "view.sheetBar", json!({}));
+    assert!(s.view().sheet_bar);
+    assert!(!s.is_dirty() && !s.can_undo());
+}

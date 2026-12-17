@@ -206,6 +206,16 @@ const IMPORT_PARAMS: &[ParamSpec] = &[
 
 static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
+        id: "view.sheetBar",
+        title: "显示或隐藏画布栏",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            s.view.sheet_bar = flag(args, "enabled").unwrap_or(!s.view.sheet_bar);
+            Ok(json!({"enabled":s.view.sheet_bar}))
+        },
+    },
+    CommandSpec {
         id: "view.actualSize",
         title: "以视口中心为基准恢复到 100%",
         effect: Effect::View,

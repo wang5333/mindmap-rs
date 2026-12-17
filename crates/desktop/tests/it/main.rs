@@ -1178,3 +1178,21 @@ fn reset_shortcut_restores_exact_scale() {
     press_with(&mut h, Modifiers::COMMAND, Key::Num0);
     assert_eq!(h.state().view().zoom, 1.0);
 }
+
+#[test]
+fn hiding_sheet_tabs_keeps_status_and_active_sheet() {
+    let mut h = harness();
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    let r = root_id(&h);
+    h.state_mut().perform(Action::ToggleSheetBar);
+    h.run();
+    assert!(h.query_by_label("＋").is_none());
+    assert!(h.query_by_label("比例").is_some());
+    assert_eq!(root_id(&h), r);
+    h.state_mut()
+        .run_for_agent("view.sheetBar", &Default::default())
+        .unwrap();
+    h.run();
+    assert!(h.query_by_label("＋").is_some());
+}

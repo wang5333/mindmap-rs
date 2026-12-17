@@ -22,7 +22,18 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// 临时界面状态，独立于文档和撤销栈。
+pub struct ViewState {
+    pub sheet_bar: bool,
+}
+impl Default for ViewState {
+    fn default() -> Self {
+        Self { sheet_bar: true }
+    }
+}
+
 pub struct Session {
+    view: ViewState,
     zoom: f64,
     doc: Document,
     package: Package,
@@ -54,6 +65,7 @@ impl Session {
             let _ = doc.push_sheet(sheet);
         }
         Self {
+            view: ViewState::default(),
             zoom: 1.0,
             doc,
             package: Package::blank(),
@@ -81,6 +93,7 @@ impl Session {
         } = mm_format_xmind::open(bytes)?;
         Ok(Self {
             readable: document.is_some(),
+            view: ViewState::default(),
             zoom: 1.0,
             doc: document.unwrap_or_default(),
             package,
@@ -103,6 +116,10 @@ impl Session {
         if zoom.is_finite() && self.zoom as f32 != zoom {
             self.zoom = f64::from(zoom).clamp(0.1, 4.0);
         }
+    }
+
+    pub fn view(&self) -> &ViewState {
+        &self.view
     }
 
     pub fn doc(&self) -> &Document {

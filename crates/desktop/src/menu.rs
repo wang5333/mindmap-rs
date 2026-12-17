@@ -72,7 +72,7 @@ impl Menu {
 }
 
 impl Action {
-    /// 这个动作调用的引擎命令。纯窗口动作（缩放、切换面板等）返回 `None`。
+    /// 这个动作调用的引擎命令。纯窗口动作返回 `None`。
     pub fn command(&self) -> Option<&'static str> {
         Some(match self {
             Action::New => "file.new",
@@ -110,11 +110,12 @@ impl Action {
             Action::RenameSheet(_) => "sheet.rename",
             Action::GoToCentral => "edit.goToCentral",
             Action::ToggleCounts => "map.topicCount",
+            Action::ToggleSheetBar => "view.sheetBar",
+            Action::ZoomIn => "view.zoomIn",
+            Action::ZoomOut => "view.zoomOut",
+            Action::ZoomReset => "view.actualSize",
             Action::Find => "edit.findReplace",
             Action::SwitchSheet(_)
-            | Action::ZoomIn
-            | Action::ZoomOut
-            | Action::ZoomReset
             | Action::FitScreen
             | Action::ToggleOutline
             | Action::TogglePanel
@@ -382,6 +383,7 @@ impl App {
                         !self.session.doc().sheets().is_empty(),
                         true,
                     ),
+                    entry("显示或隐藏画布栏", Action::ToggleSheetBar, None, true, true),
                     entry("大纲", Action::ToggleOutline, None, true, true),
                     entry(
                         "格式面板",
