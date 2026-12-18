@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod alignment;
+mod boundary;
 mod clipboard;
 mod elements;
 mod find_replace;
