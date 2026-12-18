@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod advanced_style;
+mod ai_account_ext;
 mod ai_ops_ext;
 mod alignment;
 mod app_ext;

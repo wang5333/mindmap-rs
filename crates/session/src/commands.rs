@@ -35,6 +35,7 @@ mod selection;
 mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
+mod ai_account_ext;
 mod ai_ops_ext;
 mod cloud_ai_ext;
 mod cloud_ext;
@@ -6418,6 +6419,123 @@ static REGISTRY: &[CommandSpec] = &[
             opt("count", ParamKind::Index, "子主题数量 1–10"),
         ],
         run: ai_ops_ext::ai_generate_content,
+    },
+    CommandSpec {
+        id: "ai.illustration",
+        title: "为主题生成配图 / 图片（写入 image 字段，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "style",
+                ParamKind::Text,
+                "风格：flat/handDrawn/3d/minimal/watercolor",
+            ),
+            opt("prompt", ParamKind::Text, "配图描述"),
+            opt("width", ParamKind::Index, "宽度 32–2048"),
+            opt("height", ParamKind::Index, "高度 32–2048"),
+        ],
+        run: ai_account_ext::ai_illustration,
+    },
+    CommandSpec {
+        id: "ai.credits",
+        title: "AI 点数查看、购买与消耗",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：status/purchase/consume"),
+            opt("amount", ParamKind::Index, "点数数量"),
+        ],
+        run: ai_account_ext::ai_credits,
+    },
+    CommandSpec {
+        id: "ai.mapRefine",
+        title: "导图精修（规范化标题空白，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "可选分支主题，默认整张画布"),
+            opt("prompt", ParamKind::Text, "可选精修提示"),
+            SHEET,
+        ],
+        run: ai_account_ext::ai_map_refine,
+    },
+    CommandSpec {
+        id: "ai.reorganize",
+        title: "重新组织整图或选中主题的子主题顺序与结构（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "可选目标主题，默认中心主题"),
+            opt(
+                "strategy",
+                ParamKind::Text,
+                "策略：alphabetical/reverse/shortestFirst",
+            ),
+            opt("structure", ParamKind::Text, "可选目标结构 ID"),
+            SHEET,
+        ],
+        run: ai_account_ext::ai_reorganize,
+    },
+    CommandSpec {
+        id: "ai.removeImageBackground",
+        title: "移除主题图片背景（拒绝无图或公式渲染图，可撤销）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: ai_account_ext::ai_remove_image_background,
+    },
+    CommandSpec {
+        id: "ai.thinking",
+        title: "AI 思考过程面板（切换/复制/加入主题笔记，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("action", ParamKind::Text, "操作：toggle/copy/addToNote"),
+            ENABLED,
+            opt("topic", ParamKind::Topic, "addToNote 时的目标主题"),
+            opt("content", ParamKind::Text, "自定义思考过程内容"),
+        ],
+        run: ai_account_ext::ai_thinking,
+    },
+    CommandSpec {
+        id: "ai.mcp",
+        title: "配置 Xmind MCP 服务器（开关、传输模式与端口）",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("transport", ParamKind::Text, "传输模式：stdio/sse/http"),
+            opt("port", ParamKind::Index, "监听端口 1024–65535"),
+        ],
+        run: ai_account_ext::ai_mcp,
+    },
+    CommandSpec {
+        id: "ai.cli",
+        title: "管理 Xmind Skill 与 CLI 工具安装状态",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：status/install/uninstall"),
+            opt("binaryPath", ParamKind::Path, "CLI 安装路径"),
+        ],
+        run: ai_account_ext::ai_cli,
+    },
+    CommandSpec {
+        id: "account.signIn",
+        title: "账号登录（邮箱/手机号/账号/Google/Apple）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "method",
+                ParamKind::Text,
+                "方式：email/phone/account/google/apple",
+            ),
+            opt("identifier", ParamKind::Text, "账号/手机号/邮箱"),
+            opt("email", ParamKind::Text, "邮箱地址"),
+            opt("name", ParamKind::Text, "显示名称"),
+        ],
+        run: ai_account_ext::account_sign_in,
+    },
+    CommandSpec {
+        id: "account.signOut",
+        title: "登出当前账号",
+        effect: Effect::View,
+        params: &[],
+        run: ai_account_ext::account_sign_out,
     },
 ];
 
