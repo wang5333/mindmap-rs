@@ -849,6 +849,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, _| Ok(json!({"paths": s.recent})),
     },
     CommandSpec {
+        id: "file.clearRecent",
+        title: "清空本窗口最近打开列表不删文件",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            let n = s.recent.len();
+            s.recent.clear();
+            Ok(json!({"cleared": n}))
+        },
+    },
+    CommandSpec {
         id: "file.save",
         title: "保存",
         effect: Effect::File,

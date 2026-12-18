@@ -2887,3 +2887,21 @@ fn test_file_open_recent() {
         json!([p])
     );
 }
+
+#[test]
+fn test_clear_recent() {
+    let p = fixture("unknown-fields.xmind");
+    let mut s = Session::open(&p).unwrap();
+    assert_eq!(
+        ok(&mut s, "file.openRecent", json!({}))["paths"],
+        json!([p])
+    );
+    assert_eq!(ok(&mut s, "file.clearRecent", json!({}))["cleared"], 1);
+    // 幂等：再次清空返回 cleared=0
+    assert_eq!(ok(&mut s, "file.clearRecent", json!({}))["cleared"], 0);
+    // 清空后 openRecent 无路径
+    assert_eq!(ok(&mut s, "file.openRecent", json!({}))["paths"], json!([]));
+    // 当前文件不受影响
+    assert_eq!(s.path(), Some(p.as_path()));
+    assert!(!s.is_dirty());
+}

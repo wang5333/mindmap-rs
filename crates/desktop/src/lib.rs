@@ -41,6 +41,7 @@ pub enum Action {
     NextTab,
     New,
     Open,
+    ClearRecent,
     OpenRecent,
     OpenPath(PathBuf),
     Save,
@@ -1096,6 +1097,9 @@ impl App {
                 self.run("file.closeWindow", json!({}));
             }
             Action::New => self.guarded(Pending::New),
+            Action::ClearRecent => {
+                self.run("file.clearRecent", json!({}));
+            }
             Action::OpenRecent => self.show_recent = true,
             Action::Open => self.guarded(Pending::Open(None)),
             Action::OpenPath(path) => self.guarded(Pending::Open(Some(path))),
@@ -2570,6 +2574,9 @@ impl App {
                         }
                     }
                 });
+            if !paths.is_empty() && ui.button("清空最近打开").clicked() {
+                self.perform(Action::ClearRecent);
+            }
             if ui.button("关闭列表").clicked() {
                 should_close = true;
             }

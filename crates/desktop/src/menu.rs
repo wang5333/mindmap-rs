@@ -81,6 +81,7 @@ impl Action {
             Action::ActivateTab(_) => "file.newTab",
             Action::CloseWindow => "file.closeWindow",
             Action::New => "file.new",
+            Action::ClearRecent => "file.clearRecent",
             Action::OpenRecent => "file.openRecent",
             Action::Open | Action::OpenPath(_) => "file.open",
             Action::Save => "file.save",

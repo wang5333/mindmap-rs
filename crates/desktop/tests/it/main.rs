@@ -4449,3 +4449,18 @@ fn test_recent_desktop() {
     assert_eq!(h.state().session().path(), Some(p.as_path()));
     assert!(h.query_by_label("关闭列表").is_none());
 }
+
+#[test]
+fn test_clear_recent_desktop() {
+    let mut h = harness();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    h.state_mut().perform(Action::OpenPath(path));
+    h.run();
+    h.state_mut().perform(Action::OpenRecent);
+    h.run();
+    h.get_by_label("清空最近打开").click();
+    h.run();
+    h.get_by_label("暂无最近文件");
+    assert!(h.state().session().path().is_some());
+}
