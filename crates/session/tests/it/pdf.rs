@@ -102,3 +102,27 @@ fn export_pdf_rejects_bad_content_and_extension() {
     );
     assert!(!std::path::Path::new(&dir.path("a.txt")).exists());
 }
+
+#[test]
+fn export_pdf_background_toggles_canvas_background() {
+    let dir = TempDir::new("pdf-background");
+    let mut s = launch_plan();
+    ok(&mut s, "map.background", json!({"value": "#112233"}));
+
+    let with_bg = ok(&mut s, "export.pdf.background", json!({"enabled": true}));
+    assert_eq!(with_bg["enabled"], true);
+    let path_bg = dir.path("with-bg.pdf");
+    ok(&mut s, "export.pdf", json!({"path": path_bg}));
+
+    let without_bg = ok(&mut s, "export.pdf.background", json!({"enabled": false}));
+    assert_eq!(without_bg["enabled"], false);
+    let path_white = dir.path("white-bg.pdf");
+    ok(&mut s, "export.pdf", json!({"path": path_white}));
+
+    let bytes_bg = std::fs::read(&path_bg).unwrap();
+    let bytes_white = std::fs::read(&path_white).unwrap();
+    assert_pdf(&bytes_bg, 1);
+    assert_pdf(&bytes_white, 1);
+    assert_ne!(bytes_bg, bytes_white, "关闭背景色后渲染出的 PDF 应不同");
+    assert!(run(&mut s, "export.pdf.background", json!({})).is_err());
+}

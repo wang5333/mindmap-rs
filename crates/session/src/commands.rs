@@ -1513,6 +1513,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: pdf::export_pdf,
     },
     CommandSpec {
+        id: "export.pdf.background",
+        title: "设置 PDF 导出是否包含画布背景色，false 时使用白底",
+        effect: Effect::View,
+        params: &[req(
+            "enabled",
+            ParamKind::Bool,
+            "true 画出画布背景色（默认），false 使用白底",
+        )],
+        run: pdf::background,
+    },
+    CommandSpec {
         id: "export.word",
         title: "导出为 Word（.docx）：普通子主题按深度缩进，纯文本备注另起一段",
         effect: Effect::File,

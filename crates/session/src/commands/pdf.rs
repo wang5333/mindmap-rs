@@ -12,6 +12,13 @@ pub(super) fn export_pdf(session: &mut Session, args: &Args) -> Result<Value, Co
     export_pdf_with(session, args, || {})
 }
 
+pub(super) fn background(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let enabled = flag(args, "enabled")
+        .ok_or_else(|| CommandError::BadArgs("缺少布尔参数 enabled".into()))?;
+    session.view.pdf.background = enabled;
+    Ok(json!({ "enabled": enabled }))
+}
+
 fn export_pdf_with(
     session: &mut Session,
     args: &Args,
