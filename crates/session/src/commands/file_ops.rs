@@ -6,6 +6,7 @@
 
 use super::fields::{Owner, extension, set_extension, set_field, unknown_shape};
 use super::{Args, doc_stats, flag, id_of, required_topic, resources, text, write_export};
+use crate::cloud_store;
 use crate::{Access, CommandError, Session};
 use mm_model::{Op, Slot, Topic, TopicKey};
 use serde_json::{Map, Value, json};
@@ -339,7 +340,7 @@ pub(super) fn new_from_library(session: &mut Session, args: &Args) -> Result<Val
     Ok(stats)
 }
 
-/// 3. `file.saveLocation`：查询或设置保存位置（本机 local / 云端 cloud）及默认本地目录。
+/// 3. `file.saveLocation`：查询或设置保存位置（本机 local / 云端 cloud）、默认本地目录及云端存储目录。
 pub(super) fn save_location(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     if let Some(loc) = text(args, "location") {
         if !matches!(loc, "local" | "cloud") {
@@ -357,6 +358,9 @@ pub(super) fn save_location(session: &mut Session, args: &Args) -> Result<Value,
             session.set_preference("saveDirectory", json!(trimmed))?;
         }
     }
+    if let Some(store_dir) = text(args, "storeDir") {
+        let _ = cloud_store::resolve_store_dir(session, Some(store_dir))?;
+    }
     let current = session
         .preference("saveLocation")
         .and_then(Value::as_str)
@@ -366,11 +370,14 @@ pub(super) fn save_location(session: &mut Session, args: &Args) -> Result<Value,
         .preference("saveDirectory")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let store_dir = cloud_store::peek_store_dir(session).map(|p| p.display().to_string());
+    let cloud_available = cloud_store::is_cloud_available(session);
     Ok(json!({
         "location": current,
         "directory": directory,
+        "storeDir": store_dir,
         "path": session.path().map(|p| p.display().to_string()),
-        "cloudAvailable": false,
+        "cloudAvailable": cloud_available,
     }))
 }
 
@@ -802,55 +809,126 @@ pub(super) fn open_encrypted(session: &mut Session, args: &Args) -> Result<Value
     }))
 }
 
-/// 7. `file.versionHistory`：查看、创建或恢复文档版本历史快照。
+fn version_doc_key(session: &Session, explicit: Option<&str>) -> String {
+    if let Some(k) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return k.to_string();
+    }
+    if let Some(p) = session.path() {
+        let raw = p.display().to_string();
+        return format!(
+            "path-{}",
+            &mm_format_xmind::sha256_hex(raw.as_bytes())[..16]
+        );
+    }
+    if let Some(sheet) = session.doc().sheets().first() {
+        return format!("sheet-{}", sheet.id);
+    }
+    "default-doc".to_string()
+}
+
+/// 7. `file.versionHistory`：持久化文档版本历史（支持跨会话/重启列出、创建与 SHA-256 校验恢复）。
 pub(super) fn version_history(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let action = text(args, "action").unwrap_or("list");
+    let doc_key = version_doc_key(session, text(args, "docKey"));
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let mut index = cloud_store::load_index(&root)?;
+    let online = index
+        .get("syncStatus")
+        .and_then(Value::as_str)
+        .unwrap_or("connected")
+        == "connected";
+
+    let mut persisted_list: Vec<Value> = index
+        .get("versions")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get(&doc_key))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
     match action {
         "list" => {
-            let versions: Vec<Value> = session
-                .version_history
+            // 合并持久化记录与仅在内存里的旧条目（按 id 去重）
+            let mut seen: HashSet<String> = persisted_list
                 .iter()
-                .map(|v| {
-                    json!({
+                .filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            let mut versions = persisted_list;
+            for v in &session.version_history {
+                if seen.insert(v.id.clone()) {
+                    versions.push(json!({
                         "id": v.id,
                         "label": v.label,
                         "revision": v.revision,
                         "created": v.created_ms,
                         "topics": v.topics,
                         "bytes": v.bytes.len(),
-                    })
-                })
-                .collect();
+                        "persisted": false,
+                    }));
+                }
+            }
             Ok(json!({
                 "action": "list",
+                "docKey": doc_key,
+                "storeDir": root.display().to_string(),
                 "count": versions.len(),
                 "versions": versions,
-                "cloudSynced": false,
+                "persisted": true,
+                "cloudSynced": online,
             }))
         }
         "create" => {
-            let bytes = session.package().write(session.doc())?;
-            let idx = session.version_history.len() + 1;
+            let bytes = cloud_store::serialize_session_package(session)?;
+            let (sha, blob_path) = cloud_store::put_blob_verified(&root, &bytes)?;
+            let idx = persisted_list.len().max(session.version_history.len()) + 1;
             let id = format!("v{idx}");
             let label = text(args, "label")
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("版本 {idx}"));
-            let entry = VersionEntry {
+            let created = now_ms();
+            let revision = session.doc().revision();
+            let topics = session.doc().live_count();
+            let size = bytes.len();
+
+            persisted_list.push(json!({
+                "id": id,
+                "label": label,
+                "revision": revision,
+                "created": created,
+                "topics": topics,
+                "bytes": size,
+                "sha256": sha,
+                "blobPath": blob_path.display().to_string(),
+                "persisted": true,
+            }));
+            let mut versions_map = index
+                .get("versions")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            versions_map.insert(doc_key.clone(), json!(persisted_list));
+            index.insert("versions".into(), Value::Object(versions_map));
+            cloud_store::save_index(&root, &index)?;
+
+            session.version_history.push(VersionEntry {
                 id: id.clone(),
                 label: label.clone(),
-                revision: session.doc().revision(),
-                created_ms: now_ms(),
-                topics: session.doc().live_count(),
+                revision,
+                created_ms: created,
+                topics,
                 bytes,
-            };
-            let size = entry.bytes.len();
-            session.version_history.push(entry);
+            });
             Ok(json!({
                 "action": "create",
+                "docKey": doc_key,
+                "storeDir": root.display().to_string(),
                 "id": id,
                 "label": label,
                 "bytes": size,
-                "count": session.version_history.len(),
+                "sha256": sha,
+                "persisted": true,
+                "cloudSynced": online,
+                "count": persisted_list.len(),
             }))
         }
         "restore" => {
@@ -859,19 +937,41 @@ pub(super) fn version_history(session: &mut Session, args: &Args) -> Result<Valu
             }
             let target_id = text(args, "version")
                 .ok_or_else(|| CommandError::BadArgs("action=restore 时必须提供 version".into()))?;
-            let bytes = session
-                .version_history
+            let (bytes, sha_opt) = if let Some(entry) = persisted_list
                 .iter()
-                .find(|v| v.id == target_id)
-                .map(|v| v.bytes.clone())
-                .ok_or_else(|| CommandError::BadArgs(format!("找不到版本 {target_id}")))?;
-            let restored = Session::from_bytes(bytes)?;
+                .find(|v| v.get("id").and_then(Value::as_str) == Some(target_id))
+            {
+                let sha = entry.get("sha256").and_then(Value::as_str).ok_or_else(|| {
+                    CommandError::BadArgs(format!("版本 {target_id} 缺少校验摘要"))
+                })?;
+                (
+                    cloud_store::get_blob_verified(&root, sha)?,
+                    Some(sha.to_string()),
+                )
+            } else if let Some(mem) = session.version_history.iter().find(|v| v.id == target_id) {
+                (mem.bytes.clone(), None)
+            } else {
+                return Err(CommandError::BadArgs(format!("找不到版本 {target_id}")));
+            };
+
+            let restored = if let Some((pw, _)) = session.active_encryption() {
+                Session::from_bytes_with_password(bytes, &pw)?
+            } else {
+                Session::from_bytes(bytes)?
+            };
             let history = session.version_history.clone();
+            let prev_path = session.path().map(Path::to_path_buf);
             session.replace_with(restored);
+            if let Some(p) = prev_path {
+                session.set_path_for_restore(p);
+            }
             session.version_history = history;
             Ok(json!({
                 "action": "restore",
+                "docKey": doc_key,
                 "version": target_id,
+                "sha256": sha_opt,
+                "verified": sha_opt.is_some(),
                 "topics": session.doc().live_count(),
                 "sheets": session.doc().sheets().len(),
             }))
@@ -882,7 +982,7 @@ pub(super) fn version_history(session: &mut Session, args: &Args) -> Result<Valu
     }
 }
 
-/// 8. `file.closeFile`：关闭当前文件（检测未保存/未同步更改并提示警告）。
+/// 8. `file.closeFile`：关闭当前文件（真实检查未保存改动与待同步队列，保护未上传内容）。
 pub(super) fn close_file(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let discard = flag(args, "discardChanges") == Some(true);
     let dirty = session.is_dirty();
@@ -890,17 +990,20 @@ pub(super) fn close_file(session: &mut Session, args: &Args) -> Result<Value, Co
         .preference("saveLocation")
         .and_then(Value::as_str)
         .is_some_and(|v| v == "cloud");
-    let unsynced_warning = dirty && is_cloud;
+    let pending_sync_count = cloud_store::pending_queue_count(session);
+    let unsynced_warning = pending_sync_count > 0 || (dirty && is_cloud);
 
-    if dirty && !discard {
+    if (dirty || pending_sync_count > 0) && !discard {
         return Ok(json!({
             "closed": false,
             "needsConfirmation": true,
             "unsyncedWarning": unsynced_warning,
+            "pendingSyncCount": pending_sync_count,
             "active": session.tab_index(),
         }));
     }
 
+    // 即使确认关闭当前标签页，也保留磁盘 pendingQueue 供重连后继续同步
     let closed_tab = session.confirm_close_tab();
     if !closed_tab {
         session.replace_with(Session::blank());
@@ -910,6 +1013,8 @@ pub(super) fn close_file(session: &mut Session, args: &Args) -> Result<Value, Co
         "tabClosed": closed_tab,
         "needsConfirmation": false,
         "unsyncedWarning": false,
+        "pendingSyncCount": pending_sync_count,
+        "pendingQueuePreserved": pending_sync_count > 0,
         "active": session.tab_index(),
     }))
 }

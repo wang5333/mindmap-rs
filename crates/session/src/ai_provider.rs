@@ -552,7 +552,7 @@ fn invoke_local_process(cfg: &AiProviderConfig, request: &Value) -> Result<Value
 
 // ---- 零额外依赖 HTTP / HTTPS POST 客户端 ----
 
-fn http_post_json(
+pub(crate) fn http_post_json(
     url: &str,
     headers: &[(String, String)],
     body: &Value,

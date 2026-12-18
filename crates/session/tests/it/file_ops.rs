@@ -619,3 +619,120 @@ fn close_file_repair_open_and_open_attachment() {
     assert!(opened["bytes"].as_u64().is_some());
     assert!(PathBuf::from(&out_file).exists());
 }
+
+#[test]
+fn save_location_version_history_and_close_file_sync_queue_protection() {
+    let local_dir = TempDir::new("save-loc-local");
+    let cloud_dir = TempDir::new("save-loc-cloud");
+    let local_str = local_dir.0.display().to_string();
+    let cloud_str = cloud_dir.0.display().to_string();
+
+    // 1) file.saveLocation(local + directory) 让无路径文档直接 file.save 真实落盘
+    let mut s = Session::blank_seeded(401);
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": r, "title": "项目计划" }),
+    );
+    add(&mut s, &r, "里程碑一");
+    let loc_local = ok(
+        &mut s,
+        "file.saveLocation",
+        json!({ "location": "local", "directory": local_str }),
+    );
+    assert_eq!(loc_local["location"], "local");
+    let saved_local = ok(&mut s, "file.save", json!({}));
+    assert_eq!(saved_local["location"], "local");
+    let saved_path = PathBuf::from(saved_local["path"].as_str().unwrap());
+    assert!(saved_path.exists());
+    assert!(saved_path.starts_with(&local_dir.0));
+    assert_eq!(Session::open(&saved_path).unwrap().doc().live_count(), 2);
+
+    // 2) file.saveLocation(cloud + storeDir) 让 file.save 真实上传云端并可跨会话打开
+    let loc_cloud = ok(
+        &mut s,
+        "file.saveLocation",
+        json!({ "location": "cloud", "storeDir": cloud_str }),
+    );
+    assert_eq!(loc_cloud["cloudAvailable"], true);
+    add(&mut s, &r, "云端新增分支");
+    let saved_cloud = ok(&mut s, "file.save", json!({}));
+    assert_eq!(saved_cloud["location"], "cloud");
+    assert_eq!(saved_cloud["verified"], true);
+    assert!(!s.is_dirty());
+    let cloud_file_id = saved_cloud["fileId"].as_str().unwrap().to_string();
+
+    let mut peer = Session::blank_seeded(402);
+    let opened_peer = ok(
+        &mut peer,
+        "cloud.myWorks",
+        json!({ "action": "open", "fileId": cloud_file_id, "storeDir": cloud_str }),
+    );
+    assert_eq!(opened_peer["topics"], 3);
+
+    // 3) file.versionHistory 跨全新会话持久化列出与恢复
+    let v1 = ok(
+        &mut s,
+        "file.versionHistory",
+        json!({ "action": "create", "label": "审定版 v1", "docKey": "plan-doc", "storeDir": cloud_str }),
+    );
+    assert_eq!(v1["persisted"], true);
+    add(&mut s, &r, "后续临时改动");
+    let _v2 = ok(
+        &mut s,
+        "file.versionHistory",
+        json!({ "action": "create", "label": "草稿 v2", "docKey": "plan-doc", "storeDir": cloud_str }),
+    );
+
+    let mut restarted = Session::blank_seeded(403);
+    let hist = ok(
+        &mut restarted,
+        "file.versionHistory",
+        json!({ "action": "list", "docKey": "plan-doc", "storeDir": cloud_str }),
+    );
+    assert_eq!(hist["count"], 2);
+    let restored = ok(
+        &mut restarted,
+        "file.versionHistory",
+        json!({
+            "action": "restore",
+            "version": v1["id"].as_str().unwrap(),
+            "docKey": "plan-doc",
+            "storeDir": cloud_str,
+            "discardChanges": true
+        }),
+    );
+    assert_eq!(restored["verified"], true);
+    assert_eq!(restored["topics"], 3);
+
+    // 4) file.closeFile 真实依据待同步队列发出警告并保护未传内容不丢失
+    ok(
+        &mut s,
+        "cloud.syncStatus",
+        json!({ "action": "offline", "storeDir": cloud_str }),
+    );
+    add(&mut s, &r, "离线未传分支");
+    let offline_save = ok(&mut s, "file.save", json!({}));
+    assert_eq!(offline_save["queued"], true);
+    assert!(!s.is_dirty());
+
+    // 虽然本地已清理脏标志，但待同步队列非空，closeFile 必须拦截警告
+    let blocked_close = ok(&mut s, "file.closeFile", json!({}));
+    assert_eq!(blocked_close["closed"], false);
+    assert_eq!(blocked_close["needsConfirmation"], true);
+    assert_eq!(blocked_close["unsyncedWarning"], true);
+    assert_eq!(blocked_close["pendingSyncCount"], 1);
+
+    // 确认关闭后，磁盘待同步队列仍被完整保留，重连即可冲刷上传
+    let forced_close = ok(&mut s, "file.closeFile", json!({ "discardChanges": true }));
+    assert_eq!(forced_close["closed"], true);
+    assert_eq!(forced_close["pendingQueuePreserved"], true);
+    let status_after = ok(
+        &mut restarted,
+        "cloud.syncStatus",
+        json!({ "action": "reconnect", "storeDir": cloud_str }),
+    );
+    assert_eq!(status_after["flushedCount"], 1);
+    assert_eq!(status_after["pendingQueueCount"], 0);
+}

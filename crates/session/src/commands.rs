@@ -4417,11 +4417,12 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.saveLocation",
-        title: "查询或设置默认保存位置（local 本机 / cloud 云端）及本机默认目录",
+        title: "查询或设置默认保存位置（local 本机 / cloud 云端）、本机默认目录及云端持久化目录",
         effect: Effect::View,
         params: &[
             opt("location", ParamKind::Text, "local 或 cloud"),
             opt("directory", ParamKind::Path, "本机默认保存目录，空串清除"),
+            opt("storeDir", ParamKind::Path, "可选云端持久化仓库目录"),
         ],
         run: file_ops::save_location,
     },
@@ -4480,12 +4481,18 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.versionHistory",
-        title: "查看、创建或恢复文档版本历史快照（list/create/restore）",
+        title: "查看、创建或恢复持久化文档版本历史快照（list/create/restore）",
         effect: Effect::File,
         params: &[
             opt("action", ParamKind::Text, "list（默认）/create/restore"),
             opt("label", ParamKind::Text, "action=create 时的版本备注"),
             opt("version", ParamKind::Text, "action=restore 时的版本 ID"),
+            opt(
+                "docKey",
+                ParamKind::Text,
+                "可选文档标识键（跨会话关联版本链）",
+            ),
+            opt("storeDir", ParamKind::Path, "可选持久化仓库目录"),
             DISCARD,
         ],
         run: file_ops::version_history,
@@ -6148,38 +6155,49 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "cloud.saveToCloud",
-        title: "保存当前导图到云端（我的导图 / 团队空间）",
+        title: "保存当前完整导图包到云端持久化存储或自托管服务（我的导图 / 团队空间）",
         effect: Effect::View,
         params: &[
             opt("space", ParamKind::Text, "空间：myWorks/team，默认 myWorks"),
             opt("folder", ParamKind::Text, "目标文件夹，默认 /"),
             opt("title", ParamKind::Text, "云端文件名"),
             opt("teamId", ParamKind::Text, "团队空间 ID"),
+            opt("storeDir", ParamKind::Path, "可选云端持久化仓库目录"),
         ],
         run: cloud_ext::cloud_save_to_cloud,
     },
     CommandSpec {
         id: "cloud.uploadLocal",
-        title: "上传本地文件到团队空间",
+        title: "读取完整字节并上传本地文件到团队空间（校验 SHA-256）",
         effect: Effect::View,
         params: &[
             req("teamId", ParamKind::Text, "目标团队 ID"),
             opt("path", ParamKind::Path, "本地文件路径"),
             opt("title", ParamKind::Text, "上传后的文件名"),
             opt("folder", ParamKind::Text, "目标文件夹，默认 /"),
+            opt("storeDir", ParamKind::Path, "可选云端持久化仓库目录"),
         ],
         run: cloud_ext::cloud_upload_local,
     },
     CommandSpec {
         id: "cloud.myWorks",
-        title: "我的导图（云端文件列表、文件夹、搜索、排序）",
+        title: "我的导图（云端文件列表、文件夹、搜索、排序、下载与打开恢复）",
         effect: Effect::View,
         params: &[
-            opt("action", ParamKind::Text, "操作：list/search/createFolder"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：list/search/createFolder/download/open",
+            ),
             opt("folder", ParamKind::Text, "筛选或新建文件夹名"),
             opt("query", ParamKind::Text, "搜索关键词"),
             opt("sort", ParamKind::Text, "排序：name/updated/sheets"),
             opt("order", ParamKind::Text, "排序方向：asc/desc"),
+            opt("fileId", ParamKind::Text, "download/open 时的云端文件 ID"),
+            opt("path", ParamKind::Path, "download 时的本地输出路径"),
+            OVERWRITE,
+            DISCARD,
+            opt("storeDir", ParamKind::Path, "可选云端持久化仓库目录"),
         ],
         run: cloud_ext::cloud_my_works,
     },
@@ -6195,7 +6213,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "cloud.trash",
-        title: "云端回收站（list/move/restore/delete/empty）",
+        title: "云端回收站（list/move/restore/delete/empty，校验实体与垃圾回收）",
         effect: Effect::View,
         params: &[
             opt(
@@ -6204,6 +6222,7 @@ static REGISTRY: &[CommandSpec] = &[
                 "操作：list/move/restore/delete/empty",
             ),
             opt("fileId", ParamKind::Text, "云端文件 ID"),
+            opt("storeDir", ParamKind::Path, "可选云端持久化仓库目录"),
         ],
         run: cloud_ext::cloud_trash,
     },
@@ -6253,13 +6272,14 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "cloud.multiSheetUpload",
-        title: "上传多画布导图（支持超过 3 张画布拆分或整包上传）",
+        title: "上传多画布导图（支持超过 3 张画布真实拆包或整包上传并读回校验）",
         effect: Effect::View,
         params: &[
             opt("mode", ParamKind::Text, "上传模式：split（默认）/combined"),
             opt("chunkSize", ParamKind::Index, "每包最大画布数，默认 3"),
             opt("space", ParamKind::Text, "空间：myWorks/team"),
             opt("title", ParamKind::Text, "上传标题"),
+            opt("storeDir", ParamKind::Path, "可选云端持久化仓库目录"),
         ],
         run: cloud_ai_ext::cloud_multi_sheet_upload,
     },
@@ -6278,13 +6298,22 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "cloud.syncStatus",
-        title: "查询云端连接状态、切换离线或重新连接",
+        title: "查询云端连接状态、配置后端、离线切换、重连并冲刷待同步队列",
         effect: Effect::View,
-        params: &[opt(
-            "action",
-            ParamKind::Text,
-            "操作：status/offline/reconnect",
-        )],
+        params: &[
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：status/offline/reconnect/sync/configure",
+            ),
+            opt("storeDir", ParamKind::Path, "持久化云端仓库目录"),
+            opt(
+                "endpoint",
+                ParamKind::Text,
+                "自托管 HTTP/HTTPS 同步端点 URL",
+            ),
+            opt("tokenEnv", ParamKind::Text, "认证令牌环境变量名"),
+        ],
         run: cloud_ai_ext::cloud_sync_status,
     },
     CommandSpec {
@@ -6795,14 +6824,103 @@ fn file_open(session: &mut Session, args: &Args) -> Result<Value, CommandError> 
     doc_stats(session, &Args::new())
 }
 
+fn safe_file_stem(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c == '/'
+                || c == '\\'
+                || c == ':'
+                || c == '*'
+                || c == '?'
+                || c == '"'
+                || c == '<'
+                || c == '>'
+                || c == '|'
+                || c.is_control()
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c| c == '.' || c == ' ');
+    if trimmed.is_empty() {
+        "未命名导图".to_string()
+    } else {
+        trimmed.chars().take(64).collect()
+    }
+}
+
 fn file_save(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
-    let Some(path) = session.path().map(Path::to_path_buf) else {
-        return Err(CommandError::BadArgs(
-            "文档还没有保存位置，请用 file.saveAs".into(),
-        ));
-    };
-    let written = session.save_to(&path, true)?;
-    Ok(json!({ "path": path.display().to_string(), "written": written }))
+    let save_loc = session
+        .preference("saveLocation")
+        .and_then(Value::as_str)
+        .unwrap_or("local")
+        .to_string();
+
+    if save_loc == "cloud" {
+        let mut local_path: Option<String> = None;
+        let mut local_written = false;
+        if let Some(path) = session.path().map(Path::to_path_buf) {
+            local_written = session.save_to(&path, true)?;
+            local_path = Some(path.display().to_string());
+        }
+        let cloud_res = cloud_ext::cloud_save_to_cloud(session, &Args::new())?;
+        session.mark_saved_clean();
+        let mut out = cloud_res.as_object().cloned().unwrap_or_default();
+        out.insert("location".into(), json!("cloud"));
+        out.insert("written".into(), json!(true));
+        out.insert("localWritten".into(), json!(local_written));
+        if let Some(p) = local_path {
+            out.insert("path".into(), json!(p));
+        }
+        return Ok(Value::Object(out));
+    }
+
+    if let Some(path) = session.path().map(Path::to_path_buf) {
+        let written = session.save_to(&path, true)?;
+        return Ok(json!({
+            "location": "local",
+            "path": path.display().to_string(),
+            "written": written,
+        }));
+    }
+
+    if let Some(dir_str) = session
+        .preference("saveDirectory")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let dir = Path::new(dir_str);
+        std::fs::create_dir_all(dir)?;
+        let raw_title = session
+            .doc()
+            .sheets()
+            .first()
+            .and_then(|s| s.title.as_deref())
+            .unwrap_or("未命名导图");
+        let stem = safe_file_stem(raw_title);
+        let mut candidate = dir.join(format!("{stem}.xmind"));
+        let mut seq = 2usize;
+        while candidate.exists() {
+            candidate = dir.join(format!("{stem}-{seq}.xmind"));
+            seq += 1;
+        }
+        let written = session.save_to(&candidate, true)?;
+        return Ok(json!({
+            "location": "local",
+            "path": candidate.display().to_string(),
+            "written": written,
+        }));
+    }
+
+    Err(CommandError::BadArgs(
+        "文档还没有保存位置，请用 file.saveAs".into(),
+    ))
 }
 
 fn file_save_as(session: &mut Session, args: &Args) -> Result<Value, CommandError> {

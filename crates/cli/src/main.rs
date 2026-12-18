@@ -95,8 +95,44 @@ fn value<'a>(options: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+fn default_cli_cloud_dir() -> Option<std::path::PathBuf> {
+    if let Ok(env_dir) = std::env::var("MINDMAP_CLOUD_ROOT") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            return Some(std::path::PathBuf::from(trimmed));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        return Some(
+            std::path::PathBuf::from(home)
+                .join(".mindmap-rs")
+                .join("cloud-store"),
+        );
+    }
+    if let Ok(appdata) = std::env::var("APPDATA")
+        && !appdata.trim().is_empty()
+    {
+        return Some(
+            std::path::PathBuf::from(appdata)
+                .join("mindmap-rs")
+                .join("cloud-store"),
+        );
+    }
+    None
+}
+
+fn attach_cli_persistence(session: &mut Session) {
+    if let Some(dir) = default_cli_cloud_dir() {
+        let _ = session.set_cloud_store_root(dir);
+    }
+}
+
 fn open(path: &str) -> Result<Session, String> {
-    Session::open(Path::new(path)).map_err(|e| format!("打不开 {path}：{e}"))
+    let mut s = Session::open(Path::new(path)).map_err(|e| format!("打不开 {path}：{e}"))?;
+    attach_cli_persistence(&mut s);
+    Ok(s)
 }
 
 fn args_of(pairs: &[(&str, Value)]) -> Args {
@@ -317,7 +353,11 @@ fn list_commands(args: &[String]) -> Result<bool, String> {
 fn run(args: &[String]) -> Result<bool, String> {
     let (positional, options) = split_args(args, &["-c", "--out"])?;
     let mut session = match positional.as_slice() {
-        [] => Session::blank(),
+        [] => {
+            let mut s = Session::blank();
+            attach_cli_persistence(&mut s);
+            s
+        }
         [path] => open(path)?,
         _ => return Err("mm run 最多接受一个文件".into()),
     };
@@ -415,7 +455,11 @@ fn mcp(args: &[String]) -> Result<bool, String> {
         mm_agent::mcp::Server::attached(host).serve(input, output)
     } else {
         let session = match positional.as_slice() {
-            [] => Session::blank(),
+            [] => {
+                let mut s = Session::blank();
+                attach_cli_persistence(&mut s);
+                s
+            }
             [path] => open(path)?,
             _ => return Err("mm mcp 最多接受一个文件".into()),
         };

@@ -72,6 +72,14 @@ impl Session {
         self.prefs.data.get(key)
     }
 
+    pub(crate) fn prefs_dir(&self) -> Option<PathBuf> {
+        self.prefs
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+    }
+
     /// 设置单个偏好键值。
     /// 绑定路径时先重新读取文件合并其它键再插入新键，
     /// 序列化后检查长度限制，创建父目录并原子写入，

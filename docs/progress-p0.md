@@ -129,5 +129,20 @@
   - 单测：`crates/export/src/bg_remove.rs` 像素级去背单测通过；
   - 集成测试：`open_ai_provider_real_http_text_image_bg_removal_and_failure_guards` 起真实回环 HTTP 服务端（文本 + 图像）与真实本地进程适配器双端到端验证，核验真实 PNG 入包与重开导出、去背后四角 `alpha == 0` 且前景中心 `alpha == 255`、撤销恢复原图、讨论模式拦截、无效链接拒绝、服务关闭明确失败不生成假分支、拒绝明文 `apiKey`。
   - 全量门禁：`cargo xtask parity` 同步清单与 `cargo xtask gate` 全部通过。
+- **提交号**：`e9313e54`
 - **残余未完成部分**：桌面端 AI 模型配置面板 UI 与流式 token 逐字渲染待桌面端界面迭代补齐。
+
+### 10. #27 `file.saveLocation`、#31 `file.versionHistory`、#33 `file.closeFile`、#108 `cloud.saveToCloud`、#109 `cloud.uploadLocal`、#112 `cloud.trash`、#116 `cloud.multiSheetUpload`、#118 `cloud.syncStatus`
+- **改前问题**：
+  - `cloud.saveToCloud` / `cloud.uploadLocal` / `cloud.multiSheetUpload` 仅在内存偏好中写标题和统计元数据，不保存真实 `.xmind` 包字节，重启 CLI 后列表为空；
+  - `cloud.trash` 与 `cloud.syncStatus` 仅修改内存字段，不校验实体完整性，重连也不冲刷待同步队列或探测远端；
+  - `file.saveLocation` 仅写偏好不影响 `file.save`；`file.versionHistory` 仅存于内存无法跨重启恢复；`file.closeFile` 未检查真实待同步队列。
+- **改后实现**：
+  - `crates/format-xmind/src/crypto.rs` 导出 `sha256_hex` 与 `hmac_sha256_hex`；新建 `crates/session/src/cloud_store.rs` 实现内容寻址（SHA-256）真实持久化云端仓库、写入后读回校验、孤儿 blob 垃圾回收、离线待同步队列落盘与重连冲刷、多画布真实切分打包，以及自托管 HTTP/HTTPS 同步端点协议（`POST /health` 与 `POST /files/upload` + 远端 SHA-256 核对）。
+  - `cloud.saveToCloud` / `cloud.uploadLocal` / `cloud.multiSheetUpload` 全部传输并校验真实完整 `.xmind`/文件字节；`cloud.myWorks` 新增 `download`/`open` 跨会话下载还原；`cloud.trash` 恢复前强制验证 blob 完整且清空时物理清理孤儿文件；`cloud.syncStatus` 真实检查队列与端点连通性，端点不可达直接报错绝不假报在线。
+  - `file.saveLocation` 接通 `file.save`（`local` 配合 `directory` 自动安全落盘，`cloud` 真实上传云端/离线入队）；`file.versionHistory` 持久化至共享版本库支持跨重启列出与校验恢复；`file.closeFile` 按真实 `pendingQueue` 发出警告并保留队列数据不丢失；`mm-cli` 默认绑定持久化云端目录。
+- **验证证据**：
+  - 集成测试：`cloud_persistence_roundtrip_multi_sheet_trash_and_http_sync_verified`（4 画布含附件包跨会话下载校验、多画布 3+1 拆包校验、回收站损坏拦截与垃圾回收、离线入队 + 真实回环 HTTP 服务冲刷校验 + 断连失败）、`save_location_version_history_and_close_file_sync_queue_protection`、`cli_cloud_persists_real_package_across_process_restarts`（真实双进程重启 CLI 验证）。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：桌面端云端文件浏览列表 UI 与后台定时自动重连线程待桌面端迭代串联。
 

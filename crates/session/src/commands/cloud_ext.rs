@@ -9,7 +9,9 @@ use serde_json::{Map, Value, json};
 
 use super::share_ext::{is_valid_email, load_share_state, save_share_state};
 use super::{flag, text};
-use crate::{Args, CommandError, Session};
+use crate::cloud_store;
+use crate::{Args, CommandError, Session, store};
+use std::path::Path;
 
 pub(super) const CLOUD_STATE_KEY: &str = "cloud.state";
 
@@ -19,6 +21,11 @@ const REPORT_REASONS: &[&str] = &["spam", "copyright", "abuse", "inappropriate",
 const CLOUD_SPACES: &[&str] = &["myWorks", "team"];
 
 pub(super) fn load_cloud_state(session: &Session) -> Map<String, Value> {
+    if let Some(root) = cloud_store::peek_store_dir(session)
+        && let Ok(idx) = cloud_store::load_index(&root)
+    {
+        return idx;
+    }
     session
         .preference(CLOUD_STATE_KEY)
         .and_then(Value::as_object)
@@ -30,7 +37,25 @@ pub(super) fn save_cloud_state(
     session: &mut Session,
     state: Map<String, Value>,
 ) -> Result<(), CommandError> {
-    session.set_preference(CLOUD_STATE_KEY, Value::Object(state))?;
+    let root = cloud_store::resolve_store_dir(session, None)?;
+    cloud_store::save_index(&root, &state)?;
+    // 偏好中仅同步轻量状态摘要，避免大文件列表撑爆 64KB 偏好上限
+    let sync_status = state
+        .get("syncStatus")
+        .and_then(Value::as_str)
+        .unwrap_or("connected");
+    let last_id = state
+        .get("lastSyncedFileId")
+        .cloned()
+        .unwrap_or(Value::Null);
+    session.set_preference(
+        CLOUD_STATE_KEY,
+        json!({
+            "syncStatus": sync_status,
+            "lastSyncedFileId": last_id,
+            "storeDir": root.display().to_string(),
+        }),
+    )?;
     Ok(())
 }
 
@@ -365,7 +390,7 @@ pub(super) fn share_report(session: &mut Session, args: &Args) -> Result<Value, 
     }))
 }
 
-/// 6. `cloud.saveToCloud`：保存当前导图到云端（我的导图 / 团队空间）。
+/// 6. `cloud.saveToCloud`：将当前完整 `.xmind` 包持久化上传并校验 SHA-256（支持离线队列与自托管 HTTP 端点）。
 pub(super) fn cloud_save_to_cloud(
     session: &mut Session,
     args: &Args,
@@ -397,51 +422,149 @@ pub(super) fn cloud_save_to_cloud(
         ));
     }
 
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let mut state = cloud_store::load_index(&root)?;
     let sheet_count = session.doc().sheets().len();
     let topic_count = doc_topic_count(session);
+    let pkg_bytes = cloud_store::serialize_session_package(session)?;
 
-    let mut state = load_cloud_state(session);
+    // 离线模式：真实落盘到待同步队列，绝不丢失未传内容
+    let offline = state
+        .get("syncStatus")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s == "offline");
+
     let mut files = cloud_files(&state);
-    let rev = next_counter(&mut state, "revision");
-
     let existing_idx = files.iter().position(|f| {
         f.get("title").and_then(Value::as_str) == Some(title.as_str())
             && f.get("space").and_then(Value::as_str) == Some(space)
             && f.get("folder").and_then(Value::as_str) == Some(folder.as_str())
             && !f.get("trashed").and_then(Value::as_bool).unwrap_or(false)
     });
-
     let file_id = if let Some(idx) = existing_idx {
-        let id = files[idx]
+        files[idx]
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or("cloud-0")
-            .to_string();
-        if let Some(obj) = files[idx].as_object_mut() {
-            obj.insert("sheetCount".into(), json!(sheet_count));
-            obj.insert("topicCount".into(), json!(topic_count));
-            obj.insert("revision".into(), json!(rev));
-            obj.insert("teamId".into(), json!(team_id));
-        }
-        id
+            .to_string()
     } else {
         let seq = next_counter(&mut state, "fileSeq");
-        let id = format!("cloud-{seq}");
-        files.push(json!({
-            "id": id,
+        format!("cloud-{seq}")
+    };
+
+    if offline {
+        let (sha, _qpath) = cloud_store::put_queue_blob(&root, &pkg_bytes)?;
+        let rev = next_counter(&mut state, "revision");
+        let mut queue = cloud_store::index_pending_queue(&state);
+        queue.push(json!({
+            "opId": format!("q-{rev}"),
+            "op": "upload",
+            "fileId": file_id,
             "title": title,
             "space": space,
             "folder": folder,
             "teamId": team_id,
             "sheetCount": sheet_count,
             "topicCount": topic_count,
+            "byteSize": pkg_bytes.len(),
+            "sha256": sha,
+            "source": "saveToCloud",
+            "queuedAtMs": cloud_store::now_ms(),
+        }));
+        let pending_count = queue.len();
+        state.insert("pendingQueue".into(), json!(queue));
+        save_cloud_state(session, state)?;
+        return Ok(json!({
+            "fileId": file_id,
+            "title": title,
+            "space": space,
+            "folder": folder,
+            "teamId": team_id,
+            "sheetCount": sheet_count,
+            "topicCount": topic_count,
+            "byteSize": pkg_bytes.len(),
+            "sha256": sha,
+            "revision": rev,
+            "synced": false,
+            "queued": true,
+            "pendingCount": pending_count,
+            "verified": true,
+            "storeDir": root.display().to_string(),
+            "uri": format!("xmind://cloud/files/{file_id}"),
+        }));
+    }
+
+    // 在线模式：写盘 + 读回 SHA-256 校验 + 读回 ZIP 包可解析性校验（非加密包校验画布数）
+    let (sha, blob_path) = cloud_store::put_blob_verified(&root, &pkg_bytes)?;
+    let readback = cloud_store::get_blob_verified(&root, &sha)?;
+    if let Some((pw, _)) = session.active_encryption() {
+        let reopened = Session::from_bytes_with_password(readback, &pw)?;
+        if reopened.doc().sheets().len() != sheet_count {
+            return Err(CommandError::Io(
+                "云端加密包读回校验失败：画布数不一致".into(),
+            ));
+        }
+    } else if session.is_readable() {
+        let reopened = Session::from_bytes(readback)?;
+        if reopened.doc().sheets().len() != sheet_count {
+            return Err(CommandError::Io("云端包读回校验失败：画布数不一致".into()));
+        }
+    }
+
+    // 若配置了自托管 HTTP 端点，真实上传并核对远端回执 SHA-256
+    let mut remote_synced = false;
+    if let Some(ep) = cloud_store::configured_endpoint(session) {
+        let token_env = cloud_store::configured_token_env(session);
+        let _ = cloud_store::upload_to_http_endpoint(
+            &ep,
+            token_env.as_deref(),
+            &cloud_store::HttpUpload {
+                file_id: &file_id,
+                title: &title,
+                space,
+                folder: &folder,
+                bytes: &pkg_bytes,
+                expected_sha: &sha,
+            },
+        )?;
+        remote_synced = true;
+    }
+
+    let rev = next_counter(&mut state, "revision");
+    if let Some(idx) = existing_idx {
+        if let Some(obj) = files[idx].as_object_mut() {
+            obj.insert("sheetCount".into(), json!(sheet_count));
+            obj.insert("topicCount".into(), json!(topic_count));
+            obj.insert("byteSize".into(), json!(pkg_bytes.len()));
+            obj.insert("sha256".into(), json!(sha));
+            obj.insert("blobPath".into(), json!(blob_path.display().to_string()));
+            obj.insert("revision".into(), json!(rev));
+            obj.insert("teamId".into(), json!(team_id));
+            obj.insert("synced".into(), json!(true));
+            obj.insert("remoteSynced".into(), json!(remote_synced));
+            obj.insert("updatedAtMs".into(), json!(cloud_store::now_ms()));
+        }
+    } else {
+        files.push(json!({
+            "id": file_id,
+            "title": title,
+            "space": space,
+            "folder": folder,
+            "teamId": team_id,
+            "sheetCount": sheet_count,
+            "topicCount": topic_count,
+            "byteSize": pkg_bytes.len(),
+            "sha256": sha,
+            "blobPath": blob_path.display().to_string(),
             "starred": false,
             "trashed": false,
             "revision": rev,
             "source": "saveToCloud",
+            "synced": true,
+            "remoteSynced": remote_synced,
+            "updatedAtMs": cloud_store::now_ms(),
         }));
-        id
-    };
+    }
 
     state.insert("files".into(), json!(files));
     state.insert("lastSyncedFileId".into(), json!(file_id));
@@ -455,12 +578,18 @@ pub(super) fn cloud_save_to_cloud(
         "teamId": team_id,
         "sheetCount": sheet_count,
         "topicCount": topic_count,
+        "byteSize": pkg_bytes.len(),
+        "sha256": sha,
         "revision": rev,
+        "synced": true,
+        "remoteSynced": remote_synced,
+        "verified": true,
+        "storeDir": root.display().to_string(),
         "uri": format!("xmind://cloud/files/{file_id}"),
     }))
 }
 
-/// 7. `cloud.uploadLocal`：上传本地文件到团队空间。
+/// 7. `cloud.uploadLocal`：读取本地文件完整字节并上传到团队空间，落盘/远端校验 SHA-256。
 pub(super) fn cloud_upload_local(
     session: &mut Session,
     args: &Args,
@@ -480,9 +609,9 @@ pub(super) fn cloud_upload_local(
         .unwrap_or("/")
         .to_string();
 
-    let (title, byte_size) = if let Some(ref p) = path_str {
-        let path = std::path::Path::new(p);
-        let meta = std::fs::metadata(path)
+    let (title, raw_bytes, sheet_count, topic_count) = if let Some(ref p) = path_str {
+        let path = Path::new(p);
+        let bytes = std::fs::read(path)
             .map_err(|e| CommandError::BadArgs(format!("无法读取本地文件 {p}: {e}")))?;
         let name = text(args, "title")
             .map(str::trim)
@@ -494,20 +623,59 @@ pub(super) fn cloud_upload_local(
                     .unwrap_or("uploaded")
                     .to_string()
             });
-        (name, meta.len())
+        // 若是合法 `.xmind` 包则解析真实画布与主题数，否则按原始二进制文件保留字节
+        let (sc, tc) = Session::from_bytes(bytes.clone())
+            .ok()
+            .filter(Session::is_readable)
+            .map(|parsed| (parsed.doc().sheets().len(), parsed.doc().live_count()))
+            .unwrap_or((session.doc().sheets().len(), doc_topic_count(session)));
+        (name, bytes, sc, tc)
     } else {
         let name = text(args, "title")
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| default_doc_title(session));
-        (name, 0)
+        let bytes = cloud_store::serialize_session_package(session)?;
+        (
+            name,
+            bytes,
+            session.doc().sheets().len(),
+            doc_topic_count(session),
+        )
     };
 
-    let mut state = load_cloud_state(session);
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let mut state = cloud_store::load_index(&root)?;
     let seq = next_counter(&mut state, "fileSeq");
     let rev = next_counter(&mut state, "revision");
     let file_id = format!("cloud-{seq}");
+    let byte_size = raw_bytes.len() as u64;
+
+    let (sha, blob_path) = cloud_store::put_blob_verified(&root, &raw_bytes)?;
+    let readback = cloud_store::get_blob_verified(&root, &sha)?;
+    if readback.len() != raw_bytes.len() {
+        return Err(CommandError::Io("上传后读回字节数不一致".into()));
+    }
+
+    let mut remote_synced = false;
+    if let Some(ep) = cloud_store::configured_endpoint(session) {
+        let token_env = cloud_store::configured_token_env(session);
+        let _ = cloud_store::upload_to_http_endpoint(
+            &ep,
+            token_env.as_deref(),
+            &cloud_store::HttpUpload {
+                file_id: &file_id,
+                title: &title,
+                space: "team",
+                folder: &folder,
+                bytes: &raw_bytes,
+                expected_sha: &sha,
+            },
+        )?;
+        remote_synced = true;
+    }
+
     let mut files = cloud_files(&state);
     files.push(json!({
         "id": file_id,
@@ -516,13 +684,18 @@ pub(super) fn cloud_upload_local(
         "folder": folder,
         "teamId": team_id,
         "byteSize": byte_size,
+        "sha256": sha,
+        "blobPath": blob_path.display().to_string(),
         "localPath": path_str,
-        "sheetCount": session.doc().sheets().len(),
-        "topicCount": doc_topic_count(session),
+        "sheetCount": sheet_count,
+        "topicCount": topic_count,
         "starred": false,
         "trashed": false,
         "revision": rev,
         "source": "uploadLocal",
+        "synced": true,
+        "remoteSynced": remote_synced,
+        "updatedAtMs": cloud_store::now_ms(),
     }));
     state.insert("files".into(), json!(files));
     save_cloud_state(session, state)?;
@@ -533,14 +706,19 @@ pub(super) fn cloud_upload_local(
         "teamId": team_id,
         "folder": folder,
         "byteSize": byte_size,
+        "sha256": sha,
+        "verified": true,
+        "remoteSynced": remote_synced,
+        "storeDir": root.display().to_string(),
         "uploaded": true,
     }))
 }
 
-/// 8. `cloud.myWorks`：我的导图（列表、文件夹、搜索、排序）。
+/// 8. `cloud.myWorks`：我的导图（列表、文件夹、搜索、排序、下载与打开恢复）。
 pub(super) fn cloud_my_works(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let action = text(args, "action").unwrap_or("list");
-    let mut state = load_cloud_state(session);
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let mut state = cloud_store::load_index(&root)?;
     let mut folders: Vec<String> = state
         .get("folders")
         .and_then(Value::as_array)
@@ -574,9 +752,70 @@ pub(super) fn cloud_my_works(session: &mut Session, args: &Args) -> Result<Value
         }));
     }
 
+    if action == "download" || action == "open" {
+        let file_id = text(args, "fileId")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CommandError::BadArgs(format!("{action} 需要 fileId 参数")))?;
+        let record = cloud_files(&state)
+            .into_iter()
+            .find(|f| f.get("id").and_then(Value::as_str) == Some(file_id))
+            .ok_or_else(|| CommandError::BadArgs(format!("未找到云端文件 {file_id}")))?;
+        if record
+            .get("trashed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Err(CommandError::BadArgs(format!(
+                "文件 {file_id} 在回收站中，请先还原再打开或下载"
+            )));
+        }
+        let sha = record
+            .get("sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CommandError::BadArgs(format!("云端文件 {file_id} 缺少实体校验摘要")))?;
+        let bytes = cloud_store::get_blob_verified(&root, sha)?;
+
+        if action == "download" {
+            let out_path = text(args, "path")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| CommandError::BadArgs("download 需要 path 输出路径".into()))?;
+            let target = Path::new(out_path);
+            if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            let overwrite = flag(args, "overwrite") == Some(true);
+            store::write_file(target, &bytes, overwrite)?;
+            return Ok(json!({
+                "action": "download",
+                "fileId": file_id,
+                "path": out_path,
+                "byteSize": bytes.len(),
+                "sha256": sha,
+                "verified": true,
+            }));
+        }
+
+        if session.is_dirty() && flag(args, "discardChanges") != Some(true) {
+            return Err(CommandError::Unsaved);
+        }
+        let reopened = Session::from_bytes(bytes.clone())?;
+        session.replace_with(reopened);
+        return Ok(json!({
+            "action": "open",
+            "fileId": file_id,
+            "byteSize": bytes.len(),
+            "sha256": sha,
+            "verified": true,
+            "sheets": session.doc().sheets().len(),
+            "topics": session.doc().live_count(),
+        }));
+    }
+
     if action != "list" && action != "search" {
         return Err(CommandError::BadArgs(format!(
-            "action 仅支持 list/search/createFolder，收到 {action}"
+            "action 仅支持 list/search/createFolder/download/open，收到 {action}"
         )));
     }
 
@@ -702,10 +941,11 @@ pub(super) fn cloud_starred(session: &mut Session, args: &Args) -> Result<Value,
     }))
 }
 
-/// 10. `cloud.trash`：回收站（list/move/restore/delete/empty）。
+/// 10. `cloud.trash`：持久化云端回收站（list/move/restore/delete/empty，恢复前校验实体完好，彻底删除回收无引用 blob）。
 pub(super) fn cloud_trash(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let action = text(args, "action").unwrap_or("list");
-    let mut state = load_cloud_state(session);
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let mut state = cloud_store::load_index(&root)?;
     let mut files = cloud_files(&state);
 
     match action {
@@ -718,6 +958,7 @@ pub(super) fn cloud_trash(session: &mut Session, args: &Args) -> Result<Value, C
                 "action": "list",
                 "files": trashed,
                 "count": trashed.len(),
+                "storeDir": root.display().to_string(),
             }))
         }
         "move" | "restore" => {
@@ -727,10 +968,21 @@ pub(super) fn cloud_trash(session: &mut Session, args: &Args) -> Result<Value, C
                 .ok_or_else(|| CommandError::BadArgs(format!("{action} 需要 fileId 参数")))?;
             let trashed_flag = action == "move";
             let mut found = false;
+            let mut verified_bytes: Option<usize> = None;
             for entry in &mut files {
                 if entry.get("id").and_then(Value::as_str) == Some(id) {
+                    if !trashed_flag && let Some(sha) = entry.get("sha256").and_then(Value::as_str)
+                    {
+                        // 恢复前强制验证对应实体 blob 存在且 SHA-256 完好
+                        verified_bytes = Some(cloud_store::verify_blob_exists(&root, sha)?);
+                    }
                     if let Some(obj) = entry.as_object_mut() {
                         obj.insert("trashed".into(), json!(trashed_flag));
+                        if trashed_flag {
+                            obj.insert("trashedAtMs".into(), json!(cloud_store::now_ms()));
+                        } else {
+                            obj.remove("trashedAtMs");
+                        }
                     }
                     found = true;
                     break;
@@ -745,6 +997,9 @@ pub(super) fn cloud_trash(session: &mut Session, args: &Args) -> Result<Value, C
                 "action": action,
                 "fileId": id,
                 "trashed": trashed_flag,
+                "verified": !trashed_flag && verified_bytes.is_some(),
+                "byteSize": verified_bytes,
+                "storeDir": root.display().to_string(),
             }))
         }
         "delete" => {
@@ -758,11 +1013,13 @@ pub(super) fn cloud_trash(session: &mut Session, args: &Args) -> Result<Value, C
                 return Err(CommandError::BadArgs(format!("未找到云端文件 {id}")));
             }
             state.insert("files".into(), json!(files));
+            let gc_removed = cloud_store::gc_unreferenced_blobs(&root, &state);
             save_cloud_state(session, state)?;
             Ok(json!({
                 "action": "delete",
                 "fileId": id,
                 "deleted": true,
+                "reclaimedBlobs": gc_removed,
             }))
         }
         "empty" => {
@@ -770,10 +1027,12 @@ pub(super) fn cloud_trash(session: &mut Session, args: &Args) -> Result<Value, C
             files.retain(|f| !f.get("trashed").and_then(Value::as_bool).unwrap_or(false));
             let removed = before - files.len();
             state.insert("files".into(), json!(files));
+            let gc_removed = cloud_store::gc_unreferenced_blobs(&root, &state);
             save_cloud_state(session, state)?;
             Ok(json!({
                 "action": "empty",
                 "removedCount": removed,
+                "reclaimedBlobs": gc_removed,
             }))
         }
         other => Err(CommandError::BadArgs(format!(

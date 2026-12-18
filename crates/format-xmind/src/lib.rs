@@ -19,6 +19,7 @@ mod template;
 mod write;
 
 pub use compare::{package_diff, semantic_diff};
+pub use crypto::{hmac_sha256_hex, sha256_hex};
 pub use error::FormatError;
 pub use json::MAX_JSON_DEPTH;
 pub use package::{

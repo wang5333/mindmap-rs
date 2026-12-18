@@ -5,6 +5,7 @@
 //! 撤销历史，要么文档保持原样。
 
 mod ai_provider;
+pub(crate) mod cloud_store;
 pub mod commands;
 mod error;
 mod focus;
@@ -106,6 +107,14 @@ struct SheetClipboard {
     topics: TopicClipboard,
 }
 
+struct EphemeralDir(PathBuf);
+
+impl Drop for EphemeralDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub struct Session {
     // 只有活动页持有其他会话，按标签顺序存放，跳过自身位置。
     inactive: Vec<Session>,
@@ -139,6 +148,7 @@ pub struct Session {
     pub(crate) file_cache: Vec<commands::file_ops::CacheEntry>,
     pub(crate) version_history: Vec<commands::file_ops::VersionEntry>,
     pub(crate) custom_themes: Vec<Value>,
+    ephemeral_cloud_dir: Option<Arc<EphemeralDir>>,
 }
 
 impl Session {
@@ -188,6 +198,7 @@ impl Session {
             file_cache: Vec::new(),
             version_history: Vec::new(),
             custom_themes: Vec::new(),
+            ephemeral_cloud_dir: None,
         }
     }
 
@@ -253,6 +264,7 @@ impl Session {
             file_cache: Vec::new(),
             version_history: Vec::new(),
             custom_themes: Vec::new(),
+            ephemeral_cloud_dir: None,
         })
     }
 
@@ -292,6 +304,7 @@ impl Session {
             file_cache: Vec::new(),
             version_history: Vec::new(),
             custom_themes: Vec::new(),
+            ephemeral_cloud_dir: None,
         })
     }
 
@@ -580,6 +593,34 @@ impl Session {
 
     pub(crate) fn encryption_password(&self) -> Option<&str> {
         self.encryption_password.as_deref()
+    }
+
+    /// 显式设置持久化云端仓库目录（供 CLI / 桌面端持久化云端数据与版本历史）。
+    pub fn set_cloud_store_root(&mut self, dir: PathBuf) -> Result<(), CommandError> {
+        let s = dir.display().to_string();
+        let _ = cloud_store::resolve_store_dir(self, Some(&s))?;
+        Ok(())
+    }
+
+    pub(crate) fn ephemeral_cloud_dir(&self) -> Option<&Path> {
+        self.ephemeral_cloud_dir.as_deref().map(|d| d.0.as_path())
+    }
+
+    pub(crate) fn ensure_ephemeral_cloud_dir(&mut self) -> PathBuf {
+        if let Some(existing) = &self.ephemeral_cloud_dir {
+            return existing.0.clone();
+        }
+        let dir = cloud_store::alloc_ephemeral_dir();
+        self.ephemeral_cloud_dir = Some(Arc::new(EphemeralDir(dir.clone())));
+        dir
+    }
+
+    pub(crate) fn mark_saved_clean(&mut self) {
+        self.saved_state = self.history.state();
+    }
+
+    pub(crate) fn set_path_for_restore(&mut self, path: PathBuf) {
+        self.path = Some(path);
     }
 
     /// 判断当前文档状态是否应以真实加密格式保存，并返回 `(明文口令, 可选提示)`。
@@ -948,6 +989,7 @@ impl Session {
         next.toolbar_text = self.toolbar_text;
         next.file_cache = std::mem::take(&mut self.file_cache);
         next.custom_themes = std::mem::take(&mut self.custom_themes);
+        next.ephemeral_cloud_dir = self.ephemeral_cloud_dir.clone();
         next
     }
 

@@ -141,3 +141,72 @@ fn run_save_refuses_a_dirty_tab_without_a_path() {
     assert!(text.contains("没有保存位置"), "{text}");
     assert_eq!(std::fs::read(&a).unwrap(), before, "不会只保存一部分");
 }
+
+#[test]
+fn cli_cloud_persists_real_package_across_process_restarts() {
+    let dir = TempDir::new("cli-cloud-persist");
+    let cloud_root = dir.path("cloud-vault");
+    let src = dir.path("source.xmind");
+    let downloaded = dir.path("restored.xmind");
+    write_document(&src, "CLI持久化测试", "跨进程子节点");
+
+    // 进程 1：上传完整导图到云端
+    let out1 = Command::new(env!("CARGO_BIN_EXE_mm"))
+        .env("MINDMAP_CLOUD_ROOT", &cloud_root)
+        .args([
+            "run",
+            &src,
+            "-c",
+            r#"cloud.saveToCloud {"title":"重启验证导图"}"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out1.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out1.stdout),
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    let line1: Value = serde_json::from_str(
+        String::from_utf8_lossy(&out1.stdout)
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(line1["ok"], true);
+    let file_id = line1["result"]["fileId"].as_str().unwrap().to_string();
+
+    // 进程 2：完全重启 CLI，列出云端文件并下载还原
+    let dl_cmd = format!(
+        r#"cloud.myWorks {{"action":"download","fileId":"{file_id}","path":"{}"}}"#,
+        downloaded.replace('\\', "\\\\")
+    );
+    let out2 = Command::new(env!("CARGO_BIN_EXE_mm"))
+        .env("MINDMAP_CLOUD_ROOT", &cloud_root)
+        .args([
+            "run",
+            "-c",
+            r#"cloud.myWorks {"action":"list"}"#,
+            "-c",
+            &dl_cmd,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out2.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out2.stdout),
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    let lines: Vec<Value> = String::from_utf8_lossy(&out2.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["result"]["count"], 1);
+    assert_eq!(lines[0]["result"]["files"][0]["title"], "重启验证导图");
+    assert_eq!(lines[1]["result"]["verified"], true);
+
+    let reopened = Session::open(Path::new(&downloaded)).unwrap();
+    assert_eq!(reopened.doc().live_count(), 2);
+}

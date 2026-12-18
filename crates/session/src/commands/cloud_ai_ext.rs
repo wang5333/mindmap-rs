@@ -9,6 +9,7 @@ use super::cloud_ext::{cloud_files, load_cloud_state, save_cloud_state};
 use super::fields::{Owner, array_field, set_array};
 use super::share_ext::is_valid_email;
 use super::{flag, index, required_topic, text};
+use crate::cloud_store;
 use crate::{Args, CommandError, Session};
 
 pub(super) const AI_STATE_KEY: &str = "ai.state";
@@ -403,7 +404,7 @@ pub(super) fn cloud_move_file(session: &mut Session, args: &Args) -> Result<Valu
     }))
 }
 
-/// 4. `cloud.multiSheetUpload`：上传多画布导图（支持超过 3 张画布的整包或拆分上传）。
+/// 4. `cloud.multiSheetUpload`：上传多画布导图（支持超过 3 张画布的整包或真实拆分打包上传与读回校验）。
 pub(super) fn cloud_multi_sheet_upload(
     session: &mut Session,
     args: &Args,
@@ -423,9 +424,11 @@ pub(super) fn cloud_multi_sheet_upload(
         )));
     }
 
-    let mut state = load_cloud_state(session);
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let mut state = cloud_store::load_index(&root)?;
     let mut files = cloud_files(&state);
     let mut uploaded_ids = Vec::new();
+    let mut uploads = Vec::new();
     let base_title = text(args, "title")
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -442,27 +445,82 @@ pub(super) fn cloud_multi_sheet_upload(
         let rev = next_seq(&mut state, "revision");
         let id = format!("cloud-{seq}");
         let start = idx * chunk_size;
-        let end = ((idx + 1) * chunk_size).min(sheet_count);
-        let count_in_chunk = if chunks == 1 {
+        let end = if chunks == 1 {
             sheet_count
         } else {
-            end.saturating_sub(start)
+            ((idx + 1) * chunk_size).min(sheet_count)
         };
+        let sheet_indices: Vec<usize> = (start..end).collect();
+        let count_in_chunk = sheet_indices.len();
         let title = if chunks == 1 {
             base_title.to_string()
         } else {
             format!("{base_title} ({}/{})", idx + 1, chunks)
         };
+
+        let (pkg_bytes, topic_count) = if chunks == 1 {
+            (
+                cloud_store::serialize_session_package(session)?,
+                session.doc().live_count(),
+            )
+        } else {
+            cloud_store::extract_sheets_package(session, &sheet_indices)?
+        };
+        let (sha, blob_path) = cloud_store::put_blob_verified(&root, &pkg_bytes)?;
+        let readback = cloud_store::get_blob_verified(&root, &sha)?;
+        if let Some((pw, _)) = session.active_encryption() {
+            let parsed = Session::from_bytes_with_password(readback, &pw)?;
+            if parsed.doc().sheets().len() != count_in_chunk {
+                return Err(CommandError::Io("多画布拆包读回校验画布数不一致".into()));
+            }
+        } else if session.is_readable() {
+            let parsed = Session::from_bytes(readback)?;
+            if parsed.doc().sheets().len() != count_in_chunk {
+                return Err(CommandError::Io("多画布拆包读回校验画布数不一致".into()));
+            }
+        }
+
+        if let Some(ep) = cloud_store::configured_endpoint(session) {
+            let token_env = cloud_store::configured_token_env(session);
+            let _ = cloud_store::upload_to_http_endpoint(
+                &ep,
+                token_env.as_deref(),
+                &cloud_store::HttpUpload {
+                    file_id: &id,
+                    title: &title,
+                    space,
+                    folder: "/",
+                    bytes: &pkg_bytes,
+                    expected_sha: &sha,
+                },
+            )?;
+        }
+
         files.push(json!({
             "id": id,
             "title": title,
             "space": space,
             "folder": "/",
             "sheetCount": count_in_chunk,
+            "topicCount": topic_count,
+            "byteSize": pkg_bytes.len(),
+            "sha256": sha,
+            "blobPath": blob_path.display().to_string(),
             "starred": false,
             "trashed": false,
             "revision": rev,
             "source": "multiSheetUpload",
+            "synced": true,
+            "updatedAtMs": cloud_store::now_ms(),
+        }));
+        uploads.push(json!({
+            "fileId": id,
+            "title": title,
+            "sheetCount": count_in_chunk,
+            "topicCount": topic_count,
+            "byteSize": pkg_bytes.len(),
+            "sha256": sha,
+            "verified": true,
         }));
         uploaded_ids.push(id);
     }
@@ -477,6 +535,9 @@ pub(super) fn cloud_multi_sheet_upload(
         "chunkSize": chunk_size,
         "uploadedFileIds": uploaded_ids,
         "uploadedCount": uploaded_ids.len(),
+        "uploads": uploads,
+        "verified": true,
+        "storeDir": root.display().to_string(),
     }))
 }
 
@@ -582,42 +643,105 @@ pub(super) fn cloud_comments(session: &mut Session, args: &Args) -> Result<Value
     }
 }
 
-/// 6. `cloud.syncStatus`：连接状态查询、离线切换与重新连接。
+/// 6. `cloud.syncStatus`：真实连接状态查询、后端配置、离线切换、重新连接与待同步队列冲刷。
 pub(super) fn cloud_sync_status(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let action = text(args, "action").unwrap_or("status");
-    let mut state = load_cloud_state(session);
+    if action == "configure" {
+        cloud_store::set_http_endpoint(session, text(args, "endpoint"), text(args, "tokenEnv"))?;
+    }
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let mut state = cloud_store::load_index(&root)?;
+    let endpoint = cloud_store::configured_endpoint(session);
+    let token_env = cloud_store::configured_token_env(session);
     let cur_status = state
         .get("syncStatus")
         .and_then(Value::as_str)
         .unwrap_or("connected")
         .to_string();
 
+    let mut flushed_count = 0usize;
     let (status, notice) = match action {
-        "status" => {
-            let msg = if cur_status == "offline" {
-                "当前处于离线模式，修改将保存在本地并在重连后同步"
+        "configure" => {
+            if let Some(ref ep) = endpoint {
+                cloud_store::probe_http_endpoint(ep, token_env.as_deref())?;
+                (
+                    "connected".to_string(),
+                    "已配置并验证自托管云端 HTTP 服务连通",
+                )
             } else {
-                "云端连接正常"
-            };
-            (cur_status, msg)
+                ("connected".to_string(), "已配置持久化云端存储目录")
+            }
         }
-        "offline" => ("offline".to_string(), "已切换为离线模式"),
-        "reconnect" => ("connected".to_string(), "已重新连接到云端"),
+        "status" => {
+            let pending_q = cloud_store::index_pending_queue(&state).len();
+            if cur_status == "offline" {
+                (
+                    cur_status,
+                    "当前处于离线模式，修改已写入本地待同步队列并在重连后自动冲刷",
+                )
+            } else if let Some(ref ep) = endpoint {
+                match cloud_store::probe_http_endpoint(ep, token_env.as_deref()) {
+                    Ok(_) => (
+                        "connected".to_string(),
+                        if pending_q > 0 {
+                            "云端服务在线，存在待冲刷的离线同步项"
+                        } else {
+                            "云端连接正常"
+                        },
+                    ),
+                    Err(_) => (
+                        "disconnected".to_string(),
+                        "无法连接已配置的自托管云端服务，请检查网络或服务状态",
+                    ),
+                }
+            } else {
+                ("connected".to_string(), "云端持久化存储正常")
+            }
+        }
+        "offline" => (
+            "offline".to_string(),
+            "已切换为离线模式，待同步内容将暂存本地队列",
+        ),
+        "reconnect" | "sync" => {
+            if let Some(ref ep) = endpoint {
+                cloud_store::probe_http_endpoint(ep, token_env.as_deref())?;
+            }
+            flushed_count = cloud_store::flush_pending_queue(
+                &root,
+                &mut state,
+                endpoint.as_deref(),
+                token_env.as_deref(),
+            )?;
+            (
+                "connected".to_string(),
+                if flushed_count > 0 {
+                    "已重新连接并完成离线队列同步校验"
+                } else {
+                    "已重新连接到云端"
+                },
+            )
+        }
         other => {
             return Err(CommandError::BadArgs(format!(
-                "action 仅支持 status/offline/reconnect，收到 {other}"
+                "action 仅支持 status/offline/reconnect/sync/configure，收到 {other}"
             )));
         }
     };
 
-    let pending_changes = usize::from(session.is_dirty());
+    let pending_queue_count = cloud_store::index_pending_queue(&state).len();
+    let pending_changes = usize::from(session.is_dirty()) + pending_queue_count;
     state.insert("syncStatus".into(), json!(status));
     save_cloud_state(session, state)?;
 
     Ok(json!({
         "status": status,
         "online": status == "connected",
+        "backend": if endpoint.is_some() { "http" } else { "directory" },
+        "storeDir": root.display().to_string(),
+        "endpoint": endpoint,
         "pendingChanges": pending_changes,
+        "pendingQueueCount": pending_queue_count,
+        "flushedCount": flushed_count,
         "notice": notice,
     }))
 }
