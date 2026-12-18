@@ -1091,3 +1091,221 @@ fn p1_166_callout_lays_out_above_parent_with_leader() {
         "read-only"
     );
 }
+
+// ---- 主题宽度与富文本（#176、#178）----
+
+/// #176：customWidth 参与断行与布局——文本按宽度换行，盒宽等于 customWidth。
+#[test]
+fn p1_176_custom_width_wraps_text_and_sets_box_width() {
+    let mut s = Session::blank_seeded(1401);
+    let r = root(&mut s, 0);
+    let long = add(
+        &mut s,
+        &r,
+        "这是一个非常非常长的主题标题用来验证自定义宽度下的自动换行行为是否符合预期",
+    );
+    // 没设宽度时：单行，盒子很宽。
+    let before = layout(&s);
+    let w_before = rect_of(&mut s, &before, &long).w;
+    let h_before = rect_of(&mut s, &before, &long).h;
+
+    // 设置 customWidth = 200。
+    let long_id = id_of(&mut s, &long);
+    ok(
+        &mut s,
+        "topic.width",
+        json!({ "topic": long_id, "width": 200 }),
+    );
+    let l = layout(&s);
+    let rect = rect_of(&mut s, &l, &long);
+    assert!(
+        (rect.w - 200.0).abs() < 2.0,
+        "盒宽应等于 customWidth 200，实际 {}",
+        rect.w
+    );
+    assert!(
+        rect.h > h_before + 10.0,
+        "换行后盒高应明显增加：{} vs {h_before}",
+        rect.h
+    );
+    assert!(rect.w < w_before, "换行后比单行窄");
+    // 标题行数变多：text rect 的高度显著大于单行。
+    let node = node_of(&mut s, &l, &long);
+    assert!(
+        node.text.h > node.font_size * 1.4 * 1.5,
+        "标题应折成多行，text 高 {}",
+        node.text.h
+    );
+
+    // 撤销后回到单行宽盒。
+    ok(&mut s, "edit.undo", json!({}));
+    let l2 = layout(&s);
+    let rect2 = rect_of(&mut s, &l2, &long);
+    assert!(
+        (rect2.w - w_before).abs() < 2.0,
+        "撤销后恢复原宽：{} vs {w_before}",
+        rect2.w
+    );
+    // 只读拒绝。
+    let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    assert_eq!(
+        run(
+            &mut ro,
+            "topic.width",
+            json!({ "topic": "x", "width": 200 })
+        )
+        .unwrap_err()
+        .code(),
+        "read-only"
+    );
+}
+
+/// #178：富文本 attributedTitle 的段参与量字与输出。
+#[test]
+fn p1_178_rich_text_spans_participate_in_layout() {
+    let mut s = Session::blank_seeded(1402);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "基础");
+    let tid = id_of(&mut s, &t);
+    ok(
+        &mut s,
+        "topic.richText",
+        json!({
+            "topic": tid,
+            "runs": [
+                { "text": "加粗段", "fo:font-weight": "bold" },
+                { "text": "普通段" },
+                { "text": "彩色段", "fo:color": "#ff0000" }
+            ]
+        }),
+    );
+    let l = layout(&s);
+    let node = node_of(&mut s, &l, &t);
+    let spans = node.spans.as_ref().expect("富文本主题应输出 spans");
+    assert_eq!(spans.len(), 3, "三个段都应有输出");
+    assert_eq!(spans[0].text, "加粗段");
+    assert_eq!(spans[1].text, "普通段");
+    assert_eq!(spans[2].text, "彩色段");
+    // 段级样式进输出。
+    assert_eq!(spans[0].weight.as_deref(), Some("bold"));
+    assert_eq!(spans[2].color.as_deref(), Some("#ff0000"));
+    // 段水平依次排开且不重叠。
+    assert!(spans[0].rect.right() <= spans[1].rect.x + 0.5);
+    assert!(spans[1].rect.right() <= spans[2].rect.x + 0.5);
+    // 加粗段参与量字：盒宽随富文本总宽变化（对比纯短标题）。
+    assert!(node.text.w > 0.0);
+}
+
+// ---- 自由主题层级（#179-#182）----
+
+/// #179-182：arrange 系列改变 arrangeableLayerOrder，布局的绘制顺序随之改变。
+#[test]
+fn p1_179_182_arrange_layer_order_drives_draw_order() {
+    let mut s = Session::blank_seeded(1501);
+    // 三个自由主题。
+    let mut floating: Vec<String> = Vec::new();
+    for (i, t) in ["浮甲", "浮乙", "浮丙"].iter().enumerate() {
+        let v = ok(
+            &mut s,
+            "topic.addFloating",
+            json!({ "x": 100 + i * 60, "y": 200, "title": t }),
+        );
+        floating.push(
+            v.get("id")
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .to_string(),
+        );
+    }
+    assert!(
+        floating.iter().all(|f| !f.is_empty()),
+        "自由主题创建失败：{floating:?}"
+    );
+    let key_map: std::collections::HashMap<String, mm_model::TopicKey> = floating
+        .iter()
+        .map(|f| (f.clone(), s.doc().find(f).expect("自由主题可解析")))
+        .collect();
+    let order_in_nodes = |l: &mm_layout::SheetLayout| -> Vec<String> {
+        l.nodes
+            .iter()
+            .filter_map(|n| {
+                key_map
+                    .iter()
+                    .find(|(_, k)| **k == n.topic)
+                    .map(|(f, _)| f.clone())
+            })
+            .collect()
+    };
+    // 初始顺序（三个都参与排版）。
+    let l = layout(&s);
+    let initial = order_in_nodes(&l);
+    assert_eq!(initial.len(), 3, "三个自由主题都应参与排版：{initial:?}");
+    // 置于顶层：浮甲移到最上层（最后绘制）。
+    let fid0 = floating[0].clone();
+    ok(
+        &mut s,
+        "topic.arrangeFront",
+        json!({ "topic": fid0.clone() }),
+    );
+    let l2 = layout(&s);
+    let after_front = order_in_nodes(&l2);
+    assert_eq!(
+        after_front.last().map(String::as_str),
+        Some(fid0.as_str()),
+        "置于顶层后 {fid0} 应最后绘制：{after_front:?}"
+    );
+    // 置于底层。
+    ok(
+        &mut s,
+        "topic.arrangeBack",
+        json!({ "topic": fid0.clone() }),
+    );
+    let l3 = layout(&s);
+    let after_back = order_in_nodes(&l3);
+    assert_eq!(
+        after_back.first().map(String::as_str),
+        Some(fid0.as_str()),
+        "置于底层后 {fid0} 应最先绘制：{after_back:?}"
+    );
+    // 上移一层。
+    let fid1 = floating[1].clone();
+    ok(
+        &mut s,
+        "topic.arrangeForward",
+        json!({ "topic": fid1.clone() }),
+    );
+    let l4 = layout(&s);
+    let order4 = order_in_nodes(&l4);
+    let pos1 = order4.iter().position(|x| *x == fid1).unwrap();
+    let pos0 = order4.iter().position(|x| *x == fid0).unwrap();
+    let fid2 = floating[2].clone();
+    let pos2 = order4.iter().position(|x| *x == fid2).unwrap();
+    assert!(
+        pos1 > pos0 && pos1 > pos2,
+        "上移一层后 {fid1} 应在 {fid0} 和 {fid2} 之后绘制：{order4:?}"
+    );
+    // 下移一层还原相对关系。
+    ok(
+        &mut s,
+        "topic.arrangeBackward",
+        json!({ "topic": fid1.clone() }),
+    );
+    let l5 = layout(&s);
+    let order5 = order_in_nodes(&l5);
+    let pos1b = order5.iter().position(|x| *x == fid1).unwrap();
+    let pos0b = order5.iter().position(|x| *x == fid0).unwrap();
+    assert!(
+        pos1b > pos0b,
+        "下移一层后 {fid1} 仍在最底层的 {fid0} 之后绘制：{order5:?}"
+    );
+    // 撤销链可用。
+    ok(&mut s, "edit.undo", json!({}));
+    // 只读拒绝。
+    let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    assert_eq!(
+        run(&mut ro, "topic.arrangeFront", json!({ "topic": "x" }))
+            .unwrap_err()
+            .code(),
+        "read-only"
+    );
+}

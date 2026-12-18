@@ -324,6 +324,20 @@ pub struct Placed {
     /// 附属主题类别（"summary" / "callout"）。普通主题为 `None`。
     /// 附属主题不占父主题的普通子主题位次，位置由概要/标注规则计算。
     pub aux: Option<String>,
+    /// 富文本标题的段（attributedTitle），位置相对主题盒子左上角。
+    /// 纯文本主题为 `None`。粗体的宽度修正在 TextMeasurer 能力之外，
+    /// 量字按普通字重（如实简化，见 tidy.rs）。
+    pub spans: Option<Vec<PlacedSpan>>,
+}
+
+/// 富文本标题的一段。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedSpan {
+    pub text: String,
+    pub rect: Rect,
+    pub weight: Option<String>,
+    pub color: Option<String>,
+    pub font_size: f32,
 }
 
 /// 主题的编号。位置相对主题盒子的左上角，宽上限 300（docs/format/06 §1.1）。
