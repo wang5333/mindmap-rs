@@ -7,7 +7,7 @@
 use super::fields::{Owner, extension, set_extension, unknown_shape};
 use super::{Args, flag, id_of, index, required_topic, sheet, text, write_export};
 use crate::{CommandError, Session};
-use mm_export::{PdfImagePage, pdf_from_jpegs, text_image_page};
+use mm_export::{PdfImagePage, pdf_from_jpegs};
 use mm_model::{Op, TopicKey};
 use serde_json::{Map, Value, json};
 use std::path::Path;

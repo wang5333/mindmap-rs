@@ -104,6 +104,7 @@ pub fn rasterize(
 
 /// 完整版位图渲染：附加物（关系线、外框、概要、标注、编号）参与画面与画布尺寸，
 /// 叠加层（水印、署名）画在图像上。
+#[allow(clippy::too_many_arguments)]
 pub fn rasterize_full(
     options: &RasterOptions,
     date: Option<&str>,

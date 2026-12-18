@@ -9,22 +9,22 @@ pub(super) fn export_jpeg(session: &mut Session, args: &Args) -> Result<Value, C
 }
 
 /// 一张画布的渲染结果（含附加物与叠加层）。
+/// 单画布渲染结果。
+struct RenderedSheet {
+    bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+    skipped_images: usize,
+    adornments: mm_export::Adornments,
+    layout: mm_layout::SheetLayout,
+}
+
 fn render_one(
     session: &Session,
     sheet_idx: usize,
     branch: Option<TopicKey>,
     format: RasterFormat,
-) -> Result<
-    (
-        Vec<u8>,
-        u32,
-        u32,
-        usize,
-        mm_export::Adornments,
-        mm_layout::SheetLayout,
-    ),
-    CommandError,
-> {
+) -> Result<RenderedSheet, CommandError> {
     let (layout, adornments) = match branch {
         Some(key) => export_helpers::branch_layout_adornments(session, sheet_idx, key)?,
         None => export_helpers::layout_with_adornments(session, sheet_idx)?,
@@ -44,7 +44,14 @@ fn render_one(
         &overlays,
     )
     .map_err(CommandError::BadArgs)?;
-    Ok((bytes, width, height, skipped, adornments, layout))
+    Ok(RenderedSheet {
+        bytes,
+        width,
+        height,
+        skipped_images: skipped,
+        adornments,
+        layout,
+    })
 }
 
 /// 多画布导出时的文件名：`<stem>-<序号>.<ext>`。只有一个文件时仍用原名。
@@ -129,8 +136,11 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
         mm_layout::SheetLayout,
     )> = None;
     for (n, &sheet_idx) in targets.iter().enumerate() {
-        let (bytes, width, height, skipped, adornments, layout) =
-            render_one(session, sheet_idx, branch, format)?;
+        let rendered = render_one(session, sheet_idx, branch, format)?;
+        let (width, height, skipped) = (rendered.width, rendered.height, rendered.skipped_images);
+        let bytes = rendered.bytes.clone();
+        let adornments = rendered.adornments.clone();
+        let layout = rendered.layout.clone();
         let target = sheet_path(path, n, targets.len());
         if target == path
             && let Some(source) = session.path()

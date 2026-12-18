@@ -441,6 +441,7 @@ fn range_union(
 
 // ---- 外框 ----
 
+#[allow(clippy::too_many_arguments)]
 fn boundaries_for(
     doc: &Document,
     parent_key: TopicKey,
@@ -680,6 +681,7 @@ fn aux_placed(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn summaries_for(
     doc: &Document,
     parent_key: TopicKey,
@@ -861,6 +863,7 @@ fn brace_rect_node(node: &Placed) -> Rect {
 
 // ---- 标注 ----
 
+#[allow(clippy::too_many_arguments)]
 fn callouts_for(
     doc: &Document,
     parent_key: TopicKey,

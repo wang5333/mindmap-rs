@@ -673,7 +673,7 @@ fn export_zone_document(
             let result = mm_export::markdown(session.doc(), key);
             total += result.topics;
             md.push_str(&result.text);
-            md.push_str("\n");
+            md.push('\n');
         }
         write_export(path, md.as_bytes(), overwrite)?;
         return Ok(json!({
@@ -884,10 +884,7 @@ pub(super) fn copy_as_image(session: &mut Session, args: &Args) -> Result<Value,
     let clipboard = if flag(args, "clipboard") == Some(true) {
         write_image_clipboard(
             png_bytes.as_deref(),
-            format,
             session,
-            sheet_idx,
-            branch_key,
             &layout,
             &adornments,
             &overlays,
@@ -914,10 +911,7 @@ pub(super) fn copy_as_image(session: &mut Session, args: &Args) -> Result<Value,
 #[allow(clippy::too_many_arguments)]
 fn write_image_clipboard(
     png_bytes: Option<&[u8]>,
-    format: &str,
     session: &Session,
-    sheet_idx: usize,
-    branch_key: Option<TopicKey>,
     layout: &mm_layout::SheetLayout,
     adornments: &mm_export::Adornments,
     overlays: &mm_export::Overlays,
@@ -1438,30 +1432,6 @@ fn detect_branch_format<'a>(
     }
 }
 
-fn detect_image_format<'a>(
-    explicit: Option<&'a str>,
-    path: &Path,
-) -> Result<&'a str, CommandError> {
-    if let Some(fmt) = explicit {
-        return match fmt {
-            "png" | "jpeg" | "jpg" | "svg" => Ok(if fmt == "jpg" { "jpeg" } else { fmt }),
-            other => Err(CommandError::BadArgs(format!(
-                "不支持的图片导出格式 {other}"
-            ))),
-        };
-    }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    match ext.as_str() {
-        "svg" => Ok("svg"),
-        "jpg" | "jpeg" => Ok("jpeg"),
-        _ => Ok("png"),
-    }
-}
-
 /// 专区导出格式检测：图片格式之外补 PDF 与 Office 文档（docx/xlsx/pptx）。
 fn detect_zone_format<'a>(explicit: Option<&'a str>, path: &Path) -> Result<&'a str, CommandError> {
     if let Some(fmt) = explicit {
@@ -1511,21 +1481,6 @@ fn sanitize_filename(raw: &str, fallback_index: usize) -> String {
     } else {
         trimmed.chars().take(48).collect()
     }
-}
-
-fn crop_svg_viewbox(svg: &str, x: f64, y: f64, w: f64, h: f64) -> String {
-    let Some(start) = svg.find("viewBox=\"") else {
-        return svg.to_string();
-    };
-    let rest = &svg[start + 9..];
-    let Some(end) = rest.find('"') else {
-        return svg.to_string();
-    };
-    let mut out = String::with_capacity(svg.len() + 32);
-    out.push_str(&svg[..start + 9]);
-    out.push_str(&format!("{x:.1} {y:.1} {w:.1} {h:.1}"));
-    out.push_str(&rest[end..]);
-    out
 }
 
 fn encode_base64(input: &[u8]) -> String {

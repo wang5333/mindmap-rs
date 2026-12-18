@@ -4,7 +4,7 @@
 //! 图片 XObject 填满页面（页面大小等于图像像素数，1 像素记 1 点）。
 //! 只写导出所需的最小对象：目录、页树、页、内容流、图像。
 
-use crate::raster::{RasterFormat, RasterOptions, rasterize, svg_to_jpeg};
+use crate::raster::{RasterFormat, RasterOptions, svg_to_jpeg};
 use crate::{Adornments, Overlays};
 use mm_layout::SheetLayout;
 use mm_model::Document;

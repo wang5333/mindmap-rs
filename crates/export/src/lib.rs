@@ -162,6 +162,7 @@ fn union_rect(a: mm_layout::Rect, b: mm_layout::Rect) -> mm_layout::Rect {
 
 /// `frame` 覆盖整张图尺寸与内容平移：专区导出用它把专区范围对齐到视口。
 /// 四元组为 (宽, 高, dx, dy)。
+#[allow(clippy::too_many_arguments)]
 fn render_svg(
     doc: &Document,
     layout: &SheetLayout,

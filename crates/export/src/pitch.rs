@@ -72,7 +72,7 @@ fn collect_bullets(doc: &Document, key: TopicKey, max_depth: usize) -> Vec<(usiz
         }
         let Some(t) = doc.topic(k) else { continue };
         out.push((d, t.title_str().replace(['\r', '\n'], " ")));
-        if d + 1 <= max_depth {
+        if d < max_depth {
             for &child in t.children().iter().rev() {
                 stack.push((child, d + 1));
             }

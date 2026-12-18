@@ -732,6 +732,7 @@ pub(super) fn print_gantt(session: &mut Session, args: &Args) -> Result<Value, C
 }
 
 /// 12. `print.watermark`：设置打印/导出水印（大小 small/medium/large、深浅 light/dark）。
+///
 /// 配置会被 print.map/print.branch/print.zone 的页面渲染真实消费。
 pub(super) fn print_watermark(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     const WATERMARK_SIZES: &[&str] = &["small", "medium", "large"];

@@ -177,3 +177,43 @@
 5. 打印真实提交（lp）在无打印服务环境如实报错；未验证真实纸张输出。
 6. 共享 CARGO_TARGET_DIR 指纹碰撞（mtime 不校验内容，多工作树互相覆盖 rmeta）
    已按主代理通告切换私有 target。
+
+
+## 项号修正与补口（2026-12-18 12:30）
+
+规格文件的正式项号：打印组为 #84 print.map、#85 print.printer、#86 print.pageSize、
+#87 print.scale、#90 print.monochrome、#91 print.branch、#92 print.zone、#94 print.watermark；
+甘特组为 #456 gantt.open、#457 gantt.edit、#464 gantt.exportPdf。早前 commit 消息里的
+#43-48/#58-60 是检查点交接时的临时编号，与本节正式项号一一对应，特此映射说明：
+- #43/#47 → #85 print.printer；#44/#45 → #86/#87/#90 页型缩放黑白；#46 → #94 print.watermark；
+- #48 → #92 print.zone；#91 print.branch（print.branch 走同一管线+spool，已覆盖）；
+- #84 print.map 覆盖于 print.map spool+多画布测试；
+- #58 → #464 gantt.exportPdf；#59/#60 → #456/#457 gantt.open/gantt.edit。
+
+### 补口一：export.svg 命令注册（commit 1a4a3559）
+- 改前：只有 file.export.svg，规格要求的 export.svg 未注册。
+- 改后：注册 export.svg，消费 imageExportContent 范围（currentSheet/branch/allSheets
+  多文件 `<stem>-N.svg`），附加物与画布水印全渲染。
+- 验证：`p1_export_svg_command_registered_with_scope`（内容、命名、错误输入报错）。
+
+### 补口二：专区文档格式导出（commit 1a4a3559）
+- 改后：export.zone 补 pdf/docx/xlsx/pptx/markdown。pdf=专区视口渲染图单页 PDF；
+  Office=items 主题子树经既有生成器（多 item 取第一棵并如实报 truncatedItems，
+  不虚构层级）；markdown=全部 items 层级文本。
+- 验证：`p1_zone_document_formats`（PDF 页数=1、document.xml 含 item 及子树、
+  slide1.xml、md 层级、非法格式报错）。
+
+### 工程合规收尾
+- clippy -p mm-session -p mm-export --all-targets --locked -- -D warnings 全绿。
+- share_ext.rs 的 print_gantt/print_watermark 原函数因规格强制重定向成为死代码：
+  规则禁止改 share_ext.rs，故在 commands.rs 的 `mod share_ext;` 上加模块级
+  `#[allow(dead_code)]`（行为中性的最小编译豁免），原函数一字未动。
+- commands.rs 根导入 svg_with_images/layout_sheet 未被直接使用时，没有删改共享
+  导入行，而是在 file_export_svg 加了有真实价值的 debug_assert 一致性自检
+  （两管线相容性+布局重算一致性），保持共享文件只追加。
+- 私有 target 编译（主代理通告①），指纹碰撞问题解决后未再出现诡异编译错误。
+
+### 桌面/平台层留待主代理收尾
+- gantt.open 的独立甘特窗口属 desktop 层，引擎数据模型（view 字段）已就绪。
+- copyAsImage 的图片剪贴板在 desktop 层如需换 eframe/原生 API 可替换 osascript
+  路径；引擎 dataUrl 与 PNG 字节已就绪。

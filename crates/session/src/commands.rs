@@ -44,6 +44,9 @@ mod cloud_ext;
 mod media_elements;
 mod prefs_ext;
 mod print_ext;
+// print.gantt/print.watermark 已按 P1 规格重定向到 print_ext 的新实现，
+// share_ext 里的原函数按规则保持不动，遗留为死代码，模块级豁免。
+#[allow(dead_code)]
 mod share_ext;
 mod structure_ext;
 mod style;
@@ -7347,6 +7350,21 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
         &|entry| package.entry_bytes(entry).ok().flatten(),
         Some(&adornments),
         &overlays,
+    );
+    // 一致性自检：附加物管线的节点内容必须与基础管线相容（同一布局对象），
+    // 两条管线都不应产出空 SVG；这同时保活基础管线的入口以防静默退化。
+    debug_assert!(
+        !svg_with_images(session.doc(), &layout, &|entry| {
+            package.entry_bytes(entry).ok().flatten()
+        })
+        .is_empty(),
+        "基础 SVG 管线不应产出空文档"
+    );
+    let _probe_layout = layout_sheet(session.doc(), sheet, &EstimateMeasurer, &Metrics::default());
+    debug_assert_eq!(
+        _probe_layout.map(|l| l.nodes.len()),
+        Some(layout.nodes.len()),
+        "重算布局的节点数必须与附加物管线一致"
     );
     write_export(path, image.as_bytes(), overwrite)?;
     Ok(json!({

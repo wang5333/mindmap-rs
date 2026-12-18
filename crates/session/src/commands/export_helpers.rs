@@ -6,7 +6,7 @@ use crate::{CommandError, Session};
 use mm_export::{Adornments, Overlays, TextWatermark, adorn_sheet};
 use mm_layout::{EstimateMeasurer, Metrics, Rect, SheetLayout, layout_sheet};
 use mm_model::TopicKey;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// 计算一张画布的布局与附加物。附加物几何规则见 `mm_export::adorn` 模块文档。
 pub(crate) fn layout_with_adornments(
@@ -258,18 +258,5 @@ pub(crate) fn zone_rect_in_layout(
         y: ay + y as f32,
         w: width.max(1.0) as f32,
         h: height.max(1.0) as f32,
-    })
-}
-
-/// 输出 JSON 里附加物的如实统计。
-pub(crate) fn adornment_stats(ads: &Adornments) -> Value {
-    json!({
-        "renderedRelationships": ads.rendered_relationships,
-        "renderedRelationshipTitles": ads.rendered_relationship_titles,
-        "skippedRelationships": ads.skipped_relationships,
-        "skippedRelationshipTitles": ads.skipped_relationship_titles,
-        "skippedSummaries": ads.skipped_summaries,
-        "skippedCallouts": ads.skipped_callouts,
-        "skippedBoundaries": ads.skipped_boundaries,
     })
 }
