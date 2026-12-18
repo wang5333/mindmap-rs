@@ -4155,3 +4155,17 @@ fn test_font_size_up_shortcut() {
     press_with(&mut h, Modifiers::COMMAND, Key::Z);
     assert_eq!(own_style(&h, "A", "fo:font-size"), None);
 }
+
+#[test]
+fn font_size_down_shortcut() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    h.run();
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Comma);
+    assert_eq!(own_style(&h, "A", "fo:font-size"), Some("15pt".to_string()));
+    assert_eq!(h.state().selected(), Some(a.as_str()));
+    press_with(&mut h, Modifiers::COMMAND, Key::Z);
+    assert!(own_style(&h, "A", "fo:font-size").is_none());
+}

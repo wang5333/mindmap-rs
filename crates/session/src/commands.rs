@@ -1548,6 +1548,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: style::font_size_up,
     },
     CommandSpec {
+        id: "text.fontSizeDown",
+        title: "减小字体，每个主题在当前字号上减少 1pt，返回 count 修改数",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "主题 ID 或同一画布内不重复的 ID 数组，字号须保持正数，整批一次撤销",
+        )],
+        run: style::font_size_down,
+    },
+    CommandSpec {
         id: "text.fontWeight",
         title: "字重",
         effect: Effect::Edit,

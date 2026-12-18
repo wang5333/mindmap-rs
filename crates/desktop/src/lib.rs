@@ -75,6 +75,7 @@ pub enum Action {
     ToggleFold,
     ToggleFoldAll,
     FontSizeUp,
+    FontSizeDown,
     Bold,
     Italic,
     Underline,
@@ -1166,6 +1167,7 @@ impl App {
             | Action::DistributeH
             | Action::AlignBottom
             | Action::FontSizeUp
+            | Action::FontSizeDown
             | Action::KeepTextOnly => {
                 if let Some(command) = action.command() {
                     if !self.multiple.is_empty() {

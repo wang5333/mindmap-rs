@@ -1,0 +1,39 @@
+{
+  "title": "减小字体",
+  "cases": [
+    {
+      "id": "text.fontSizeDown.main",
+      "title": "减小字体后保留全部标题，一步撤销",
+      "original": "editor.decreaseFontSize",
+      "source": "observed/01 §二",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [
+        {
+          "run": "text.fontSizeDown",
+          "args": {
+            "topic": "@Main Topic 1"
+          }
+        }
+      ],
+      "expect": [
+        {
+          "topics": 5
+        },
+        {
+          "outline": [
+            "Central Topic",
+            "  Main Topic 1",
+            "  Main Topic 2",
+            "  Main Topic 3",
+            "  Main Topic 4"
+          ]
+        },
+        {
+          "undo": 1
+        }
+      ],
+      "note": "实测没有记录字号步长。选区与序列化长度未对照。"
+    }
+  ]
+}

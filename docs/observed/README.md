@@ -105,3 +105,5 @@
 - `topic.arrangeFront`、`topic.arrangeBack`、`topic.arrangeForward`、`topic.arrangeBackward` 暂缓。01 §4.1 的 moveTopicToTop/Bottom/Forward/Backward 只有 C 档。真实库中可读的三份含 detached 的样本均只有一个自由主题，未见 rootTopicZIndex。需补原版上多个重叠自由主题与中心主题、图片的操作前后存档，核对绘制、点击、重开和撤销，不能从数组顺序推定层级。
 
 - `text.fontSizeUp`（01 第二节，B 档）只对照主题数、标题、一步撤销。真实样本 xmindparser-2026-clockwise-summary.xmind 中有 pt 字号。项目按各主题当前字号分别加 1pt，多选同画布一次撤销。原版步长、边界、选区和多选行为待复测。
+
+- `text.fontSizeDown`（01 第二节，B 档）只对照主题数、标题、一步撤销。项目按各主题当前字号分别减 1pt，若任一结果不为正则整批回滚。原版步长、最小字号、选区和多选行为待复测。

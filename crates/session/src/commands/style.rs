@@ -679,6 +679,10 @@ pub(super) fn font_size_up(s: &mut Session, args: &Args) -> Result<Value, Comman
     shift_font_size(s, args, 1.0)
 }
 
+pub(super) fn font_size_down(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    shift_font_size(s, args, -1.0)
+}
+
 // 原版步长待测。按同一份画布快照解析内置字号，避免多选时逐个重算整张图。
 fn shift_font_size(s: &mut Session, args: &Args, delta: f64) -> Result<Value, CommandError> {
     let keys = targets(s, args)?;

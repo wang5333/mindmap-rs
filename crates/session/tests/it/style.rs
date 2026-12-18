@@ -797,3 +797,37 @@ fn test_font_size_up_session() {
     let p = props(&s, "m");
     assert_eq!(p["fo:font-size"], json!("19pt"));
 }
+
+#[test]
+fn font_size_down_two_topics() {
+    let mut s = styled();
+    ok(
+        &mut s,
+        "text.fontSize",
+        json!({"topic":"sub","value":"12.5"}),
+    );
+    assert_eq!(
+        ok(&mut s, "text.fontSizeDown", json!({"topic":["m","sub"]})),
+        json!({"count":2})
+    );
+    assert_eq!(props(&s, "m")["fo:font-size"], json!("17pt"));
+    assert_eq!(props(&s, "sub")["fo:font-size"], json!("11.5pt"));
+    assert_eq!(props(&s, "m")["zz-unknown"], json!("1"));
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(props(&s, "m")["zz-unknown"], json!("1"));
+    assert!(props(&s, "m").get("fo:font-size").is_none());
+    assert_eq!(props(&s, "sub")["fo:font-size"], json!("12.5"));
+}
+
+#[test]
+fn font_size_down_fails_when_smallest() {
+    let mut s = styled();
+    ok(
+        &mut s,
+        "text.fontSize",
+        json!({"topic":"sub","value":"1pt"}),
+    );
+    let before = s.doc().clone();
+    assert!(run(&mut s, "text.fontSizeDown", json!({"topic":["m","sub"]})).is_err());
+    assert!(s.doc().content_eq(&before));
+}
