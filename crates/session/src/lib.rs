@@ -712,9 +712,7 @@ fn copy_properties(
     copy.structure = topic.structure.clone();
     copy.extra = topic.extra.clone();
 
-    for value in copy.extra.values_mut() {
-        rename_ids(value, renamed);
-    }
+    rename_references(&mut copy.extra, renamed);
     if let Some(Value::Object(style)) = copy.extra.get_mut("style")
         && style.get("id").is_some_and(Value::is_string)
     {
@@ -722,24 +720,56 @@ fn copy_properties(
     }
 }
 
-/// 把值里所有等于旧 ID（或 `xmind:#旧 ID`）的字符串换成新 ID。显式栈，不递归。
-fn rename_ids(value: &mut Value, renamed: &HashMap<String, String>) {
-    let mut stack = vec![value];
-    while let Some(value) = stack.pop() {
-        match value {
-            Value::String(text) => {
-                if let Some(new) = renamed.get(text.as_str()) {
-                    *text = new.clone();
-                } else if let Some(new) =
-                    text.strip_prefix("xmind:#").and_then(|id| renamed.get(id))
-                {
-                    *text = format!("xmind:#{new}");
+/// 把主题附加数据里**真正的主题 ID 引用**换成新 ID。只认文档写明含义的字段：
+/// - `href`：`xmind:#<旧 ID>` 主题链接（docs/format/02 §11.1）；
+/// - `summaries[].topicId`：概要主题的 id（§6）；
+/// - `extensions[provider = "org.xmind.ui.task"].content.dependencies[].id`：
+///   前置任务的主题 id（§13.1）。
+///
+/// notes 正文、labels、未知字段等普通字符串就算正好等于旧 ID 也不动。
+fn rename_references(extra: &mut mm_model::Extra, renamed: &HashMap<String, String>) {
+    if let Some(Value::String(href)) = extra.get_mut("href")
+        && let Some(new) = href.strip_prefix("xmind:#").and_then(|id| renamed.get(id))
+    {
+        *href = format!("xmind:#{new}");
+    }
+    if let Some(Value::Array(summaries)) = extra.get_mut("summaries") {
+        for summary in summaries {
+            if let Some(summary) = summary.as_object_mut() {
+                rename_plain_id(summary.get_mut("topicId"), renamed);
+            }
+        }
+    }
+    if let Some(Value::Array(extensions)) = extra.get_mut("extensions") {
+        for extension in extensions {
+            let Some(extension) = extension.as_object_mut() else {
+                continue;
+            };
+            if extension.get("provider").and_then(Value::as_str) != Some("org.xmind.ui.task") {
+                continue;
+            }
+            let Some(dependencies) = extension
+                .get_mut("content")
+                .and_then(|content| content.get_mut("dependencies"))
+                .and_then(Value::as_array_mut)
+            else {
+                continue;
+            };
+            for dependency in dependencies {
+                if let Some(dependency) = dependency.as_object_mut() {
+                    rename_plain_id(dependency.get_mut("id"), renamed);
                 }
             }
-            Value::Array(items) => stack.extend(items.iter_mut()),
-            Value::Object(map) => stack.extend(map.values_mut()),
-            _ => {}
         }
+    }
+}
+
+/// `slot` 里是纯字符串 ID 时按 `renamed` 换成新 ID；不是已知旧 ID 就不动。
+fn rename_plain_id(slot: Option<&mut Value>, renamed: &HashMap<String, String>) {
+    if let Some(Value::String(text)) = slot
+        && let Some(new) = renamed.get(text.as_str())
+    {
+        *text = new.clone();
     }
 }
 
@@ -843,5 +873,45 @@ impl Session {
         self.active = next;
         self.inactive = rest;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rename_references_only_touches_known_id_fields() {
+        let mut extra = mm_model::Extra::new();
+        extra.insert("href".into(), json!("xmind:#a"));
+        extra.insert("labels".into(), json!(["a"]));
+        extra.insert("notes".into(), json!({"plain": {"content": "a"}}));
+        extra.insert(
+            "summaries".into(),
+            json!([{"id": "s", "topicId": "a", "range": "(0,0)"}]),
+        );
+        extra.insert(
+            "extensions".into(),
+            json!([
+                {"provider": "org.xmind.ui.task", "content": {"status": "todo",
+                    "dependencies": [{"type": "FS", "id": "a"}]}},
+                {"provider": "org.xmind.ui.other", "content": {"id": "a"}}
+            ]),
+        );
+        extra.insert("custom".into(), json!({"topicId": "a"}));
+        let mut renamed = HashMap::new();
+        renamed.insert("a".to_string(), "new".to_string());
+        rename_references(&mut extra, &renamed);
+        assert_eq!(extra["href"], json!("xmind:#new"));
+        assert_eq!(extra["summaries"][0]["topicId"], json!("new"));
+        assert_eq!(
+            extra["extensions"][0]["content"]["dependencies"][0]["id"],
+            json!("new")
+        );
+        assert_eq!(extra["labels"], json!(["a"]));
+        assert_eq!(extra["notes"]["plain"]["content"], json!("a"));
+        assert_eq!(extra["extensions"][1]["content"]["id"], json!("a"));
+        assert_eq!(extra["custom"]["topicId"], json!("a"));
     }
 }

@@ -4591,6 +4591,79 @@ fn test_desktop_edit_relationship() {
     h.get_by_label("新联系");
 }
 
+/// 概要范围在画布上有真的拖动手柄：命中测试后拖到另一个子主题就改范围，走 summary.resize 命令，能撤销。
+#[test]
+fn summary_resize_canvas_handle_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-2026-clockwise-summary.xmind"),
+    ));
+    h.run();
+    h.state_mut().perform(Action::SelectSummaries);
+    h.run();
+    h.state_mut().perform(Action::FitScreen);
+    h.run();
+
+    let id = "e26891e0-ccfe-4fd2-a17d-f87a84302dd4";
+    let key = doc(&h).find(id).unwrap();
+    let (_, _, start, end) = doc(&h).summary_range(key).unwrap();
+    assert_eq!((start, end), (0, 2));
+
+    // 手柄画在画布上：起点手柄在上，终点手柄在下，都在概要父主题的左侧。
+    let (start_handle, end_handle) = h.state().summary_handle_screen_rects(id).unwrap();
+    assert!(start_handle.center().y < end_handle.center().y);
+    let parent = h
+        .state()
+        .topic_screen_rect("b802e9b4-5823-4959-aaf2-277960434259")
+        .unwrap();
+    assert!(start_handle.center().x < parent.left());
+
+    // 把起点手柄拖到第二个子主题上：范围 (0,2) 变成 (1,2)。
+    let second = h
+        .state()
+        .topic_screen_rect("4178f058-7c9e-407e-b97f-1387aeaf3bd3")
+        .unwrap()
+        .center();
+    drag_canvas(&mut h, start_handle.center(), second, Modifiers::NONE);
+    let key = doc(&h).find(id).unwrap();
+    let (_, _, start, end) = doc(&h).summary_range(key).unwrap();
+    assert_eq!(
+        (start, end),
+        (1, 2),
+        "拖起点手柄应把概要起点改到第二个子主题"
+    );
+    assert_eq!(h.state().selected(), Some(id));
+
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    let key = doc(&h).find(id).unwrap();
+    let (_, _, start, end) = doc(&h).summary_range(key).unwrap();
+    assert_eq!((start, end), (0, 2), "摘要范围拖动可撤销");
+
+    // 把终点手柄拖到第一个子主题上：范围 (0,2) 变成 (0,0)。
+    let (_, end_handle) = h.state().summary_handle_screen_rects(id).unwrap();
+    let first = h
+        .state()
+        .topic_screen_rect("84722f1f-8d30-48c2-b113-0f0f0a51a093")
+        .unwrap()
+        .center();
+    drag_canvas(&mut h, end_handle.center(), first, Modifiers::NONE);
+    let key = doc(&h).find(id).unwrap();
+    let (_, _, start, end) = doc(&h).summary_range(key).unwrap();
+    assert_eq!(
+        (start, end),
+        (0, 0),
+        "拖终点手柄应把概要终点改到第一个子主题"
+    );
+
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    let key = doc(&h).find(id).unwrap();
+    let (_, _, start, end) = doc(&h).summary_range(key).unwrap();
+    assert_eq!((start, end), (0, 2));
+}
+
 #[test]
 fn summary_resize_desktop() {
     let mut h = harness();

@@ -131,6 +131,73 @@ fn duplicate_points_links_inside_the_copy_at_the_copy() {
 }
 
 #[test]
+fn copy_leaves_strings_that_merely_equal_a_topic_id_alone() {
+    let mut s = from_root(
+        r#"{"id":"r","class":"topic","title":"根","children":{"attached":[
+            {"id":"abc","title":"甲","labels":["abc"],"notes":{"plain":{"content":"abc"}},
+             "custom":"abc","customNested":{"list":["abc",{"deep":"abc"}]},"href":"xmind:#abc"}]}}"#,
+    );
+    let cut = ok(&mut s, "edit.cut", json!({ "topic": "abc" }));
+    assert_eq!(cut["roots"], json!(["abc"]));
+    let pasted = ok(&mut s, "edit.paste", json!({ "topic": "r" }));
+    let new = pasted["ids"][0].as_str().unwrap().to_string();
+    assert_ne!(new, "abc");
+
+    assert_eq!(field(&s, &new, "labels"), Some(json!(["abc"])));
+    assert_eq!(
+        field(&s, &new, "notes"),
+        Some(json!({"plain": {"content": "abc"}}))
+    );
+    assert_eq!(field(&s, &new, "custom"), Some(json!("abc")));
+    assert_eq!(
+        field(&s, &new, "customNested"),
+        Some(json!({"list": ["abc", {"deep": "abc"}]}))
+    );
+    // 真正的引用（xmind:# 主题链接）仍然指向改名后的新 ID。
+    assert_eq!(
+        field(&s, &new, "href"),
+        Some(json!(format!("xmind:#{new}")))
+    );
+}
+
+#[test]
+fn duplicate_renames_task_dependency_ids_inside_the_copy() {
+    let mut s = from_root(
+        r#"{"id":"r","class":"topic","title":"根","children":{"attached":[
+            {"id":"p","title":"组","children":{"attached":[
+              {"id":"a","title":"前置"},
+              {"id":"b","title":"后置","extensions":[{"provider":"org.xmind.ui.task","content":{"status":"todo","dependencies":[{"type":"FS","id":"a"}]}}],
+               "custom":{"id":"a"}}]}}]}}"#,
+    );
+    let copy = ok(&mut s, "edit.duplicate", json!({ "topic": "p" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let children = ok(&mut s, "topic.get", json!({ "topic": copy }))["children"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let new_a = children[0].as_str().unwrap().to_string();
+    let new_b = children[1].as_str().unwrap().to_string();
+    assert_ne!(new_a, "a");
+    let extensions = field(&s, &new_b, "extensions").unwrap();
+    assert_eq!(
+        extensions[0]["content"]["dependencies"][0]["id"],
+        json!(new_a)
+    );
+    assert_eq!(
+        field(&s, &new_b, "custom"),
+        Some(json!({"id": "a"})),
+        "未知字段里和 ID 相同的普通字符串不改"
+    );
+    assert_eq!(
+        field(&s, "b", "extensions").unwrap()[0]["content"]["dependencies"][0]["id"],
+        json!("a"),
+        "原主题的依赖不变"
+    );
+}
+
+#[test]
 fn delete_single_topic_lifts_its_children_into_its_place() {
     let mut s = launch_plan();
     let content = id(&mut s, "内容");
