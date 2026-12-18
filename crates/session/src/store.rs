@@ -8,34 +8,69 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// 删掉对方的临时文件），所以再加一个递增序号。
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// 预写到目标同目录的临时文件（已落盘并读回校验），调用 [`StagedFile::commit`]
+/// 才会替换目标；若未提交而丢弃，自动清理临时文件。
+pub(crate) struct StagedFile {
+    temp: PathBuf,
+    target: PathBuf,
+    committed: bool,
+}
+
+impl StagedFile {
+    /// 原子替换目标路径并尝试同步父目录。
+    pub(crate) fn commit(mut self) -> io::Result<()> {
+        fs::rename(&self.temp, &self.target)?;
+        self.committed = true;
+        // 让目录项的变更也落盘。Windows 不支持打开目录，失败不算错。
+        if let Some(dir) = self.target.parent().filter(|d| !d.as_os_str().is_empty())
+            && let Ok(handle) = fs::File::open(dir)
+        {
+            let _ = handle.sync_all();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.temp);
+        }
+    }
+}
+
+/// 阶段 1：把字节写到目标同目录的唯一临时文件、`sync_all` 并读回核对一致。
+/// 返回的 [`StagedFile`] 尚未改动目标文件；丢弃时会自动删除临时文件。
+pub(crate) fn stage(path: &Path, bytes: &[u8]) -> io::Result<StagedFile> {
+    let temp = temp_path(path)?;
+    let write_res = (|| -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if fs::read(&temp)? != bytes {
+            return Err(io::Error::other("临时文件读回后与写入内容不一致"));
+        }
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&temp);
+        return Err(err);
+    }
+    Ok(StagedFile {
+        temp,
+        target: path.to_path_buf(),
+        committed: false,
+    })
+}
+
 /// 安全写文件：先写到同目录的临时文件并落盘，读回核对无误后再替换目标。
 /// 任何一步失败，目标位置上原有的文件都保持不变。
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = temp_path(path)?;
-    let result = write_and_swap(&temp, path, bytes);
-    if result.is_err() {
-        // 清理失败不影响结论：目标文件没有被动过。
-        let _ = fs::remove_file(&temp);
-    }
-    result
-}
-
-fn write_and_swap(temp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    if fs::read(temp)? != bytes {
-        return Err(io::Error::other("临时文件读回后与写入内容不一致"));
-    }
-    fs::rename(temp, path)?;
-    // 让目录项的变更也落盘。Windows 不支持打开目录，失败不算错。
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
-        && let Ok(handle) = fs::File::open(dir)
-    {
-        let _ = handle.sync_all();
-    }
-    Ok(())
+    stage(path, bytes)?.commit()
 }
 
 /// 不覆盖地安全写文件：内容先写进同目录的临时文件并读回核对，再用硬链接原子地

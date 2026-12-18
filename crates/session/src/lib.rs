@@ -605,8 +605,19 @@ impl Session {
     /// 保存窗口里所有「有保存位置且有修改」的标签页，返回各页的编号、路径和是否写盘。
     ///
     /// 供 CLI 的 `--save` 使用；`file.save` 仍然只保存当前页。有未命名（没有保存位置）
-    /// 的脏页时整次拒绝并报出是第几页：不能静默跳过它，也不能只保存一部分。
+    /// 的脏页、多个脏页指向同一文件、或任一目标发生冲突/写入失败时，整次拒绝并回滚
+    /// 已替换的文件，绝不留下「前一页已落盘、后一页失败」的半提交状态。
     pub fn save_dirty_tabs(&mut self) -> Result<Vec<SavedTab>, CommandError> {
+        self.save_dirty_tabs_with_hook(|_, _| Ok(()))
+    }
+
+    fn save_dirty_tabs_with_hook<F>(
+        &mut self,
+        mut before_commit: F,
+    ) -> Result<Vec<SavedTab>, CommandError>
+    where
+        F: FnMut(usize, &Path) -> Result<(), CommandError>,
+    {
         let mut untitled = Vec::new();
         for (index, tab) in self.tabs().enumerate() {
             if tab.is_dirty() && tab.path().is_none() {
@@ -626,17 +637,120 @@ impl Session {
             .filter(|(_, tab)| tab.is_dirty())
             .filter_map(|(index, tab)| tab.path().map(|path| (index, path.to_path_buf())))
             .collect();
-        let mut saved = Vec::with_capacity(targets.len());
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // 检查是否有多个脏标签指向同一目标文件（按规范路径去重）。
+        let mut seen_targets: HashSet<PathBuf> = HashSet::with_capacity(targets.len());
+        for (_, path) in &targets {
+            let key = canonical_target_key(path);
+            if !seen_targets.insert(key) {
+                return Err(CommandError::BadArgs(format!(
+                    "多个已修改的标签页指向同一文件 {}；请先用 file.saveAs 另存或关闭重复标签页（不会保存任何标签页）",
+                    path.display()
+                )));
+            }
+        }
+
+        // 阶段 1：逐页预检冲突、在内存写出并读回核对、暂存到同目录临时文件。
+        // 任一页失败时，前面已暂存的 StagedFile 随 Drop 自动清理，不触碰任何目标文件。
+        struct PreparedTab {
+            index: usize,
+            path: PathBuf,
+            original: Option<Vec<u8>>,
+            expected_source: Option<Vec<u8>>,
+            reopened_package: Package,
+            staged: store::StagedFile,
+        }
+        let mut prepared = Vec::with_capacity(targets.len());
         for (index, path) in targets {
             let tab = self
                 .tab_mut(index)
                 .ok_or_else(|| CommandError::Internal(format!("标签页编号 {index} 越界")))?;
-            let written = tab.save_to(&path, true)?;
-            saved.push(SavedTab {
+            let original = match std::fs::read(&path) {
+                Ok(on_disk) => {
+                    if Some(on_disk.as_slice()) != tab.package.source() {
+                        return Err(CommandError::Conflict(path.display().to_string()));
+                    }
+                    Some(on_disk)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e.into()),
+            };
+            let bytes = tab.package.write(&tab.doc)?;
+            let reopened = mm_format_xmind::open(bytes.clone())?;
+            if !reopened
+                .document
+                .as_ref()
+                .is_some_and(|d| d.content_eq(&tab.doc))
+            {
+                return Err(CommandError::VerifyFailed);
+            }
+            let staged = store::stage(&path, &bytes)?;
+            prepared.push(PreparedTab {
                 index,
                 path,
-                written,
+                original,
+                expected_source: tab.package.source().map(ToOwned::to_owned),
+                reopened_package: reopened.package,
+                staged,
             });
+        }
+
+        // 阶段 2：逐页提交；任一页在提交前复检冲突或写盘失败时，回滚前面已替换的文件。
+        let mut committed: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::with_capacity(prepared.len());
+        let mut finalized: Vec<(usize, PathBuf, Package)> = Vec::with_capacity(prepared.len());
+        let mut saved = Vec::with_capacity(prepared.len());
+        for (pos, item) in prepared.into_iter().enumerate() {
+            let step = (|| -> Result<(), CommandError> {
+                before_commit(pos, &item.path)?;
+                match std::fs::read(&item.path) {
+                    Ok(on_disk) => {
+                        if Some(on_disk.as_slice()) != item.expected_source.as_deref() {
+                            return Err(CommandError::Conflict(item.path.display().to_string()));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+                item.staged.commit()?;
+                Ok(())
+            })();
+            match step {
+                Ok(()) => {
+                    committed.push((item.path.clone(), item.original));
+                    saved.push(SavedTab {
+                        index: item.index,
+                        path: item.path.clone(),
+                        written: true,
+                    });
+                    finalized.push((item.index, item.path, item.reopened_package));
+                }
+                Err(err) => {
+                    for (rollback_path, original) in committed.into_iter().rev() {
+                        match original {
+                            Some(orig_bytes) => {
+                                let _ = store::write_atomic(&rollback_path, &orig_bytes);
+                            }
+                            None => {
+                                let _ = std::fs::remove_file(&rollback_path);
+                            }
+                        }
+                    }
+                    return Err(err);
+                }
+            }
+        }
+
+        // 阶段 3：全部落盘成功后统一更新内存状态。
+        for (index, path, package) in finalized {
+            if let Some(tab) = self.tab_mut(index) {
+                tab.package = package;
+                tab.remember_recent(&path);
+                tab.path = Some(path);
+                tab.saved_state = tab.history.state();
+            }
         }
         Ok(saved)
     }
@@ -699,6 +813,19 @@ impl Session {
         self.saved_state = self.history.state();
         Ok(true)
     }
+}
+
+/// 规范化目标路径用于检测多标签重复保存：优先 `canonicalize`，目标尚未创建时规范化父目录再拼文件名。
+fn canonical_target_key(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(canon_parent) = std::fs::canonicalize(parent)
+    {
+        return canon_parent.join(name);
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn copy_properties(
@@ -913,5 +1040,263 @@ mod tests {
         assert_eq!(extra["notes"]["plain"]["content"], json!("a"));
         assert_eq!(extra["extensions"][1]["content"]["id"], json!("a"));
         assert_eq!(extra["custom"]["topicId"], json!("a"));
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-save-tabs-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("创建临时目录");
+        dir
+    }
+
+    fn make_saved_file(path: &Path, seed: u64, child_title: Option<&str>) -> String {
+        let mut s = Session::blank_seeded(seed);
+        let root_id = s
+            .doc()
+            .topic(s.doc().sheets()[0].root)
+            .expect("root")
+            .id
+            .clone();
+        if let Some(title) = child_title {
+            let mut args = Args::new();
+            args.insert("parent".into(), json!(root_id));
+            args.insert("title".into(), json!(title));
+            s.run("topic.addChild", &args).expect("addChild");
+        }
+        let mut save_args = Args::new();
+        save_args.insert("path".into(), json!(path.to_str().expect("utf8")));
+        s.run("file.saveAs", &save_args).expect("saveAs");
+        root_id
+    }
+
+    fn topic_titles_on_disk(path: &Path) -> Vec<String> {
+        let s = Session::open(path).expect("重新打开磁盘文件");
+        let root = s.doc().sheets()[0].root;
+        s.doc()
+            .walk(root)
+            .filter_map(|k| s.doc().topic(k))
+            .map(|t| t.title_str().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn save_dirty_tabs_conflict_on_second_tab_does_not_lose_cut_topic() {
+        let dir = temp_dir("cross-cut");
+        let path_a = dir.join("A.xmind");
+        let path_b = dir.join("B.xmind");
+        make_saved_file(&path_a, 10, Some("唯一副本"));
+        let root_b = make_saved_file(&path_b, 20, None);
+
+        let mut session = Session::open(&path_a).expect("打开 A");
+        let child_a = {
+            let root = session.doc().sheets()[0].root;
+            let child_key = session.doc().topic(root).expect("root").children()[0];
+            session.doc().topic(child_key).expect("child").id.clone()
+        };
+
+        // 1. 从 A 剪切唯一子主题
+        let mut cut_args = Args::new();
+        cut_args.insert("topic".into(), json!(child_a));
+        session.run("edit.cut", &cut_args).expect("cut");
+
+        // 2. 新建标签页打开 B 并粘贴
+        session.run("file.newTab", &Args::new()).expect("newTab");
+        let mut open_b = Args::new();
+        open_b.insert("path".into(), json!(path_b.to_str().expect("utf8")));
+        session.run("file.open", &open_b).expect("open B");
+        let mut paste_args = Args::new();
+        paste_args.insert("topic".into(), json!(root_b));
+        session.run("edit.paste", &paste_args).expect("paste");
+
+        // 3. 模拟外部编辑者先修改并保存了 B
+        let mut external = Session::open(&path_b).expect("外部打开 B");
+        let mut add_ext = Args::new();
+        add_ext.insert("parent".into(), json!(root_b));
+        add_ext.insert("title".into(), json!("外部更改"));
+        external.run("topic.addChild", &add_ext).expect("外部添加");
+        external.run("file.save", &Args::new()).expect("外部保存 B");
+
+        // 4. 自动保存脏标签页必须报 Conflict，且 A 仍保留「唯一副本」，B 仍保留「外部更改」
+        let err = session
+            .save_dirty_tabs()
+            .expect_err("B 发生冲突时整次保存必须失败");
+        assert!(
+            matches!(err, CommandError::Conflict(_)),
+            "预期 Conflict，实际：{err:?}"
+        );
+        let titles_a = topic_titles_on_disk(&path_a);
+        let titles_b = topic_titles_on_disk(&path_b);
+        assert!(
+            titles_a.iter().any(|t| t == "唯一副本"),
+            "冲突发生时 A 不能先落盘删掉唯一副本，实际：{titles_a:?}"
+        );
+        assert!(
+            titles_b.iter().any(|t| t == "外部更改"),
+            "冲突发生时不能覆盖 B 的外部更改，实际：{titles_b:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_dirty_tabs_rejects_duplicate_target_paths() {
+        let dir = temp_dir("dup-path");
+        let path_a = dir.join("A.xmind");
+        let root_a = make_saved_file(&path_a, 30, Some("原始内容"));
+
+        let mut session = Session::open(&path_a).expect("标签 1 打开 A");
+        let mut add1 = Args::new();
+        add1.insert("parent".into(), json!(root_a));
+        add1.insert("title".into(), json!("标签1改动"));
+        session.run("topic.addChild", &add1).expect("标签1修改");
+
+        session.run("file.newTab", &Args::new()).expect("newTab");
+        let mut open_a = Args::new();
+        open_a.insert("path".into(), json!(path_a.to_str().expect("utf8")));
+        session.run("file.open", &open_a).expect("标签 2 打开 A");
+        let mut add2 = Args::new();
+        add2.insert("parent".into(), json!(root_a));
+        add2.insert("title".into(), json!("标签2改动"));
+        session.run("topic.addChild", &add2).expect("标签2修改");
+
+        let err = session
+            .save_dirty_tabs()
+            .expect_err("两个脏标签指向同一目标文件必须拒绝");
+        assert!(
+            matches!(err, CommandError::BadArgs(_)),
+            "预期 BadArgs，实际：{err:?}"
+        );
+        let titles_a = topic_titles_on_disk(&path_a);
+        assert_eq!(titles_a, vec!["中心主题", "原始内容"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_dirty_tabs_conflict_preserves_files_regardless_of_tab_order() {
+        let dir = temp_dir("reverse-order");
+        let path_a = dir.join("A.xmind");
+        let path_b = dir.join("B.xmind");
+        make_saved_file(&path_a, 40, Some("唯一副本"));
+        let root_b = make_saved_file(&path_b, 50, None);
+
+        // 先打开 B（标签 0），再新建标签打开 A（标签 1）
+        let mut session = Session::open(&path_b).expect("打开 B");
+        session.run("file.newTab", &Args::new()).expect("newTab");
+        let mut open_a = Args::new();
+        open_a.insert("path".into(), json!(path_a.to_str().expect("utf8")));
+        session.run("file.open", &open_a).expect("open A");
+        let child_a = {
+            let root = session.doc().sheets()[0].root;
+            let child_key = session.doc().topic(root).expect("root").children()[0];
+            session.doc().topic(child_key).expect("child").id.clone()
+        };
+
+        // 从 A 剪切并切回标签 0（B）粘贴
+        let mut cut_args = Args::new();
+        cut_args.insert("topic".into(), json!(child_a));
+        session.run("edit.cut", &cut_args).expect("cut");
+        let mut switch_b = Args::new();
+        switch_b.insert("activateIndex".into(), json!(0));
+        session.run("file.newTab", &switch_b).expect("切到 B");
+        let mut paste_args = Args::new();
+        paste_args.insert("topic".into(), json!(root_b));
+        session.run("edit.paste", &paste_args).expect("paste");
+
+        // 模拟外部修改 A（处于第 2 个标签位置）
+        let mut external = Session::open(&path_a).expect("外部打开 A");
+        let root_a = external
+            .doc()
+            .topic(external.doc().sheets()[0].root)
+            .expect("root")
+            .id
+            .clone();
+        let mut add_ext = Args::new();
+        add_ext.insert("parent".into(), json!(root_a));
+        add_ext.insert("title".into(), json!("外部改A"));
+        external.run("topic.addChild", &add_ext).expect("外部添加");
+        external.run("file.save", &Args::new()).expect("外部保存 A");
+
+        let err = session
+            .save_dirty_tabs()
+            .expect_err("第 2 个标签页 A 冲突时必须整批拒绝");
+        assert!(matches!(err, CommandError::Conflict(_)));
+        assert!(topic_titles_on_disk(&path_a).iter().any(|t| t == "外部改A"));
+        assert!(
+            topic_titles_on_disk(&path_a)
+                .iter()
+                .any(|t| t == "唯一副本")
+        );
+        assert_eq!(topic_titles_on_disk(&path_b), vec!["中心主题"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_dirty_tabs_rolls_back_first_tab_when_second_tab_fails_mid_write() {
+        let dir = temp_dir("mid-write-rollback");
+        let path_a = dir.join("A.xmind");
+        let path_b = dir.join("B.xmind");
+        make_saved_file(&path_a, 60, Some("唯一副本"));
+        let root_b = make_saved_file(&path_b, 70, None);
+
+        let mut session = Session::open(&path_a).expect("打开 A");
+        let child_a = {
+            let root = session.doc().sheets()[0].root;
+            let child_key = session.doc().topic(root).expect("root").children()[0];
+            session.doc().topic(child_key).expect("child").id.clone()
+        };
+        let mut cut_args = Args::new();
+        cut_args.insert("topic".into(), json!(child_a));
+        session.run("edit.cut", &cut_args).expect("cut");
+        session.run("file.newTab", &Args::new()).expect("newTab");
+        let mut open_b = Args::new();
+        open_b.insert("path".into(), json!(path_b.to_str().expect("utf8")));
+        session.run("file.open", &open_b).expect("open B");
+        let mut paste_args = Args::new();
+        paste_args.insert("topic".into(), json!(root_b));
+        session.run("edit.paste", &paste_args).expect("paste");
+
+        // 阶段 1 预检均通过；在提交第 2 个标签页（B）之前（此时 A 已替换落盘），
+        // 模拟外部进程恰好写入了 B，触发第 2 页提交冲突并回滚 A。
+        let path_b_for_hook = path_b.clone();
+        let root_b_for_hook = root_b.clone();
+        let err = session
+            .save_dirty_tabs_with_hook(move |pos, _| {
+                if pos == 1 {
+                    let mut external = Session::open(&path_b_for_hook).expect("外部打开 B");
+                    let mut add_ext = Args::new();
+                    add_ext.insert("parent".into(), json!(root_b_for_hook));
+                    add_ext.insert("title".into(), json!("中途外部写入"));
+                    external.run("topic.addChild", &add_ext).expect("外部添加");
+                    external.run("file.save", &Args::new()).expect("外部保存 B");
+                }
+                Ok(())
+            })
+            .expect_err("第 2 页中途冲突必须失败并回滚第 1 页");
+
+        assert!(
+            matches!(err, CommandError::Conflict(_)),
+            "预期 Conflict，实际：{err:?}"
+        );
+        // 第 1 页 A 必须已回滚，磁盘上仍保留「唯一副本」
+        assert!(
+            topic_titles_on_disk(&path_a)
+                .iter()
+                .any(|t| t == "唯一副本"),
+            "中途失败后 A 必须回滚恢复唯一副本"
+        );
+        // 第 2 页 B 的外部更改不能被覆盖
+        assert!(
+            topic_titles_on_disk(&path_b)
+                .iter()
+                .any(|t| t == "中途外部写入"),
+            "中途失败时不能覆盖 B 的外部写入"
+        );
+        // 两个标签在内存中仍应保持未保存（dirty）状态
+        assert!(session.tabs().all(Session::is_dirty));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
