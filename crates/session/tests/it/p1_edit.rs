@@ -1205,3 +1205,234 @@ fn p1_146_autofill_profile_semantics_and_sequence_mode() {
     assert_eq!(cap["systemAutofill"]["available"], false);
     assert!(cap["systemAutofill"]["reason"].as_str().unwrap().len() > 10);
 }
+
+// ---------- #39 import.otherMindMap 逐格式真实解包 ----------
+
+fn count_relationships(s: &Session, sheet_index: usize) -> usize {
+    s.doc().sheets()[sheet_index]
+        .extra
+        .get("relationships")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+#[test]
+fn p1_39_freemind_arrowlink_becomes_real_relationship() {
+    let mm = r#"<?xml version="1.0"?>
+<map version="1.0.1">
+  <node TEXT="项目" ID="root1">
+    <node TEXT="设计" ID="design">
+      <arrowlink DESTINATION="dev"/>
+    </node>
+    <node TEXT="开发" ID="dev"/>
+  </node>
+</map>"#;
+    let mut s = Session::blank();
+    let v = ok(
+        &mut s,
+        "import.otherMindMap",
+        json!({"text": mm, "format": "freemind"}),
+    );
+    assert_eq!(v["topics"], 3);
+    assert_eq!(v["relationships"], 1, "arrowlink 必须建为真实关系线");
+    assert_eq!(count_relationships(&s, 1), 1);
+    // 端点确实是「设计」和「开发」
+    let rel = s.doc().sheets()[1].extra["relationships"][0].clone();
+    let sheet = &s.doc().sheets()[1];
+    let titles: Vec<String> = s
+        .doc()
+        .walk(sheet.root)
+        .filter_map(|k| s.doc().topic(k))
+        .map(|t| (t.id.clone(), t.title_str().to_string()))
+        .filter(|(id, _)| id == &rel["end1Id"] || id == &rel["end2Id"])
+        .map(|(_, t)| t)
+        .collect();
+    assert!(
+        titles.contains(&"设计".to_string()) && titles.contains(&"开发".to_string()),
+        "端点必须是 arrowlink 两端主题：{titles:?}"
+    );
+    // 单事务可撤销
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc().sheets().len(), 1);
+}
+
+#[test]
+fn p1_39_mindnode_plist_hierarchy_and_connections() {
+    let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>mindmap</key>
+  <dict>
+    <key>title</key><string>计划</string>
+    <key>nodeID</key><string>n1</string>
+    <key>subnodes</key>
+    <array>
+      <dict>
+        <key>title</key><string>调研</string>
+        <key>nodeID</key><string>n2</string>
+        <key>subnodes</key>
+        <array>
+          <dict><key>title</key><string>竞品分析</string><key>nodeID</key><string>n3</string></dict>
+        </array>
+      </dict>
+      <dict><key>title</key><string>排期</string><key>nodeID</key><string>n4</string></dict>
+    </array>
+  </dict>
+  <key>connections</key>
+  <array>
+    <dict><key>startNodeID</key><string>n2</string><key>endNodeID</key><string>n4</string></dict>
+  </array>
+</dict>
+</plist>"#;
+    let mut s = Session::blank();
+    let v = ok(
+        &mut s,
+        "import.otherMindMap",
+        json!({"text": plist, "format": "mindnode"}),
+    );
+    assert_eq!(v["topics"], 4, "plist 层级必须完整还原");
+    assert_eq!(v["relationships"], 1);
+    // 孙层级验证：竞品分析是调研的子主题而不是平铺
+    let sheet = &s.doc().sheets()[1];
+    let mut found_depth = 0usize;
+    for key in s.doc().walk(sheet.root) {
+        if let Some(t) = s.doc().topic(key)
+            && t.title_str() == "竞品分析"
+        {
+            let parent = t.parent().and_then(|p| s.doc().topic(p));
+            assert_eq!(
+                parent.map(|p| p.title_str()),
+                Some("调研"),
+                "层级必须真实还原"
+            );
+            found_depth = 1;
+        }
+    }
+    assert_eq!(found_depth, 1);
+}
+
+#[test]
+fn p1_39_mindmanager_zip_document_xml_hierarchy_notes_relationships() {
+    let document_xml = r#"<?xml version="1.0"?>
+<ap:Map xmlns:ap="http://schemas.mindjet.com/MindManager/Application/2003" xmlns:cor="http://schemas.mindjet.com/MindManager/Core/2003">
+  <ap:OneTopic>
+    <ap:Topic OId="{A1}">
+      <ap:Text PlainText="发布计划"/>
+      <ap:SubTopics>
+        <ap:Topic OId="{A2}">
+          <ap:Text PlainText="测试"/>
+          <ap:SubTopics>
+            <ap:Topic OId="{A3}"><ap:Text PlainText="回归测试"/></ap:Topic>
+          </ap:SubTopics>
+        </ap:Topic>
+        <ap:Topic OId="{A4}">
+          <ap:Text PlainText="上线"/>
+          <ap:Hyperlink Url="https://example.com/deploy"/>
+        </ap:Topic>
+      </ap:SubTopics>
+    </ap:Topic>
+  </ap:OneTopic>
+  <ap:Relationships>
+    <ap:Relationship>
+      <ap:ConnectionGroup>
+        <ap:Connection ap:Object1OId="{A2}" ap:Object2OId="{A4}"/>
+      </ap:ConnectionGroup>
+    </ap:Relationship>
+  </ap:Relationships>
+</ap:Map>"#;
+    let mmap = stored_zip(&[
+        ("Document.xml", document_xml.as_bytes()),
+        ("META-INF/manifest.xml", b"<manifest/>"),
+    ]);
+    let dir = TempDir::new("p1-39-mmap");
+    let mmap_path = dir.path("plan.mmap");
+    std::fs::write(&mmap_path, &mmap).unwrap();
+    let mut s = Session::blank();
+    let v = ok(&mut s, "import.otherMindMap", json!({"path": mmap_path}));
+    assert_eq!(v["topics"], 4, "MindManager 层级必须真实还原");
+    assert_eq!(v["relationships"], 1, "Relationship 必须建为关系线");
+    let sheet = &s.doc().sheets()[1];
+    let mut regression_ok = false;
+    let mut hyperlink_ok = false;
+    for key in s.doc().walk(sheet.root) {
+        if let Some(t) = s.doc().topic(key) {
+            if t.title_str() == "回归测试" {
+                let parent = t.parent().and_then(|p| s.doc().topic(p));
+                regression_ok = parent.map(|p| p.title_str()) == Some("测试");
+            }
+            if t.title_str() == "上线" {
+                hyperlink_ok = t.extra.get("href").and_then(Value::as_str)
+                    == Some("https://example.com/deploy");
+            }
+        }
+    }
+    assert!(regression_ok, "三层嵌套必须还原");
+    assert!(hyperlink_ok, "超链接必须还原");
+}
+
+#[test]
+fn p1_39_json_tree_relationships_and_mindmeister() {
+    let json_text = r#"{
+        "root": {
+            "id": "r0", "title": "路线图",
+            "children": [
+                {"id": "q1", "title": "一季度", "children": [{"id": "q1a", "title": "一月"}]},
+                {"id": "q2", "title": "二季度"}
+            ]
+        },
+        "relationships": [{"start": "q1a", "end": "q2"}]
+    }"#;
+    let mut s = Session::blank();
+    let v = ok(
+        &mut s,
+        "import.otherMindMap",
+        json!({"text": json_text, "format": "mindmeister"}),
+    );
+    assert_eq!(v["topics"], 4, "JSON 树层级必须真实还原");
+    assert_eq!(v["relationships"], 1, "JSON 引用必须建为关系线");
+    // 一月是一季度的子主题
+    let sheet = &s.doc().sheets()[1];
+    let mut nested_ok = false;
+    for key in s.doc().walk(sheet.root) {
+        if let Some(t) = s.doc().topic(key)
+            && t.title_str() == "一月"
+        {
+            let parent = t.parent().and_then(|p| s.doc().topic(p));
+            nested_ok = parent.map(|p| p.title_str()) == Some("一季度");
+        }
+    }
+    assert!(nested_ok);
+    // lighten zip 形态：map.json 打包
+    let lighten_zip = stored_zip(&[("map.json", json_text.as_bytes())]);
+    let dir = TempDir::new("p1-39-lighten");
+    let path = dir.path("plan.lighten");
+    std::fs::write(&path, &lighten_zip).unwrap();
+    let mut s2 = Session::blank();
+    let v2 = ok(&mut s2, "import.otherMindMap", json!({"path": path}));
+    assert_eq!(v2["topics"], 4, "zip 内 JSON 必须解包还原");
+    assert_eq!(v2["relationships"], 1);
+}
+
+#[test]
+fn p1_39_unknown_structure_explicitly_refused_not_flattened() {
+    let mut s = Session::blank();
+    // 不可识别内容必须明确拒绝而不是拍扁成列表
+    let err = run(
+        &mut s,
+        "import.otherMindMap",
+        json!({"text": "some random plain text without structure", "format": "auto"}),
+    );
+    assert!(err.is_err(), "未识别结构必须拒绝");
+    // emmx 空包结构必须明确拒绝
+    let empty_zip = stored_zip(&[("random.bin", b"\x00\x01\x02")]);
+    let dir = TempDir::new("p1-39-emmx");
+    let path = dir.path("x.emmx");
+    std::fs::write(&path, &empty_zip).unwrap();
+    let err2 = run(&mut s, "import.otherMindMap", json!({"path": path}));
+    assert!(err2.is_err(), "emmx 无法识别的内部结构必须明确报错");
+    let msg = format!("{:?}", err2.unwrap_err());
+    assert!(
+        msg.contains("结构") || msg.contains("识别"),
+        "错误必须说明原因：{msg}"
+    );
+}

@@ -79,11 +79,63 @@ fn insert_outline_sheet(
             extra: sheet_extra(),
         }),
     })?;
+
+    // P1 #39：源文件里的跨主题引用建为真实关系线（FreeMind arrowlink、
+    // MindManager Relationship、树形 JSON 的 id 引用），端点 pin 住防止删除悬空。
+    let mut relationships_created = 0usize;
+    let mut relationships_dropped = 0usize;
+    if !outline.relationships.is_empty() {
+        let mut entries: Vec<Value> = Vec::new();
+        let mut pinned: Vec<TopicKey> = Vec::new();
+        for (end1_idx, end2_idx) in &outline.relationships {
+            let (Some(&k1), Some(&k2)) = (keys.get(*end1_idx), keys.get(*end2_idx)) else {
+                relationships_dropped += 1;
+                continue;
+            };
+            if k1 == k2 {
+                relationships_dropped += 1;
+                continue;
+            }
+            let ids_pair = match (session.doc().topic(k1), session.doc().topic(k2)) {
+                (Some(t1), Some(t2)) => (t1.id.clone(), t2.id.clone()),
+                _ => {
+                    relationships_dropped += 1;
+                    continue;
+                }
+            };
+            let rel_id = session.fresh_id();
+            entries.push(json!({
+                "id": rel_id,
+                "end1Id": ids_pair.0,
+                "end2Id": ids_pair.1,
+            }));
+            pinned.push(k1);
+            pinned.push(k2);
+            relationships_created += 1;
+        }
+        if !entries.is_empty() {
+            session.apply(Op::SetRelationshipList {
+                sheet: idx,
+                value: Some(Value::Array(entries)),
+            })?;
+            for key in pinned {
+                if !session.doc().topic(key).is_some_and(|t| t.pinned) {
+                    session.apply(Op::SetPinned {
+                        topic: key,
+                        pinned: true,
+                    })?;
+                }
+            }
+        }
+    }
+
     Ok(json!({
         "sheet": id,
         "sheetIndex": idx,
         "rootTopic": id_of(session, root),
         "topics": keys.len(),
+        "relationships": relationships_created,
+        "relationshipsDropped": relationships_dropped,
         "skipped": outline.skipped,
     }))
 }
@@ -268,6 +320,7 @@ fn xml_unescape(s: &str) -> String {
         .replace("&apos;", "'")
 }
 
+/// 抽取标签文本（word w:t 等扁平文本抽取场景使用；导图结构解析已改走真实解析器）。
 fn extract_xml_tag_texts(xml: &str, tag: &str) -> Vec<String> {
     let open = format!("<{tag}");
     let close = format!("</{tag}>");
@@ -291,32 +344,145 @@ fn extract_xml_tag_texts(xml: &str, tag: &str) -> Vec<String> {
     out
 }
 
-fn extract_xml_attr(xml: &str, attr: &str) -> Vec<String> {
-    let needle = format!("{attr}=\"");
-    let mut out = Vec::new();
-    let mut rest = xml;
-    while let Some(pos) = rest.find(&needle) {
-        let after = &rest[pos + needle.len()..];
-        let Some(end) = after.find('"') else {
-            break;
-        };
-        let val = xml_unescape(after[..end].trim());
-        if !val.is_empty() {
-            out.push(val);
-        }
-        rest = &after[end + 1..];
+/// 若输入是 zip 包，按候选名逐个找内容条目；非 zip 或没找到返回 None。
+fn unwrap_zip_entry(bytes: &[u8], candidates: &[&str]) -> Option<Vec<u8>> {
+    if !bytes.starts_with(b"PK\x03\x04") {
+        return None;
     }
-    out
+    let salvaged = mm_format_xmind::salvage_zip_entries(bytes).ok()?;
+    for name in candidates {
+        if let Some(found) = salvaged.entries.get(*name) {
+            return Some(found.clone());
+        }
+    }
+    // 路径带目录前缀的条目也接受（如 mindnode 常见于顶层但宽容处理）
+    for name in candidates {
+        for (entry_name, content) in &salvaged.entries {
+            if entry_name.ends_with(&format!("/{name}")) || entry_name == *name {
+                return Some(content.clone());
+            }
+        }
+    }
+    None
 }
 
-fn markdown_from_lines(root_title: &str, lines: &[String]) -> String {
-    let mut md = format!("# {root_title}\n");
-    for line in lines {
-        md.push_str("- ");
-        md.push_str(line);
-        md.push('\n');
+/// auto 探测：zip 先看条目名，文本按内容特征，逐一试真实解析器；
+/// 全部不认识明确报错，绝不退化为拍扁文本。
+fn import_auto_detect(bytes: &[u8], stem: &str) -> Result<mm_import::Outline, CommandError> {
+    if bytes.starts_with(b"PK\x03\x04") {
+        let salvaged = mm_format_xmind::salvage_zip_entries(bytes)
+            .map_err(|e| CommandError::BadArgs(format!("zip 包无法打开：{e}")))?;
+        let names: Vec<&str> = salvaged.entries.keys().map(String::as_str).collect();
+        let pick = |candidates: &[&str]| -> Option<Vec<u8>> {
+            for c in candidates {
+                if let Some((_, content)) = salvaged
+                    .entries
+                    .iter()
+                    .find(|(n, _)| n.as_str() == *c || n.ends_with(&format!("/{c}")))
+                {
+                    return Some(content.clone());
+                }
+            }
+            None
+        };
+        if names.iter().any(|n| n.contains("Document.xml")) {
+            let inner = pick(&["Document.xml", "document.xml"]).unwrap_or_default();
+            return mm_import::mindmanager(&inner, stem).map_err(CommandError::from);
+        }
+        if let Some(inner) = pick(&["contents.xml", "document.xml"]) {
+            return mm_import::mindnode(&inner, stem).map_err(CommandError::from);
+        }
+        if let Some(inner) = pick(&["map.json", "content.json", "document.json"]) {
+            return mm_import::tree_json(&inner, stem).map_err(CommandError::from);
+        }
+        if names
+            .iter()
+            .any(|n| n.ends_with(".xml") || n.ends_with("content.xml"))
+        {
+            let first_xml = salvaged
+                .entries
+                .iter()
+                .find(|(n, _)| n.ends_with(".xml"))
+                .map(|(_, c)| c.clone())
+                .unwrap_or_default();
+            return import_xml_by_content(&first_xml, stem);
+        }
+        return Err(CommandError::BadArgs(format!(
+            "zip 包内条目 {:?} 均不是已登记的导图结构，拒绝乱猜；可用 format 参数显式指定",
+            names.iter().take(5).collect::<Vec<_>>()
+        )));
     }
-    md
+    import_xml_by_content(bytes, stem)
+}
+
+/// 按文本内容特征选择真实解析器。
+fn import_xml_by_content(bytes: &[u8], stem: &str) -> Result<mm_import::Outline, CommandError> {
+    let text = String::from_utf8(bytes.to_vec())
+        .map_err(|_| CommandError::BadArgs("导入内容不是有效的 UTF-8 文本".into()))?;
+    let trimmed = text.trim_start();
+    if trimmed.contains("<map") && trimmed.contains("<node") {
+        return mm_import::freemind(trimmed.as_bytes(), stem).map_err(CommandError::from);
+    }
+    if trimmed.contains("<opml") {
+        return mm_import::opml(trimmed.as_bytes(), stem).map_err(CommandError::from);
+    }
+    if trimmed.contains("<plist") {
+        return mm_import::mindnode(trimmed.as_bytes(), stem).map_err(CommandError::from);
+    }
+    if trimmed.contains("<Map") || trimmed.contains("PlainText") {
+        return mm_import::mindmanager(trimmed.as_bytes(), stem).map_err(CommandError::from);
+    }
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        return mm_import::tree_json(trimmed.as_bytes(), stem).map_err(CommandError::from);
+    }
+    if trimmed.starts_with('#') || trimmed.starts_with('-') || trimmed.starts_with('*') {
+        return mm_import::markdown(trimmed.as_bytes(), stem).map_err(CommandError::from);
+    }
+    Err(CommandError::BadArgs(
+        "无法识别的导图内容：不是已登记的 XML/plist/JSON/Markdown 结构，拒绝拍扁乱猜；请用 format 参数显式指定格式".into(),
+    ))
+}
+
+/// MindMaster .emmx / iThoughts .itmz：抢救解包后按内容试探。
+/// 两种格式的内部结构均未公开登记、也无原版样本：能识别出已知结构（XMind 兼容
+/// XML/plist/JSON）时按对应解析器导入并如实标注；识别不出明确报错。
+fn import_emmx_or_itmz(
+    bytes: &[u8],
+    stem: &str,
+    format: &str,
+) -> Result<mm_import::Outline, CommandError> {
+    if !bytes.starts_with(b"PK\x03\x04") {
+        // 裸 XML/plist 也宽容试探
+        return import_xml_by_content(bytes, stem);
+    }
+    let salvaged = mm_format_xmind::salvage_zip_entries(bytes)
+        .map_err(|e| CommandError::BadArgs(format!("{format} 包无法打开：{e}")))?;
+    for (name, content) in &salvaged.entries {
+        let Ok(text) = String::from_utf8(content.clone()) else {
+            continue;
+        };
+        let trimmed = text.trim_start();
+        let parsed = if trimmed.contains("<plist") {
+            Some(mm_import::mindnode(trimmed.as_bytes(), stem))
+        } else if trimmed.starts_with('{') {
+            Some(mm_import::tree_json(trimmed.as_bytes(), stem))
+        } else if trimmed.contains("<Map") || trimmed.contains("PlainText") {
+            Some(mm_import::mindmanager(trimmed.as_bytes(), stem))
+        } else if trimmed.contains("<content") && trimmed.contains("<topic") {
+            // XMind 兼容 XML（legacy content.xml）：明确报受限而不是乱导
+            return Err(CommandError::BadArgs(format!(
+                "{format} 内嵌 XMind 兼容 XML（{name}）：该内部结构未经原版确认，当前拒绝导入而不是拍扁；可先用 XMind 打开另存为标准格式"
+            )));
+        } else {
+            None
+        };
+        if let Some(result) = parsed {
+            return result.map_err(CommandError::from);
+        }
+    }
+    Err(CommandError::BadArgs(format!(
+        "{format} 包内未找到可识别的导图结构（该格式内部布局未经原版确认）；拒绝乱猜，可用 format 参数指定或提供样本后再适配"
+    )))
 }
 
 /// 2. `import.otherMindMap`：导入其他思维导图格式（FreeMind/OPML/MindManager/MindNode/MindMaster/iThoughts/MindMeister/Lighten）。
@@ -367,66 +533,32 @@ pub(super) fn import_other_mindmap(
     let outline = match format.as_str() {
         "freemind" | "mm" => mm_import::freemind(&bytes, &stem)?,
         "opml" => mm_import::opml(&bytes, &stem)?,
-        "mindmanager" | "mmap" | "mindmaster" | "emmx" | "ithoughts" | "itmz" | "mindmeister"
-        | "mind" | "mindnode" | "lighten" | "auto" => {
-            // 优先识别 FreeMind / OPML XML
-            let as_text = if bytes.starts_with(b"PK\x03\x04") {
-                let opened = mm_format_xmind::open(bytes.clone())?;
-                let mut found = None;
-                for candidate in [
-                    "Document.xml",
-                    "document.xml",
-                    "map.xml",
-                    "content.xml",
-                    "map.json",
-                ] {
-                    if let Ok(Some(entry)) = opened.package.entry_bytes(candidate)
-                        && let Ok(s) = String::from_utf8(entry)
-                    {
-                        found = Some(s);
-                        break;
-                    }
-                }
-                found.ok_or_else(|| {
-                    CommandError::BadArgs("压缩导图包中未找到可解析的 XML/JSON 内容".into())
-                })?
-            } else {
-                String::from_utf8(bytes.clone())
-                    .map_err(|_| CommandError::BadArgs("导入内容不是有效的 UTF-8 文本".into()))?
-            };
-
-            let trimmed = as_text.trim_start();
-            if trimmed.contains("<map") && trimmed.contains("<node") {
-                mm_import::freemind(as_text.as_bytes(), &stem)?
-            } else if trimmed.contains("<opml") {
-                mm_import::opml(as_text.as_bytes(), &stem)?
-            } else if trimmed.starts_with('{') || trimmed.starts_with('[') {
-                let val: Value = serde_json::from_str(trimmed)
-                    .map_err(|e| CommandError::BadArgs(format!("JSON 解析失败：{e}")))?;
-                let md = json_tree_to_markdown(&val, &stem);
-                mm_import::markdown(md.as_bytes(), &stem)?
-            } else if let Some(md) = nested_xml_to_markdown(&as_text, &stem) {
-                mm_import::markdown(md.as_bytes(), &stem)?
-            } else {
-                let mut extracted = extract_xml_attr(&as_text, "PlainText");
-                if extracted.is_empty() {
-                    extracted = extract_xml_attr(&as_text, "TEXT");
-                }
-                if extracted.is_empty() {
-                    extracted = extract_xml_attr(&as_text, "text");
-                }
-                if extracted.is_empty() {
-                    extracted = extract_xml_tag_texts(&as_text, "title");
-                }
-                if extracted.is_empty() {
-                    mm_import::markdown(as_text.as_bytes(), &stem)?
-                } else {
-                    let root_t = extracted.first().cloned().unwrap_or_else(|| stem.clone());
-                    let md = markdown_from_lines(&root_t, extracted.get(1..).unwrap_or(&[]));
-                    mm_import::markdown(md.as_bytes(), &stem)?
-                }
-            }
+        "mindnode" => {
+            let inner = unwrap_zip_entry(
+                &bytes,
+                &["contents.xml", "document.xml", "content.xml", "mindmap.xml"],
+            )
+            .unwrap_or_else(|| bytes.clone());
+            mm_import::mindnode(&inner, &stem)?
         }
+        "mindmanager" | "mmap" => {
+            let inner = unwrap_zip_entry(&bytes, &["Document.xml", "document.xml"])
+                .unwrap_or_else(|| bytes.clone());
+            mm_import::mindmanager(&inner, &stem)?
+        }
+        "mindmeister" | "mind" | "lighten" => {
+            let inner = unwrap_zip_entry(
+                &bytes,
+                &["map.json", "content.json", "document.json", "mindmap.json"],
+            )
+            .unwrap_or_else(|| bytes.clone());
+            mm_import::tree_json(&inner, &stem)?
+        }
+        "mindmaster" | "emmx" | "ithoughts" | "itmz" => {
+            // 压缩包逐条抢救解包后按内容试探；未登记的内部结构明确报错，绝不拍扁乱猜。
+            import_emmx_or_itmz(&bytes, &stem, &format)?
+        }
+        "auto" => import_auto_detect(&bytes, &stem)?,
         other => {
             return Err(CommandError::BadArgs(format!("不支持的导图格式 {other}")));
         }
@@ -444,216 +576,7 @@ pub(super) fn import_other_mindmap(
 }
 
 /// 显式栈保留 JSON 导图（MindMeister `.mind` / Lighten / 通用树形 JSON）的真实多层父子层级。
-fn json_tree_to_markdown(val: &Value, fallback_root: &str) -> String {
-    fn extract_title(obj: &Map<String, Value>) -> Option<String> {
-        for key in ["title", "text", "name", "label"] {
-            if let Some(s) = obj.get(key).and_then(Value::as_str) {
-                let t = s.trim();
-                if !t.is_empty() {
-                    return Some(t.replace(['\r', '\n'], " "));
-                }
-            }
-        }
-        None
-    }
-    fn extract_children(obj: &Map<String, Value>) -> Vec<&Value> {
-        let mut out = Vec::new();
-        for key in [
-            "children",
-            "topics",
-            "subtopics",
-            "nodes",
-            "attached",
-            "items",
-        ] {
-            match obj.get(key) {
-                Some(Value::Array(arr)) => out.extend(arr.iter()),
-                Some(Value::Object(sub)) => {
-                    for sub_key in ["attached", "topics", "items", "nodes"] {
-                        if let Some(Value::Array(arr)) = sub.get(sub_key) {
-                            out.extend(arr.iter());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        out
-    }
-
-    let root_val = if let Some(obj) = val.as_object() {
-        obj.get("root")
-            .or_else(|| obj.get("rootTopic"))
-            .or_else(|| obj.get("map"))
-            .unwrap_or(val)
-    } else if let Some(arr) = val.as_array() {
-        arr.first().unwrap_or(val)
-    } else {
-        val
-    };
-
-    let mut md = String::new();
-    let mut emitted = 0usize;
-    let mut stack: Vec<(&Value, usize)> = vec![(root_val, 0)];
-    while let Some((cur, depth)) = stack.pop() {
-        if emitted >= 500 {
-            break;
-        }
-        match cur {
-            Value::Object(map) => {
-                let mut next_depth = depth;
-                if let Some(title) = extract_title(map) {
-                    if emitted == 0 {
-                        md.push_str("# ");
-                        md.push_str(&title);
-                        md.push('\n');
-                        next_depth = 1;
-                    } else {
-                        let indent = depth.saturating_sub(1).min(12);
-                        for _ in 0..indent {
-                            md.push_str("  ");
-                        }
-                        md.push_str("- ");
-                        md.push_str(&title);
-                        md.push('\n');
-                        next_depth = depth + 1;
-                    }
-                    emitted += 1;
-                }
-                let children = extract_children(map);
-                if !children.is_empty() {
-                    for child in children.into_iter().rev() {
-                        stack.push((child, next_depth));
-                    }
-                } else if emitted == 0 {
-                    for v in map.values().rev() {
-                        if v.is_object() || v.is_array() {
-                            stack.push((v, depth));
-                        }
-                    }
-                }
-            }
-            Value::Array(arr) => {
-                for item in arr.iter().rev() {
-                    stack.push((item, depth));
-                }
-            }
-            _ => {}
-        }
-    }
-    if emitted == 0 {
-        format!("# {fallback_root}\n")
-    } else {
-        md
-    }
-}
-
-fn read_xml_attr(tag: &str, attr: &str) -> Option<String> {
-    let needle = format!("{attr}=\"");
-    let pos = tag.find(&needle)?;
-    let rest = &tag[pos + needle.len()..];
-    let end = rest.find('"')?;
-    let val = rest[..end]
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'");
-    let trimmed = val.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.replace(['\r', '\n'], " "))
-    }
-}
-
 /// 显式栈解析嵌套 XML 导图（MindManager `.mmap` `<Topic>`、iThoughts `.itmz` `<topic>`、MindMaster `<Shape>`）保留真实层级。
-fn nested_xml_to_markdown(xml: &str, fallback_root: &str) -> Option<String> {
-    let mut nodes: Vec<(usize, String)> = Vec::new();
-    let mut depth = 0usize;
-    let bytes = xml.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() && nodes.len() < 500 {
-        let Some(rel_lt) = xml[i..].find('<') else {
-            break;
-        };
-        let lt = i + rel_lt;
-        let Some(rel_gt) = xml[lt + 1..].find('>') else {
-            break;
-        };
-        let gt = lt + 1 + rel_gt;
-        let tag_body = xml[lt + 1..gt].trim();
-        i = gt + 1;
-
-        if tag_body.is_empty() || tag_body.starts_with('?') || tag_body.starts_with('!') {
-            continue;
-        }
-        let closing = tag_body.starts_with('/');
-        let self_closing = tag_body.ends_with('/');
-        let name_part = tag_body
-            .trim_start_matches('/')
-            .split(|c: char| c.is_whitespace() || c == '/')
-            .next()
-            .unwrap_or("");
-        let local_name = name_part.rsplit(':').next().unwrap_or(name_part);
-        let is_topic_tag = matches!(
-            local_name,
-            "Topic" | "topic" | "SubTopic" | "node" | "outline" | "Shape"
-        );
-        if !is_topic_tag {
-            // MindManager 将文字放在 <Topic> 内部的 <Text PlainText="..."/> 中
-            if !closing
-                && local_name == "Text"
-                && depth > 0
-                && let Some(title) = read_xml_attr(tag_body, "PlainText")
-            {
-                nodes.push((depth.saturating_sub(1), title));
-            }
-            continue;
-        }
-        if closing {
-            depth = depth.saturating_sub(1);
-            continue;
-        }
-        let inline_title = read_xml_attr(tag_body, "PlainText")
-            .or_else(|| read_xml_attr(tag_body, "TEXT"))
-            .or_else(|| read_xml_attr(tag_body, "text"))
-            .or_else(|| read_xml_attr(tag_body, "title"));
-        if let Some(title) = inline_title {
-            nodes.push((depth, title));
-        }
-        if !self_closing {
-            depth += 1;
-        }
-    }
-    if nodes.is_empty() {
-        return None;
-    }
-    let min_depth = nodes.iter().map(|(d, _)| *d).min().unwrap_or(0);
-    let mut md = String::new();
-    for (idx, (d, title)) in nodes.into_iter().enumerate() {
-        let rel = d.saturating_sub(min_depth);
-        if idx == 0 {
-            md.push_str("# ");
-            md.push_str(&title);
-            md.push('\n');
-        } else {
-            let indent = rel.saturating_sub(1).min(12);
-            for _ in 0..indent {
-                md.push_str("  ");
-            }
-            md.push_str("- ");
-            md.push_str(&title);
-            md.push('\n');
-        }
-    }
-    if md.is_empty() {
-        Some(format!("# {fallback_root}\n"))
-    } else {
-        Some(md)
-    }
-}
-
 /// 3. `import.textBundle`：导入 TextBundle（.textbundle 目录或 .textpack 压缩包），同步打包 `assets/` 资源并绑定主题引用。
 pub(super) fn import_text_bundle(
     session: &mut Session,

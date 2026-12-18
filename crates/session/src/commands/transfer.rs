@@ -176,11 +176,63 @@ fn import_with(
         .topic(root)
         .map(|t| t.id.clone())
         .unwrap_or_default();
+
+    // P1 #39：源文件里的跨主题引用（FreeMind arrowlink 等）建为真实关系线，
+    // 端点 pin 住防止删除悬空；与 import_ext 的插入管线同一语义。
+    let mut relationships_created = 0usize;
+    let mut relationships_dropped = 0usize;
+    if !outline.relationships.is_empty() {
+        let mut entries: Vec<Value> = Vec::new();
+        let mut pinned: Vec<TopicKey> = Vec::new();
+        for (end1_idx, end2_idx) in &outline.relationships {
+            let (Some(&k1), Some(&k2)) = (keys.get(*end1_idx), keys.get(*end2_idx)) else {
+                relationships_dropped += 1;
+                continue;
+            };
+            if k1 == k2 {
+                relationships_dropped += 1;
+                continue;
+            }
+            let ids_pair = match (session.doc().topic(k1), session.doc().topic(k2)) {
+                (Some(t1), Some(t2)) => (t1.id.clone(), t2.id.clone()),
+                _ => {
+                    relationships_dropped += 1;
+                    continue;
+                }
+            };
+            let rel_id = session.fresh_id();
+            entries.push(json!({
+                "id": rel_id,
+                "end1Id": ids_pair.0,
+                "end2Id": ids_pair.1,
+            }));
+            pinned.push(k1);
+            pinned.push(k2);
+            relationships_created += 1;
+        }
+        if !entries.is_empty() {
+            session.apply(Op::SetRelationshipList {
+                sheet: index,
+                value: Some(Value::Array(entries)),
+            })?;
+            for key in pinned {
+                if !session.doc().topic(key).is_some_and(|t| t.pinned) {
+                    session.apply(Op::SetPinned {
+                        topic: key,
+                        pinned: true,
+                    })?;
+                }
+            }
+        }
+    }
+
     Ok(json!({
         "sheet": id,
         "sheetIndex": index,
         "rootTopic": root_id,
         "topics": keys.len(),
+        "relationships": relationships_created,
+        "relationshipsDropped": relationships_dropped,
         // 文件里没有转换的内容：元素名或 @属性名 → 出现次数。
         "skipped": outline.skipped,
         "unconfirmed": note,
