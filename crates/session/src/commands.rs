@@ -7688,7 +7688,7 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
         "width": first.get("width").cloned().unwrap_or(json!(0)),
         "height": first.get("height").cloned().unwrap_or(json!(0)),
         // 以下两项不为空时，画面和原版会有出入。
-        "unsupportedStructure": export_helpers::layout_with_adornments(session, sheet_idx).ok().map(|(l, _)| l.unsupported_structure).flatten(),
+        "unsupportedStructure": export_helpers::layout_with_adornments(session, sheet_idx).ok().and_then(|(l, _)| l.unsupported_structure),
         "skippedTopics": first.get("skippedTopics").cloned().unwrap_or(json!(0)),
         "renderedRelationships": first.get("renderedRelationships").cloned().unwrap_or(json!(0)),
         "renderedRelationshipTitles": first.get("renderedRelationshipTitles").cloned().unwrap_or(json!(0)),
