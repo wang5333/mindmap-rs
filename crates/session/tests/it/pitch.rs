@@ -227,3 +227,16 @@ fn pitch_single_page_boundary() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn test_pitch_exit() {
+    let mut s = Session::blank();
+    ok(&mut s, "pitch.present", json!({}));
+    let v = ok(&mut s, "pitch.exit", json!({}));
+    assert_eq!(v["exited"], json!(true));
+    let v2 = ok(&mut s, "pitch.exit", json!({}));
+    assert_eq!(v2["exited"], json!(false));
+    assert!(s.view().pitch.is_none());
+    assert!(!s.can_undo());
+    assert!(!s.is_dirty());
+}

@@ -869,6 +869,16 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pitch.exit",
+        title: "退出演说",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            let exited = s.view.pitch.take().is_some();
+            Ok(json!({"exited": exited}))
+        },
+    },
+    CommandSpec {
         id: "zen.toggle",
         title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
         effect: Effect::View,

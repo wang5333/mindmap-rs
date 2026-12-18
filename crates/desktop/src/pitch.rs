@@ -21,6 +21,7 @@ fn pitch_key(ctx: &egui::Context) -> Option<&'static str> {
                     Some("pitch.next")
                 }
                 (egui::Key::ArrowLeft | egui::Key::ArrowUp, false) => Some("pitch.prev"),
+                (egui::Key::Escape | egui::Key::Q, false) => Some("pitch.exit"),
                 _ => None,
             };
             action = action.or(command);
@@ -103,18 +104,11 @@ impl App {
                             });
                         });
                     });
-                if end { Some("pitch.present") } else { action }
+                if end { Some("pitch.exit") } else { action }
             },
         );
         if let Some(cmd) = action {
-            self.run(
-                cmd,
-                if cmd == "pitch.present" {
-                    json!({"enabled":false})
-                } else {
-                    json!({})
-                },
-            );
+            self.run(cmd, json!({}));
             ctx.request_repaint();
         }
     }

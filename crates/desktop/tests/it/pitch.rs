@@ -97,3 +97,18 @@ fn test_desktop_pitch() {
     press(&mut h, egui::Key::ArrowLeft);
     assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 0);
 }
+
+#[test]
+fn test_pitch_exit_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::PitchPresent);
+    h.run();
+    assert!(h.state().session().view().pitch.is_some());
+    press(&mut h, Key::Escape);
+    assert!(h.state().session().view().pitch.is_none());
+    h.state_mut().perform(Action::PitchWindowed);
+    h.run();
+    assert!(h.state().session().view().pitch.is_some());
+    press(&mut h, Key::Q);
+    assert!(h.state().session().view().pitch.is_none());
+}
