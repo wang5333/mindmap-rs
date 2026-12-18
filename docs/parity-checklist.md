@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 385 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 385 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 395 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 395 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,11 +21,11 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 277 | 277 | 63 |
-| Free（有限制） | 56 | 20 | 20 | 27 |
-| Pro | 78 | 63 | 63 | 3 |
+| Free | 361 | 278 | 278 | 63 |
+| Free（有限制） | 56 | 22 | 22 | 27 |
+| Pro | 78 | 66 | 66 | 3 |
 | Pro+ | 28 | 21 | 21 | 4 |
-| 不适用 | 20 | 4 | 4 | 10 |
+| 不适用 | 20 | 8 | 8 | 10 |
 
 ## 按分组
 
@@ -34,10 +34,10 @@
 | 应用 | 15 | 3 | 3 | 12 |
 | 文件 | 23 | 23 | 23 | 0 |
 | 导入 | 11 | 11 | 11 | 0 |
-| 导出 | 34 | 27 | 27 | 0 |
+| 导出 | 34 | 34 | 34 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
 | 分享与协作 | 24 | 0 | 0 | 24 |
-| 编辑 | 28 | 24 | 24 | 0 |
+| 编辑 | 28 | 27 | 27 | 0 |
 | 选择 | 14 | 12 | 12 | 2 |
 | 主题 | 33 | 33 | 33 | 0 |
 | 关系与区域 | 24 | 24 | 24 | 0 |
@@ -149,7 +149,7 @@
 | 有测试 | 导出任务到 Excel | `export.taskExcel` |  | Pro+ |  |
 | 有测试 | 导出任务到日历（.ics） | `export.taskCalendar` |  | Pro+ |  |
 | 有测试 | 导出自定义风格（.xtheme） | `export.customTheme` |  | Pro |  |
-| 未做 | 图片导出：内容范围（当前画布 / 当前文件全部画布 / 选中部分） | `export.image.content` |  | Free（当前文件为 Pro） |  |
+| 有测试 | 图片导出：内容范围（当前画布 / 当前文件全部画布 / 选中部分） | `export.image.content` |  | Free（当前文件为 Pro） |  |
 | 有测试 | 图片导出：缩放 100% / 200% / 300% | `export.image.scale` |  | Free（2x/3x 为 Pro） |  |
 | 有测试 | 图片导出：长宽比（自动/1:1/4:3/16:9/3:4/9:16） | `export.image.aspectRatio` |  | Free（部分为 Pro） |  |
 | 有测试 | 图片导出：画框/边距（无/小/中/大） | `export.image.frame` |  | Free |  |
@@ -157,19 +157,19 @@
 | 有测试 | 图片导出：阴影 | `export.image.shadow` |  | Free |  |
 | 有测试 | 图片导出：圆角 | `export.image.radius` |  | Free |  |
 | 有测试 | 图片导出：透明背景 | `export.image.transparent` |  | Pro |  |
-| 未做 | 图片导出：显示 Xmind 品牌标识 | `export.image.branding` |  | Pro（关闭需 Pro） |  |
+| 有测试 | 图片导出：显示 Xmind 品牌标识 | `export.image.branding` |  | Pro（关闭需 Pro） |  |
 | 有测试 | 图片导出：添加当前日期 | `export.image.date` |  | Pro |  |
-| 未做 | 图片导出：按主分支拆分 | `export.image.splitByMainBranch` |  | Pro |  |
-| 未做 | 导出去水印 | `export.removeWatermark` |  | Pro |  |
+| 有测试 | 图片导出：按主分支拆分 | `export.image.splitByMainBranch` |  | Pro |  |
+| 有测试 | 导出去水印 | `export.removeWatermark` |  | Pro |  |
 | 有测试 | PDF 导出：背景色选项 | `export.pdf.background` |  | Free |  |
 | 有测试 | PDF 导出：导出全部画布 / 2 倍尺寸 | `export.pdf.scope` |  | Pro |  |
-| 未做 | 导出分支为（PNG/JPEG/SVG/PDF/Markdown/Word/Excel/PowerPoint/OPML/TextBundle） | `export.branch` |  | 同整图导出档位 |  |
-| 未做 | 导出专区为（PNG/JPEG/SVG/PDF/Markdown/Word/Excel/OPML/TextBundle） | `export.zone` |  | 同整图导出档位 |  |
+| 有测试 | 导出分支为（PNG/JPEG/SVG/PDF/Markdown/Word/Excel/PowerPoint/OPML/TextBundle） | `export.branch` |  | 同整图导出档位 |  |
+| 有测试 | 导出专区为（PNG/JPEG/SVG/PDF/Markdown/Word/Excel/OPML/TextBundle） | `export.zone` |  | 同整图导出档位 |  |
 | 有测试 | 主题图片另存为 | `export.saveTopicImage` |  | Pro |  |
 | 有测试 | 方程另存为图片 | `export.saveEquation` |  | Pro |  |
 | 有测试 | 语音备注另存为 | `export.saveAudio` |  | Free |  |
 | 有测试 | 附件另存为 | `export.saveAttachment` |  | Free |  |
-| 未做 | 复制导图为图片 / Map Shot 拷贝 | `export.copyAsImage` |  | Free（受限试用） |  |
+| 有测试 | 复制导图为图片 / Map Shot 拷贝 | `export.copyAsImage` |  | Free（受限试用） |  |
 
 ### 打印
 
@@ -244,9 +244,9 @@
 | 有测试 | 移除标签 | `edit.removeLabel` |  | Free |  |
 | 有测试 | 移除链接 | `edit.removeLink` |  | Free |  |
 | 有测试 | 移除笔记 | `edit.removeNote` |  | Free |  |
-| 未做 | 拼写检查（建议、学习拼写、忽略） | `edit.spellCheck` |  | Free |  |
-| 未做 | 开始听写 / 表情与符号（系统） | `edit.dictation` |  | 不适用 | fn E |
-| 未做 | 写作工具（校对、改写、更友好、更正式、更简洁、摘要、要点、列表、表格、创作） | `edit.writingTools` |  | 不适用 |  |
+| 有测试 | 拼写检查（建议、学习拼写、忽略） | `edit.spellCheck` |  | Free |  |
+| 有测试 | 开始听写 / 表情与符号（系统） | `edit.dictation` |  | 不适用 | fn E |
+| 有测试 | 写作工具（校对、改写、更友好、更正式、更简洁、摘要、要点、列表、表格、创作） | `edit.writingTools` |  | 不适用 |  |
 | 未做 | 自动填充（联系人/密码/信用卡，系统） | `edit.autofill` |  | 不适用 |  |
 
 ### 选择

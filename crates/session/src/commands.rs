@@ -11,6 +11,7 @@ pub(crate) mod clipboard;
 mod element_style;
 mod elements;
 pub use elements::marker_groups;
+mod export_edit_ext;
 mod fields;
 pub(crate) mod file_ops;
 mod find_replace;
@@ -4605,6 +4606,132 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: import_ext::export_custom_theme,
+    },
+    CommandSpec {
+        id: "export.image.content",
+        title: "查询或设置图片导出内容范围（currentSheet/allSheets/branch）",
+        effect: Effect::View,
+        params: &[opt(
+            "content",
+            ParamKind::Text,
+            "currentSheet（默认）、allSheets 或 branch",
+        )],
+        run: export_edit_ext::image_content,
+    },
+    CommandSpec {
+        id: "export.image.branding",
+        title: "开关图片导出品牌标识并设置标识文字与位置",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("text", ParamKind::Text, "品牌文字"),
+            opt(
+                "position",
+                ParamKind::Text,
+                "bottomRight（默认）/bottomLeft/bottomCenter",
+            ),
+        ],
+        run: export_edit_ext::image_branding,
+    },
+    CommandSpec {
+        id: "export.image.splitByMainBranch",
+        title: "按主分支将当前画布拆分为多张独立图片导出到目录",
+        effect: Effect::File,
+        params: &[
+            req("directory", ParamKind::Path, "输出目录路径"),
+            opt("format", ParamKind::Text, "png（默认）、jpeg 或 svg"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: export_edit_ext::split_by_main_branch,
+    },
+    CommandSpec {
+        id: "export.removeWatermark",
+        title: "开关导出时移除画布水印",
+        effect: Effect::View,
+        params: &[ENABLED, SHEET],
+        run: export_edit_ext::remove_watermark,
+    },
+    CommandSpec {
+        id: "export.branch",
+        title: "将指定主题及其子树单独导出为图片（png/jpeg/svg）或文本（markdown/opml）",
+        effect: Effect::File,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "输出文件路径"),
+            opt("format", ParamKind::Text, "png/jpeg/svg/markdown/opml"),
+            OVERWRITE,
+        ],
+        run: export_edit_ext::export_branch,
+    },
+    CommandSpec {
+        id: "export.zone",
+        title: "将指定专区导出为 png/jpeg/svg 图片",
+        effect: Effect::File,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            req("path", ParamKind::Path, "输出图片路径"),
+            opt("format", ParamKind::Text, "png/jpeg/svg"),
+            OVERWRITE,
+        ],
+        run: export_edit_ext::export_zone,
+    },
+    CommandSpec {
+        id: "export.copyAsImage",
+        title: "将画布或指定分支渲染为内存图片（base64 dataUrl）供复制",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "可选分支主题 ID，省略渲染整张画布",
+            ),
+            opt("format", ParamKind::Text, "png（默认）或 svg"),
+            SHEET,
+        ],
+        run: export_edit_ext::copy_as_image,
+    },
+    CommandSpec {
+        id: "edit.spellCheck",
+        title: "检查主题或画布拼写与重复词问题，传 fix=true 自动修正（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "可选单个主题 ID，省略检查整张画布",
+            ),
+            opt("fix", ParamKind::Bool, "true 自动修正发现的问题"),
+            SHEET,
+        ],
+        run: export_edit_ext::spell_check,
+    },
+    CommandSpec {
+        id: "edit.dictation",
+        title: "将听写文本写入主题（append/replace/child/note，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("text", ParamKind::Text, "听写文本内容"),
+            opt("mode", ParamKind::Text, "append（默认）/replace/child/note"),
+        ],
+        run: export_edit_ext::dictation,
+    },
+    CommandSpec {
+        id: "edit.writingTools",
+        title: "对主题标题或笔记应用写作工具转换（proofread/concise/titleCase/upper/lower/bullets/trim）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "mode",
+                ParamKind::Text,
+                "proofread/concise/titleCase/upper/lower/bullets/trim",
+            ),
+            opt("target", ParamKind::Text, "title（默认）或 note"),
+        ],
+        run: export_edit_ext::writing_tools,
     },
     CommandSpec {
         id: "style.rel.shape",
