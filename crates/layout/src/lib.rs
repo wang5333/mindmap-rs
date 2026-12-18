@@ -327,13 +327,13 @@ pub struct Placed {
     /// 富文本标题的段（attributedTitle），位置相对主题盒子左上角。
     /// 纯文本主题为 `None`。粗体的宽度修正在 TextMeasurer 能力之外，
     /// 量字按普通字重（如实简化，见 tidy.rs）。
-    pub spans: Option<Vec<PlacedSpan>>,    /// 「块」模式显示的笔记卡片（主题盒子下方），没有或不显示时为 `None`。
+    pub spans: Option<Vec<PlacedSpan>>,
+    /// 「块」模式显示的笔记卡片（主题盒子下方），没有或不显示时为 `None`。
     pub note: Option<PlacedNote>,
     /// 主题内显示的任务信息行，未开启或无任务时为 `None`。
     pub task: Option<PlacedTask>,
     /// 本主题被 task.highlight 命令列入突出集合（渲染端画高亮底色）。
     pub highlighted: bool,
-
 }
 
 /// 富文本标题的一段。
@@ -352,7 +352,6 @@ pub struct PlacedNumbering {
     /// 编号全文，含 tiered 拼接的父级前缀。
     pub text: String,
     pub rect: Rect,
-
 }
 
 /// 主题上的一个标记。位置相对主题盒子的左上角。
