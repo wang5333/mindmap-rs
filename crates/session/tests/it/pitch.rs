@@ -240,3 +240,35 @@ fn test_pitch_exit() {
     assert!(!s.can_undo());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn pitch_show_shortcuts() {
+    let mut s = Session::blank();
+    let id = "pitch.showShortcuts";
+
+    // 未演说时拒绝
+    let r = run(&mut s, id, json!({}));
+    assert!(r.is_err());
+
+    // 启动演说
+    run(&mut s, "pitch.present", json!({})).unwrap();
+
+    // 空参切换：默认关 → 开
+    let v = run(&mut s, id, json!({})).unwrap();
+    assert_eq!(v["enabled"], true);
+
+    // 显式开
+    let v = run(&mut s, id, json!({"enabled": true})).unwrap();
+    assert_eq!(v["enabled"], true);
+
+    // 切换关
+    let v = run(&mut s, id, json!({"enabled": false})).unwrap();
+    assert_eq!(v["enabled"], false);
+
+    ok(&mut s, id, json!({"enabled":true}));
+    assert!(s.view().pitch.as_ref().unwrap().shortcuts);
+    // 退出后重启，shortcuts 为假
+    run(&mut s, "pitch.exit", json!({})).unwrap();
+    run(&mut s, "pitch.present", json!({})).unwrap();
+    assert!(!s.view().pitch.as_ref().unwrap().shortcuts);
+}

@@ -22,6 +22,9 @@ fn pitch_key(ctx: &egui::Context) -> Option<&'static str> {
                 }
                 (egui::Key::ArrowLeft | egui::Key::ArrowUp, false) => Some("pitch.prev"),
                 (egui::Key::Escape | egui::Key::Q, false) => Some("pitch.exit"),
+                (egui::Key::Questionmark, _) | (egui::Key::Slash, true) => {
+                    Some("pitch.showShortcuts")
+                }
                 _ => None,
             };
             action = action.or(command);
@@ -71,6 +74,9 @@ impl App {
                                 if ui.button("上一步").clicked() {
                                     action = Some("pitch.prev");
                                 }
+                                if ui.button("快捷键").clicked() {
+                                    action = Some("pitch.showShortcuts");
+                                }
                                 end |= ui.button("退出演说").clicked();
                             });
                             // 页码（高对比度）
@@ -81,6 +87,14 @@ impl App {
                             );
 
                             egui::ScrollArea::vertical().id_salt(index).show(ui, |ui| {
+                                if pitch.shortcuts {
+                                    for (key, desc) in mm_session::commands::pitch_keys() {
+                                        ui.label(
+                                            egui::RichText::new(format!("{key}  {desc}"))
+                                                .color(egui::Color32::WHITE),
+                                        );
+                                    }
+                                }
                                 // 父主题
                                 if let Some(ref pt) = parent_title {
                                     ui.label(

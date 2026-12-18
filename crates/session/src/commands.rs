@@ -879,6 +879,22 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pitch.showShortcuts",
+        title: "在演说窗口切换快捷键提示并返回按键列表",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s: &mut Session, args| {
+            let pitch = s
+                .view
+                .pitch
+                .as_mut()
+                .ok_or_else(|| CommandError::BadArgs("请先开始演说".into()))?;
+            let enabled = flag(args, "enabled").unwrap_or(!pitch.shortcuts);
+            pitch.shortcuts = enabled;
+            Ok(json!({"enabled": pitch.shortcuts, "items": pitch_keys()}))
+        },
+    },
+    CommandSpec {
         id: "zen.toggle",
         title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
         effect: Effect::View,
@@ -3617,4 +3633,13 @@ fn zen_popup(s: &mut Session, args: &Args, name: &'static str) -> Result<Value, 
         s.view.zen_popup = None;
     }
     Ok(json!({ "enabled": enabled }))
+}
+
+pub fn pitch_keys() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("空格 / → / ↓", "下一步"),
+        ("← / ↑", "上一步"),
+        ("Esc / Q", "退出演说"),
+        ("?", "快捷键"),
+    ]
 }

@@ -112,3 +112,18 @@ fn test_pitch_exit_desktop() {
     press(&mut h, Key::Q);
     assert!(h.state().session().view().pitch.is_none());
 }
+
+#[test]
+fn pitch_shortcuts_via_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::PitchWindowed);
+    h.run();
+
+    // Shift+/ 切换快捷键显示为真
+    press_with(&mut h, Modifiers::SHIFT, Key::Slash);
+    assert!(h.state().session().view().pitch.as_ref().unwrap().shortcuts);
+
+    // ? 再次切换为假
+    press(&mut h, Key::Questionmark);
+    assert!(!h.state().session().view().pitch.as_ref().unwrap().shortcuts);
+}
