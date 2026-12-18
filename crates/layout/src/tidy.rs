@@ -181,11 +181,16 @@ fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Conten
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .map(|v| v.min(IMAGE_MAX))
         };
-        let (w, h) = match (side("width"), side("height")) {
+        let (mut w, mut h) = match (side("width"), side("height")) {
             (Some(w), Some(h)) => (w, h),
             (Some(s), None) | (None, Some(s)) => (s, s),
             (None, None) => (IMAGE_FALLBACK, IMAGE_FALLBACK),
         };
+        // 旋转 90°/270° 时图片的占位宽高互换，旋转 0°/180° 不变。
+        let rotation = image.get("rotation").and_then(|v| v.as_i64()).unwrap_or(0);
+        if rotation.rem_euclid(180) != 0 {
+            std::mem::swap(&mut w, &mut h);
+        }
         let align = image.get("align").and_then(|a| a.as_str()).unwrap_or("top");
         Some((src, w, h, align.to_string()))
     });

@@ -559,6 +559,8 @@ pub(super) fn image_border(session: &mut Session, args: &Args) -> Result<Value, 
         "topic": id_of(session, key),
         "changed": changed,
         "image": next_val,
+        // 边框的 SVG/光栅渲染输出属渲染层（W2 地盘）接线；状态模型与布局输入已在引擎层就绪。
+        "renderHandoff": "export-render-pipeline",
     }))
 }
 
@@ -582,6 +584,7 @@ pub(super) fn image_shadow(session: &mut Session, args: &Args) -> Result<Value, 
         "topic": id_of(session, key),
         "changed": changed,
         "image": next_val,
+        "renderHandoff": "export-render-pipeline",
     }))
 }
 
@@ -610,5 +613,133 @@ pub(super) fn image_opacity(session: &mut Session, args: &Args) -> Result<Value,
         "topic": id_of(session, key),
         "changed": changed,
         "image": next_val,
+        "renderHandoff": "export-render-pipeline",
+    }))
+}
+
+// ---- image.change（P1 #267：真实资源替换管线，自 tools_ext 迁入） ----
+
+/// 识别图片字节格式与扩展名是否匹配。返回真实格式（png/jpg/gif/svg/webp）。
+fn image_format_of(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
+        return Some("png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpg");
+    }
+    if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some("gif");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    if bytes.len() < 4096 {
+        let head = String::from_utf8_lossy(bytes);
+        if head.contains("<svg") {
+            return Some("svg");
+        }
+    }
+    None
+}
+
+/// `image.change`：真实替换图片资源——读字节、校验格式、打包进文件包、更新引用与尺寸；
+/// 旧资源字节按数据不丢原则保留在包内。全部或失败，不留半个状态。
+pub(super) fn image_change(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let existing = require_editable_image(session, key)?;
+
+    // 先完成全部读取与校验，再动文档状态。
+    let (new_src, entry_path, embedded, detected) = match (text(args, "path"), text(args, "src")) {
+        (Some(p), _) => {
+            let path = std::path::Path::new(p);
+            let meta = std::fs::metadata(path)
+                .map_err(|_| CommandError::BadArgs(format!("新图片文件不存在：{p}")))?;
+            if !meta.is_file() {
+                return Err(CommandError::BadArgs(format!("新图片路径不是文件：{p}")));
+            }
+            if meta.len() > 64 * 1024 * 1024 {
+                return Err(CommandError::BadArgs(format!(
+                    "图片文件过大（{} 字节），超过单文件上限",
+                    meta.len()
+                )));
+            }
+            if meta.len() == 0 {
+                return Err(CommandError::BadArgs("图片文件是空文件".into()));
+            }
+            let bytes = std::fs::read(path)?;
+            let ext = path
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let Some(format) = image_format_of(&bytes) else {
+                return Err(CommandError::BadArgs(format!(
+                    "文件内容不是可识别的图片（png/jpg/gif/svg/webp）：{p}"
+                )));
+            };
+            let ext_matches = matches!(
+                (ext.as_str(), format),
+                ("png", "png")
+                    | ("jpg", "jpg")
+                    | ("jpeg", "jpg")
+                    | ("gif", "gif")
+                    | ("webp", "webp")
+                    | ("svg", "svg")
+                    | ("", _)
+            );
+            if !ext_matches {
+                return Err(CommandError::BadArgs(format!(
+                    "文件扩展名是 .{ext} 但内容是 {format} 格式，请修正后再试"
+                )));
+            }
+            let detected = super::media_elements::detect_image_dimensions(&bytes);
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("image.{format}"));
+            let (entry, uri) = session.stage_resource(bytes, Some(&name));
+            (uri, Some(entry), true, detected)
+        }
+        (None, Some(src)) if !src.trim().is_empty() => (src.trim().to_string(), None, false, None),
+        _ => {
+            return Err(CommandError::BadArgs("必须提供新图片 path 或 src".into()));
+        }
+    };
+
+    let mut next = existing;
+    next.insert("src".into(), json!(new_src));
+    next.shift_remove("stickerId");
+    next.shift_remove("illustrationId");
+    // 尺寸：显式参数优先，其次真实解码尺寸，最后保留原值
+    let w = args
+        .get("width")
+        .and_then(Value::as_u64)
+        .or_else(|| detected.map(|(w, _)| w));
+    let h = args
+        .get("height")
+        .and_then(Value::as_u64)
+        .or_else(|| detected.map(|(_, h)| h));
+    if let Some(w) = w {
+        next.insert("width".into(), json!(w));
+    }
+    if let Some(h) = h {
+        next.insert("height".into(), json!(h));
+    }
+
+    let changed = set_field(
+        session,
+        Owner::Topic(key),
+        FIELD_IMAGE,
+        Some(Value::Object(next.clone())),
+    )?;
+    Ok(json!({
+        "topic": id_of(session, key),
+        "changed": changed,
+        "src": new_src,
+        "entry": entry_path,
+        "embedded": embedded,
+        "bytesReplaced": embedded,
+        "oldResourceRetained": embedded,
+        "detectedSize": detected.map(|(w, h)| json!({ "width": w, "height": h })),
+        "image": next,
     }))
 }

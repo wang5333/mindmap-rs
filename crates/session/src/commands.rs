@@ -5012,7 +5012,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "image.change",
-        title: "替换主题已有图片资源与尺寸（拒绝公式渲染图，可撤销）",
+        title: "替换主题图片资源：真实读字节、校验格式、打包进文件包并更新引用；尺寸缺省自动取真实解码尺寸；旧资源按数据不丢原则保留（拒绝公式渲染图，可撤销）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -5021,7 +5021,7 @@ static REGISTRY: &[CommandSpec] = &[
             opt("width", ParamKind::Index, "可选新宽度"),
             opt("height", ParamKind::Index, "可选新高度"),
         ],
-        run: tools_ext::image_change,
+        run: link_image::image_change,
     },
     CommandSpec {
         id: "insert.webVideo",

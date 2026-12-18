@@ -19,70 +19,7 @@ use std::path::Path;
 
 const PRESENTER_VIEW_KEY: &str = "pitchPresenterView";
 
-// ---- 1. image.change ----
-
-pub(super) fn image_change(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let key = required_topic(session, args, "topic")?;
-    let existing = session
-        .doc()
-        .topic(key)
-        .and_then(|t| t.extra.get("image"))
-        .and_then(Value::as_object)
-        .cloned()
-        .ok_or_else(|| CommandError::BadArgs("该主题没有可修改的图片".into()))?;
-    if existing.get("isMathJaxImage").and_then(Value::as_bool) == Some(true) {
-        return Err(CommandError::BadArgs(
-            "不能用 image.change 修改公式渲染图".into(),
-        ));
-    }
-
-    let (new_src, entry_path, embedded) = match (text(args, "path"), text(args, "src")) {
-        (Some(p), _) => {
-            let path = Path::new(p);
-            let meta = std::fs::metadata(path)
-                .map_err(|_| CommandError::BadArgs(format!("新图片文件不存在：{p}")))?;
-            if !meta.is_file() {
-                return Err(CommandError::BadArgs(format!("新图片路径不是文件：{p}")));
-            }
-            let bytes = std::fs::read(path)?;
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "image.png".into());
-            let (entry, uri) = session.stage_resource(bytes, Some(&name));
-            (uri, Some(entry), true)
-        }
-        (None, Some(s)) if !s.trim().is_empty() => (s.trim().to_string(), None, false),
-        _ => {
-            return Err(CommandError::BadArgs("必须提供新图片 path 或 src".into()));
-        }
-    };
-
-    let mut next = existing;
-    next.insert("src".into(), json!(new_src));
-    next.remove("stickerId");
-    next.remove("illustrationId");
-    if let Some(w) = args.get("width").and_then(Value::as_u64) {
-        next.insert("width".into(), json!(w));
-    }
-    if let Some(h) = args.get("height").and_then(Value::as_u64) {
-        next.insert("height".into(), json!(h));
-    }
-
-    set_field(
-        session,
-        Owner::Topic(key),
-        "image",
-        Some(Value::Object(next.clone())),
-    )?;
-    Ok(json!({
-        "topic": id_of(session, key),
-        "src": new_src,
-        "entry": entry_path,
-        "embedded": embedded,
-        "image": next,
-    }))
-}
+// 1. image.change 的实现已迁入 link_image.rs（P1 #267 真实资源替换管线），注册表同步改指向。
 
 // 2. insert.webVideo 的实现已迁入 rich_elements.rs（P1 #278 真实抓取管线），注册表同步改指向。
 

@@ -1542,3 +1542,356 @@ fn max_font_size(svg: &str) -> f64 {
     }
     max
 }
+
+// ---- 批次六：image.change / rotateLeft / border / shadow / opacity ----
+
+#[test]
+fn p1_image_change_replaces_real_bytes_and_roundtrips() {
+    let dir = TempDir::new("image-change");
+    let png_a = sample_png();
+    let a_path = dir.path("a.png");
+    std::fs::write(&a_path, &png_a).unwrap();
+    // 生成另一张真实 PNG（不同颜色）
+    let png_b = {
+        let img = image::RgbImage::from_pixel(24, 16, image::Rgb([10, 200, 30]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        buf.into_inner()
+    };
+    let b_path = dir.path("b.png");
+    std::fs::write(&b_path, &png_b).unwrap();
+
+    let mut s = Session::blank_seeded(4601);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "换图");
+    ok(
+        &mut s,
+        "insert.localImage",
+        json!({ "topic": t, "path": a_path }),
+    );
+    let orig_src = field(&s, &t, "image").unwrap()["src"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let orig_entry = orig_src.strip_prefix("xap:").unwrap().to_string();
+
+    // 真实替换：字节真实更新、尺寸自动从 PNG 解码得出
+    let v = ok(
+        &mut s,
+        "image.change",
+        json!({ "topic": t, "path": b_path }),
+    );
+    assert_eq!(v["changed"], true);
+    assert_eq!(v["bytesReplaced"], true);
+    let new_src = v["src"].as_str().unwrap();
+    assert_ne!(new_src, orig_src);
+    let new_entry = new_src.strip_prefix("xap:").unwrap();
+    assert_eq!(
+        s.package().entry_bytes(new_entry).unwrap().as_deref(),
+        Some(png_b.as_slice()),
+        "替换后的资源字节必须与新图逐字节一致"
+    );
+    // 宽度自动取真实 PNG 尺寸（24×16）
+    let img = field(&s, &t, "image").unwrap();
+    assert_eq!(img["width"], 24, "宽度必须来自真实图片解码");
+    assert_eq!(img["height"], 16, "高度必须来自真实图片解码");
+
+    // 旧资源按数据不丢原则保留在包内
+    assert!(
+        s.package().entry_bytes(&orig_entry).unwrap().is_some(),
+        "旧资源字节必须保留（数据不丢）"
+    );
+
+    // 撤销恢复引用、重做再换
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        field(&s, &t, "image").unwrap()["src"],
+        orig_src,
+        "撤销必须恢复原始引用"
+    );
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(
+        field(&s, &t, "image").unwrap()["src"],
+        new_src,
+        "重做必须恢复新引用"
+    );
+
+    // 保存重开字节一致
+    let xmind = dir.path("changed.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind }));
+    let reopened = Session::open(PathBuf::from(&xmind).as_path()).unwrap();
+    assert_eq!(
+        reopened
+            .package()
+            .entry_bytes(new_entry)
+            .unwrap()
+            .as_deref(),
+        Some(png_b.as_slice()),
+        "重开后新图字节必须逐字节一致"
+    );
+
+    // 坏文件明确拒绝且不改状态
+    let bad_path = dir.path("broken.png");
+    std::fs::write(&bad_path, b"this is not a png").unwrap();
+    let rev_before = s.doc().revision();
+    let err = run(
+        &mut s,
+        "image.change",
+        json!({ "topic": t, "path": bad_path }),
+    )
+    .expect_err("损坏图片必须拒绝");
+    assert!(
+        err.to_string().contains("PNG") || err.to_string().contains("图片"),
+        "如实报错：{err}"
+    );
+    assert_eq!(s.doc().revision(), rev_before, "失败不得产生修订");
+    assert_eq!(
+        field(&s, &t, "image").unwrap()["src"],
+        new_src,
+        "失败不得改动引用"
+    );
+
+    // 公式渲染图拒绝
+    let t2 = add(&mut s, &r, "公式图");
+    ok(
+        &mut s,
+        "insert.equation",
+        json!({ "topic": t2, "latex": "x" }),
+    );
+    assert!(
+        run(
+            &mut s,
+            "image.change",
+            json!({ "topic": t2, "path": b_path })
+        )
+        .is_err(),
+        "公式渲染图必须拒绝替换"
+    );
+}
+
+#[test]
+fn p1_image_rotate_left_swaps_layout_dimensions() {
+    let dir = TempDir::new("image-rotate");
+    let png = {
+        let img = image::RgbImage::from_pixel(100, 40, image::Rgb([200, 30, 30]));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        buf.into_inner()
+    };
+    let p = dir.path("wide.png");
+    std::fs::write(&p, &png).unwrap();
+
+    let mut s = Session::blank_seeded(4602);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "旋转");
+    ok(
+        &mut s,
+        "insert.localImage",
+        json!({ "topic": t, "path": p }),
+    );
+    assert_eq!(field(&s, &t, "image").unwrap()["width"], 100);
+    assert_eq!(field(&s, &t, "image").unwrap()["height"], 40);
+
+    // 布局输入：旋转前宽>高的横向占位
+    // 测试文档中只有一张图片，直接找带图片的节点即可（Placed 暴露内部 TopicKey 而非字符串 id）
+    fn layout_image_wh(s: &Session, sheet: usize) -> (f32, f32) {
+        let layout = mm_layout::layout_sheet(
+            s.doc(),
+            sheet,
+            &mm_layout::EstimateMeasurer,
+            &mm_layout::Metrics::default(),
+        )
+        .expect("画布可布局");
+        let node = layout
+            .nodes
+            .iter()
+            .find(|n| n.image.is_some())
+            .expect("布局中有图片节点");
+        let img = node.image.as_ref().expect("节点有图片");
+        (img.rect.w, img.rect.h)
+    }
+    let (w0, h0) = layout_image_wh(&s, 0);
+
+    // 左转 90°：宽高必须真实交换参与布局
+    let v = ok(&mut s, "image.rotateLeft", json!({ "topic": t }));
+    assert_eq!(v["rotation"], 270);
+    let (w1, h1) = layout_image_wh(&s, 0);
+    assert!(
+        (w1 - h0).abs() < 0.5,
+        "旋转 90° 后布局宽必须等于原高：{w0}x{h0} → {w1}x{h1}"
+    );
+    assert!((h1 - w0).abs() < 0.5, "旋转 90° 后布局高必须等于原宽");
+
+    // 再转三次回到 0
+    ok(&mut s, "image.rotateLeft", json!({ "topic": t }));
+    let v = ok(&mut s, "image.rotateLeft", json!({ "topic": t }));
+    assert_eq!(v["rotation"], 90);
+    let v = ok(&mut s, "image.rotateLeft", json!({ "topic": t }));
+    assert_eq!(v["rotation"], 0, "四次旋转必须归位");
+    assert!(
+        field(&s, &t, "image").unwrap()["rotation"].is_null()
+            || !field(&s, &t, "image")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("rotation")
+    );
+    let (w2, h2) = layout_image_wh(&s, 0);
+    assert!(
+        (w2 - w0).abs() < 0.5 && (h2 - h0).abs() < 0.5,
+        "归位后布局尺寸必须还原"
+    );
+
+    // 撤销逐步反转角度
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        field(&s, &t, "image").unwrap()["rotation"],
+        90,
+        "撤销必须恢复 90°"
+    );
+
+    // 公式图拒绝旋转（既有行为保持）
+    let t2 = add(&mut s, &r, "公式图");
+    ok(
+        &mut s,
+        "insert.equation",
+        json!({ "topic": t2, "latex": "y" }),
+    );
+    assert!(run(&mut s, "image.rotateLeft", json!({ "topic": t2 })).is_err());
+}
+
+#[test]
+fn p1_image_border_shadow_opacity_state_roundtrip_and_handoff() {
+    let dir = TempDir::new("image-style");
+    let png = sample_png();
+    let p = dir.path("s.png");
+    std::fs::write(&p, &png).unwrap();
+
+    let mut s = Session::blank_seeded(4603);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "样式");
+    ok(
+        &mut s,
+        "insert.localImage",
+        json!({ "topic": t, "path": p }),
+    );
+
+    // 边框：颜色与宽度真实写入、非法输入拒绝
+    let v = ok(
+        &mut s,
+        "image.border",
+        json!({ "topic": t, "borderColor": "#3366FF", "borderWidth": 2.5 }),
+    );
+    assert_eq!(v["changed"], true);
+    let img = field(&s, &t, "image").unwrap();
+    assert_eq!(img["borderColor"], "#3366FF");
+    assert_eq!(img["borderWidth"], 2.5);
+    assert!(
+        run(
+            &mut s,
+            "image.border",
+            json!({ "topic": t, "borderColor": "not-a-color" })
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "image.border",
+            json!({ "topic": t, "borderWidth": -1.0 })
+        )
+        .is_err()
+    );
+
+    // 阴影开关
+    let v = ok(
+        &mut s,
+        "image.shadow",
+        json!({ "topic": t, "shadowVisible": true }),
+    );
+    assert_eq!(field(&s, &t, "image").unwrap()["shadowVisible"], true);
+    assert_eq!(v["changed"], true);
+    // 重复设置同值：changed 如实为 false
+    let v2 = ok(
+        &mut s,
+        "image.shadow",
+        json!({ "topic": t, "shadowVisible": true }),
+    );
+    assert_eq!(v2["changed"], false, "同值重复设置必须如实报告无变化");
+
+    // 不透明度：范围校验
+    let v = ok(
+        &mut s,
+        "image.opacity",
+        json!({ "topic": t, "opacity": 0.35 }),
+    );
+    assert_eq!(field(&s, &t, "image").unwrap()["opacity"], 0.35);
+    assert_eq!(v["changed"], true);
+    assert!(
+        run(
+            &mut s,
+            "image.opacity",
+            json!({ "topic": t, "opacity": 1.5 })
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "image.opacity",
+            json!({ "topic": t, "opacity": -0.1 })
+        )
+        .is_err()
+    );
+
+    // 渲染接线边界如实汇报：状态模型就位，SVG/光栅输出待 W2 渲染层
+    assert_eq!(v["renderHandoff"], "export-render-pipeline");
+
+    // 撤销链：opacity → shadow(true) → border
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(
+        field(&s, &t, "image").unwrap()["opacity"].is_null()
+            || !field(&s, &t, "image")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("opacity"),
+        "撤销必须移除 opacity"
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(
+        field(&s, &t, "image")
+            .unwrap()
+            .as_object()
+            .map(|o| !o.contains_key("shadowVisible") || o["shadowVisible"].is_null())
+            .unwrap_or(true),
+        "撤销必须移除 shadowVisible"
+    );
+
+    // 重做后保存重开：全部样式状态往返
+    ok(&mut s, "edit.redo", json!({}));
+    ok(&mut s, "edit.redo", json!({}));
+    let xmind = dir.path("styled.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind }));
+    let reopened = Session::open(PathBuf::from(&xmind).as_path()).unwrap();
+    let img2 = field(&reopened, &t, "image").unwrap();
+    assert_eq!(img2["borderColor"], "#3366FF", "边框色必须往返");
+    assert_eq!(img2["borderWidth"], 2.5, "边框宽必须往返");
+    assert_eq!(img2["shadowVisible"], true, "阴影状态必须往返");
+    assert_eq!(img2["opacity"], 0.35, "不透明度必须往返");
+
+    // 导出 SVG 产物检查：图片资源经 data URI 真实嵌入（既有管线）；
+    // rotation/border/shadow/opacity 的渲染输出属 W2 渲染层接线（见工作日志受限项）。
+    let svg_path = dir.path("out.svg");
+    ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
+    let content = std::fs::read_to_string(&svg_path).expect("SVG 产物可读");
+    assert!(content.contains("<image"), "导出 SVG 必须包含图片元素");
+    assert!(
+        content.contains("data:image/png;base64,"),
+        "图片必须经 data URI 真实嵌入"
+    );
+}

@@ -160,7 +160,11 @@ fn insert_equation_and_resize() {
     );
     assert_eq!(v["changed"], true);
     assert_eq!(v["retypeset"], true);
-    let ext_entry = field(&s, &r, "extensions").unwrap().as_array().unwrap().iter()
+    let ext_entry = field(&s, &r, "extensions")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
         .find(|e| e["provider"] == "org.xmind.ui.mathJax")
         .expect("mathJax 扩展必须存在")
         .clone();

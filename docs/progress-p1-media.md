@@ -93,3 +93,21 @@
 - **修复记录**：clippy 清理 `pending_script` 死代码时误删主循环兜底分支导致解析死循环（表现为全量测试挂起），已修复兜底分支并回归全绿。
 - **受限项（如实汇报）**：LaTeX 子集不覆盖矩阵/多行对齐/定界符自适应（遇之如实报错）；`\frac/\sqrt` 操作数沿嵌套路径传递有界深度（48 层硬上限，防栈溢出）；导出 SVG 时图片经既有 svg_with_images data URI 通道嵌入（既有管线）；桌面端实际展示由渲染层负责。
 - **commit**：见 git log。
+
+## 批次六：#267 `image.change`、#269 `image.rotateLeft`、#272 `image.border`、#273 `image.shadow`、#274 `image.opacity`（5 项 P1）
+
+- **改前问题**：
+  - `image.change` 不校验字节格式（伪造扩展名/损坏内容都接受）、空文件不拦截、尺寸不取真实解码值、src 直链形态无任何防护；
+  - `image.rotateLeft` 只写角度状态，布局输入完全不感知旋转（90°/270° 宽高不交换）；
+  - `image.border/shadow/opacity` 状态写入正确但无渲染接线说明，缺事务级端到端验证。
+- **改后实现**：
+  - `image.change`（自 tools_ext 迁入 link_image.rs，注册表改指向，孤儿函数删除）：先完成全部读取与校验再动状态——空文件/非图片魔数/扩展名与内容不符全部明确报错且**零副作用**；格式魔数识别 png/jpg/gif/webp/svg；宽高缺省自动取 PNG/GIF/JPEG 真实解码尺寸；旧资源字节按数据不丢原则保留并如实报告 `oldResourceRetained`；清除 stickerId/illustrationId 残留；拒绝公式渲染图。
+  - `image.rotateLeft` 状态机（0/90/180/270 循环、归位删键、拒绝公式图）保持，**布局输入真实接通**：`crates/layout/src/tidy.rs` 图片占位宽高在 90°/270° 互换（`rotation.rem_euclid(180) != 0`），文本与图片的环绕排版随旋转真实变化。
+  - `image.border/shadow/opacity`：校验（hex 颜色、非负宽度、0–1 不透明度）与同值 `changed:false` 如实报告保持；返回新增 `renderHandoff: "export-render-pipeline"` 如实说明渲染输出属渲染层接线；撤销链与保存重开往返全覆盖。
+- **验证证据**（`crates/session/tests/it/p1_media.rs` 全部通过）：
+  - `p1_image_change_replaces_real_bytes_and_roundtrips`：替换后包内字节与新 PNG **逐字节一致**、尺寸自动取真实解码 24×16、旧资源保留、撤销/重做引用往返、保存重开逐字节一致、伪造 PNG 明确拒绝且 revision 不变、公式图拒绝；
+  - `p1_image_rotate_left_swaps_layout_dimensions`：**布局层断言**——100×40 图片旋转 90° 后布局 rect 真实变为 40×100（宽高互换）、四次归位还原、撤销恢复 90°、公式图拒绝；
+  - `p1_image_border_shadow_opacity_state_roundtrip_and_handoff`：样式字段写入与校验、同值 changed:false、撤销链逐步还原、保存重开全字段往返、`file.export.svg` 真实产物含 `<image>` 且 data URI 真实嵌入。
+  - `cargo test -p mm-layout` 全绿（22 项），无回归。
+- **受限项（如实汇报）**：旋转/边框/阴影/不透明度的 **SVG/光栅渲染输出**属 W2 渲染层（crates/export 禁碰）——**渲染层待 W2 合并后复验**；mm-layout 的 dev-dependencies 无 serde_json 且禁止新增依赖，故旋转布局测试以 session 层集成测试端到端验证（不新增 layout 单测）。
+- **commit**：见 git log。

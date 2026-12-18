@@ -1680,7 +1680,7 @@ pub(super) fn insert_local_image(
     }))
 }
 
-fn detect_image_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
+pub(crate) fn detect_image_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
     // PNG: 8 字节签名 + 4 字节长度 + "IHDR" + 4 字节宽 + 4 字节高
     if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") && &bytes[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
