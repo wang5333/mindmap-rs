@@ -93,6 +93,31 @@ pub enum Op {
     DetachCallout {
         topic: TopicKey,
     },
+    /// 给 `parent` 插入一个概要主题：把 `topic` 挂到 children.summary 组末尾，
+    /// 并在 `summary` 的 `summaries` 里加一条 `{id: entry_id, range: "(start,end)", topicId}`。
+    /// 同时把父主题的 `order_locked` 置为 true：概要范围按子主题下标计算，子主题一移动就错位。
+    AttachSummary {
+        topic: TopicKey,
+        parent: TopicKey,
+        entry_id: String,
+        start: usize,
+        end: usize,
+    },
+    /// 撤销新增的概要：从 children.summary 和 `summaries` 里移除 `topic` 的条目，
+    /// 并把 `order_locked` 恢复到插入前的值。字段记下插入时的全部位置，撤销要逐字还原。
+    DetachSummary {
+        topic: TopicKey,
+        parent: TopicKey,
+        group: usize,
+        index: usize,
+        entry_index: usize,
+        entry: Value,
+        start: usize,
+        end: usize,
+        group_created: bool,
+        summaries_was_absent: bool,
+        order_locked_before: bool,
+    },
     /// 移动子树。`index` 是把它从原位置取走之后、在新父主题下的位置。
     Move {
         topic: TopicKey,
@@ -131,6 +156,20 @@ pub enum Op {
     RemoveSheet {
         index: usize,
     },
+}
+
+struct DetachSummaryParts {
+    topic: TopicKey,
+    parent: TopicKey,
+    group: usize,
+    index: usize,
+    entry_index: usize,
+    entry: Value,
+    start: usize,
+    end: usize,
+    group_created: bool,
+    summaries_was_absent: bool,
+    order_locked_before: bool,
 }
 
 impl Document {
@@ -408,6 +447,38 @@ impl Document {
                 group,
             } => self.attach_callout(topic, parent, group)?,
             Op::DetachCallout { topic } => self.detach_callout(topic)?,
+            Op::AttachSummary {
+                topic,
+                parent,
+                entry_id,
+                start,
+                end,
+            } => self.attach_summary(topic, parent, entry_id, start, end)?,
+            Op::DetachSummary {
+                topic,
+                parent,
+                group,
+                index,
+                entry_index,
+                entry,
+                start,
+                end,
+                group_created,
+                summaries_was_absent,
+                order_locked_before,
+            } => self.detach_summary(DetachSummaryParts {
+                topic,
+                parent,
+                group,
+                index,
+                entry_index,
+                entry,
+                start,
+                end,
+                group_created,
+                summaries_was_absent,
+                order_locked_before,
+            })?,
             Op::Move {
                 topic,
                 parent,
@@ -587,6 +658,145 @@ impl Document {
             topic,
             parent,
             group,
+        })
+    }
+
+    fn attach_summary(
+        &mut self,
+        topic: TopicKey,
+        parent: TopicKey,
+        entry_id: String,
+        start: usize,
+        end: usize,
+    ) -> Result<Op, ModelError> {
+        let p = self.require_live(parent)?;
+        if self.get(topic)?.parent.is_some() || self.is_live(topic) {
+            return Err(ModelError::AlreadyAttached);
+        }
+        if start > end || end >= p.children.len() {
+            return Err(ModelError::ReservedField("summaries".into()));
+        }
+        let summaries: Vec<Value> = match p.extra.get("summaries") {
+            None => Vec::new(),
+            Some(Value::Array(items)) => items.clone(),
+            Some(_) => return Err(ModelError::ReservedField("summaries".into())),
+        };
+        if entry_id.is_empty()
+            || summaries
+                .iter()
+                .any(|v| v.get("id").and_then(Value::as_str) == Some(entry_id.as_str()))
+        {
+            return Err(ModelError::ReservedField("summaries".into()));
+        }
+        let existing = p.aux.iter().position(|g| g.kind == "summary");
+        let (group, index) = match existing {
+            Some(group) => (group, p.aux[group].items.len()),
+            None => (p.aux.len(), 0),
+        };
+        let group_created = existing.is_none();
+        let summaries_was_absent = p.extra.get("summaries").is_none();
+        let order_locked_before = p.order_locked;
+        let entry = serde_json::json!({
+            "id": entry_id,
+            "range": format!("({start},{end})"),
+            "topicId": self.get(topic)?.id,
+        });
+        self.index_subtree(topic)?;
+        if group_created {
+            self.topic_mut(parent)?.aux.push(crate::AuxGroup {
+                kind: "summary".into(),
+                items: vec![topic],
+            });
+        } else {
+            self.topic_mut(parent)?.aux[group].items.push(topic);
+        }
+        let node = self.topic_mut(topic)?;
+        node.parent = Some(parent);
+        node.slot = Slot::Aux("summary".into());
+        let p_mut = self.topic_mut(parent)?;
+        p_mut.order_locked = true;
+        match p_mut.extra.get_mut("summaries") {
+            Some(Value::Array(items)) => items.push(entry.clone()),
+            _ => {
+                p_mut
+                    .extra
+                    .insert("summaries".into(), Value::Array(vec![entry.clone()]));
+            }
+        }
+        Ok(Op::DetachSummary {
+            topic,
+            parent,
+            group,
+            index,
+            entry_index: summaries.len(),
+            entry,
+            start,
+            end,
+            group_created,
+            summaries_was_absent,
+            order_locked_before,
+        })
+    }
+
+    fn detach_summary(&mut self, parts: DetachSummaryParts) -> Result<Op, ModelError> {
+        let DetachSummaryParts {
+            topic,
+            parent,
+            group,
+            index,
+            entry_index,
+            entry,
+            start,
+            end,
+            group_created,
+            summaries_was_absent,
+            order_locked_before,
+        } = parts;
+        self.require_live(parent)?;
+        let ok_item = self
+            .get(parent)?
+            .aux
+            .get(group)
+            .is_some_and(|g| g.kind == "summary" && g.items.get(index) == Some(&topic));
+        if !ok_item {
+            return Err(ModelError::NotAttached);
+        }
+        let ok_entry = self
+            .get(parent)?
+            .extra
+            .get("summaries")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.get(entry_index) == Some(&entry));
+        if !ok_entry {
+            return Err(ModelError::ReservedField("summaries".into()));
+        }
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ModelError::ReservedField("summaries".into()))?
+            .to_string();
+        let p_mut = self.topic_mut(parent)?;
+        p_mut.aux[group].items.remove(index);
+        if group_created || p_mut.aux[group].items.is_empty() {
+            p_mut.aux.remove(group);
+        }
+        if let Some(Value::Array(items)) = p_mut.extra.get_mut("summaries")
+            && entry_index < items.len()
+        {
+            items.remove(entry_index);
+            if items.is_empty() && summaries_was_absent {
+                p_mut.extra.remove("summaries");
+            }
+        }
+        p_mut.order_locked = order_locked_before;
+        self.topic_mut(topic)?.parent = None;
+        self.unindex_subtree(topic);
+        Ok(Op::AttachSummary {
+            topic,
+            parent,
+            entry_id: id,
+            start,
+            end,
         })
     }
 

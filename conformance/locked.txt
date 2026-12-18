@@ -20,6 +20,7 @@ select.all.default5
 text.fontSizeDown.main
 text.fontSizeUp.main
 tools.keyAssist.open
+topic.addSummary.default
 view.actualSize.reset
 view.formatPanel.style.open
 view.fullScreen.enter

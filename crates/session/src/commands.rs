@@ -1686,6 +1686,26 @@ static REGISTRY: &[CommandSpec] = &[
         run: topic_add_sibling,
     },
     CommandSpec {
+        id: "topic.addSummary",
+        title: "插入概要：在主题的普通子主题上新建概要主题并加一条 summaries 项",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("start", ParamKind::Index, "范围起点下标（含），默认 0"),
+            opt(
+                "end",
+                ParamKind::Index,
+                "范围终点下标（含），默认最后一个子主题",
+            ),
+            opt(
+                "title",
+                ParamKind::Text,
+                "概要主题标题，默认「概要」并带 titleUnedited",
+            ),
+        ],
+        run: topic_edit::add_summary,
+    },
+    CommandSpec {
         id: "summary.resize",
         title: "调整概要覆盖的普通子主题范围，起止均包含在内",
         effect: Effect::Edit,
@@ -1957,6 +1977,16 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[TOPIC],
         run: topic_edit::arrange_backward,
+    },
+    CommandSpec {
+        id: "topic.newSheetFromTopic",
+        title: "从主题新建画布：把该主题及其子树复制成一张新画布，插在原画布之后",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("title", ParamKind::Text, "新画布名称，默认用主题的标题"),
+        ],
+        run: topic_edit::new_sheet_from_topic,
     },
     CommandSpec {
         id: "outline.indent",
