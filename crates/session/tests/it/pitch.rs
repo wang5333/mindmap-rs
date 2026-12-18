@@ -289,3 +289,47 @@ fn test_pitch_skip_branch() {
     let v = ok(&mut s, "pitch.skipBranch", json!({}));
     assert_eq!(v["index"], 7);
 }
+
+#[test]
+fn test_skip_branch_cross_ancestor_boundary() {
+    let mut s = launch_plan();
+    ok(&mut s, "pitch.present", json!({}));
+
+    // 前进三次到达深度 3 的第二版
+    ok(&mut s, "pitch.next", json!({}));
+    ok(&mut s, "pitch.next", json!({}));
+    ok(&mut s, "pitch.next", json!({}));
+
+    // 第一次 skipBranch：从深度 3 跳到深度 2 的"演示"（索引 4）
+    let r1 = ok(&mut s, "pitch.skipBranch", json!({}));
+    assert_eq!(r1["title"], json!("演示"));
+    assert_eq!(r1["index"], json!(4));
+
+    // 第二次 skipBranch：从深度 2 跳到深度 1 的"场地"（索引 5）
+    let r2 = ok(&mut s, "pitch.skipBranch", json!({}));
+    assert_eq!(r2["title"], json!("场地"));
+    assert_eq!(r2["index"], json!(5));
+}
+
+#[test]
+fn test_pitch_back_parent() {
+    let mut s = launch_plan();
+    // 未开演说时调用应返回错误
+    assert!(run(&mut s, "pitch.backParent", json!({})).is_err());
+    // 启动演说
+    ok(&mut s, "pitch.present", json!({}));
+    // 循环 next 四次到达演示页
+    for _ in 0..4 {
+        ok(&mut s, "pitch.next", json!({}));
+    }
+    // 调用 backParent 一次，应返回父页 index=1, title=内容
+    let result = ok(&mut s, "pitch.backParent", json!({}));
+    assert_eq!(result["index"], json!(1));
+    assert_eq!(result["title"], json!("内容"));
+    // 再调一次 backParent，index=1 的父页为 0（根）
+    let result = ok(&mut s, "pitch.backParent", json!({}));
+    assert_eq!(result["index"], json!(0));
+    // 最后再调仍为 0（根停留）
+    let result = ok(&mut s, "pitch.backParent", json!({}));
+    assert_eq!(result["index"], json!(0));
+}

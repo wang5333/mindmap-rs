@@ -26,6 +26,7 @@ fn pitch_key(ctx: &egui::Context) -> Option<&'static str> {
                     Some("pitch.showShortcuts")
                 }
                 (egui::Key::ArrowRight, true) => Some("pitch.skipBranch"),
+                (egui::Key::ArrowLeft, true) => Some("pitch.backParent"),
                 _ => None,
             };
             action = action.or(command);
@@ -80,6 +81,9 @@ impl App {
                                 }
                                 if ui.button("跳过分支").clicked() {
                                     action = Some("pitch.skipBranch");
+                                }
+                                if ui.button("返回上级").clicked() {
+                                    action = Some("pitch.backParent");
                                 }
                                 end |= ui.button("退出演说").clicked();
                             });

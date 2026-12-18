@@ -138,3 +138,18 @@ fn test_pitch_skip_branch_desktop() {
     press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
     assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 3);
 }
+
+#[test]
+fn test_pitch_back_parent_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::PitchWindowed);
+    h.run();
+    press(&mut h, Key::ArrowRight);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    // 验证当前 index 为 3
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 3);
+    // 按 Shift+ArrowLeft 返回父页，验证回根 0
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowLeft);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 0);
+}
