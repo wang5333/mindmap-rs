@@ -164,3 +164,196 @@ fn attachment_audio_marker_sticker_illustration_and_local_image() {
         "read-only"
     );
 }
+
+#[test]
+fn embedded_attachment_local_image_and_drag_file_survive_save_reopen_after_source_removed() {
+    let dir = TempDir::new("embedded-resources-roundtrip");
+
+    // 1. 准备真实本地附件、真实可解码 PNG 图片和拖拽文件
+    let att_src = dir.path("report.bin");
+    let att_bytes: Vec<u8> = (0u8..=255).collect();
+    std::fs::write(&att_src, &att_bytes).unwrap();
+
+    let img_src = dir.path("diagram.png");
+    let png_bytes = {
+        let mut buf = Vec::new();
+        let img = image::RgbaImage::from_pixel(12, 8, image::Rgba([30, 144, 255, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
+        buf
+    };
+    std::fs::write(&img_src, &png_bytes).unwrap();
+
+    let drag_src = dir.path("notes.txt");
+    let drag_bytes = b"dragged attachment payload \xe4\xb8\xad\xe6\x96\x87".to_vec();
+    std::fs::write(&drag_src, &drag_bytes).unwrap();
+
+    // 2. 在空白文档中插入附件、内联附件、本地图片、拖入附件
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let t_att = add(&mut s, &r, "附件节点");
+    let t_inline = add(&mut s, &r, "内联附件");
+    let t_img = add(&mut s, &r, "图片节点");
+
+    let att_res = ok(
+        &mut s,
+        "insert.attachment",
+        json!({ "topic": t_att, "path": att_src }),
+    );
+    assert_eq!(att_res["embedded"], true);
+    let att_entry = att_res["entry"].as_str().unwrap().to_string();
+    assert!(
+        att_res["href"]
+            .as_str()
+            .unwrap()
+            .starts_with("xap:resources/")
+    );
+
+    let inline_res = ok(
+        &mut s,
+        "insert.attachment",
+        json!({ "topic": t_inline, "name": "memo.md", "content": "# 标题\n正文" }),
+    );
+    assert_eq!(inline_res["embedded"], true);
+    let inline_entry = inline_res["entry"].as_str().unwrap().to_string();
+
+    let img_res = ok(
+        &mut s,
+        "insert.localImage",
+        json!({ "topic": t_img, "path": img_src }),
+    );
+    assert_eq!(img_res["embedded"], true);
+    let img_entry = img_res["entry"].as_str().unwrap().to_string();
+    assert!(
+        img_res["src"]
+            .as_str()
+            .unwrap()
+            .starts_with("xap:resources/")
+    );
+    // 自动探测真实像素尺寸
+    assert_eq!(field(&s, &t_img, "image").unwrap()["width"], 12);
+    assert_eq!(field(&s, &t_img, "image").unwrap()["height"], 8);
+
+    let drag_res = ok(
+        &mut s,
+        "import.dragFile",
+        json!({ "parent": r, "path": drag_src, "mode": "attachment" }),
+    );
+    assert_eq!(drag_res["embedded"], true);
+    let t_drag = drag_res["id"].as_str().unwrap().to_string();
+    let drag_entry = drag_res["entry"].as_str().unwrap().to_string();
+    assert!(
+        drag_res["href"]
+            .as_str()
+            .unwrap()
+            .starts_with("xap:resources/")
+    );
+
+    // 3. 保存为 .xmind 并删除全部本地源文件，模拟跨机离线打开
+    let xmind_path = dir.path("packed.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind_path }));
+    std::fs::remove_file(&att_src).unwrap();
+    std::fs::remove_file(&img_src).unwrap();
+    std::fs::remove_file(&drag_src).unwrap();
+
+    // 4. 重开 .xmind：验证 manifest.json 登记与逐字节还原
+    let mut reopened = Session::open(PathBuf::from(&xmind_path).as_path()).unwrap();
+    let manifest_bytes = reopened
+        .package()
+        .entry_bytes("manifest.json")
+        .unwrap()
+        .expect("manifest.json 必须存在");
+    let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
+    let file_entries = manifest["file-entries"].as_object().unwrap();
+    for entry in [&att_entry, &inline_entry, &img_entry, &drag_entry] {
+        assert!(
+            file_entries.contains_key(entry),
+            "manifest.json 缺少资源登记：{entry}"
+        );
+    }
+
+    let out_att = dir.path("extracted.bin");
+    ok(
+        &mut reopened,
+        "export.saveAttachment",
+        json!({ "topic": t_att, "path": out_att }),
+    );
+    assert_eq!(std::fs::read(&out_att).unwrap(), att_bytes);
+
+    let out_inline = dir.path("extracted-memo.md");
+    ok(
+        &mut reopened,
+        "export.saveAttachment",
+        json!({ "topic": t_inline, "path": out_inline }),
+    );
+    assert_eq!(
+        std::fs::read(&out_inline).unwrap(),
+        "# 标题\n正文".as_bytes()
+    );
+
+    let out_drag = dir.path("extracted-drag.txt");
+    ok(
+        &mut reopened,
+        "export.saveAttachment",
+        json!({ "topic": t_drag, "path": out_drag }),
+    );
+    assert_eq!(std::fs::read(&out_drag).unwrap(), drag_bytes);
+
+    let out_img = dir.path("extracted.png");
+    ok(
+        &mut reopened,
+        "export.saveTopicImage",
+        json!({ "topic": t_img, "path": out_img }),
+    );
+    assert_eq!(std::fs::read(&out_img).unwrap(), png_bytes);
+
+    let preview = ok(&mut reopened, "image.preview", json!({ "topic": t_img }));
+    assert!(
+        preview["dataUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+
+    // 5. 在已有包上再次追加新附件并保存，原资源与新资源均保留且登记在 manifest.json
+    let extra_src = dir.path("extra.dat");
+    std::fs::write(&extra_src, b"second-save-extra").unwrap();
+    let t_extra = add(&mut reopened, &r, "二次追加");
+    let extra_res = ok(
+        &mut reopened,
+        "insert.attachment",
+        json!({ "topic": t_extra, "path": extra_src }),
+    );
+    let extra_entry = extra_res["entry"].as_str().unwrap().to_string();
+    ok(&mut reopened, "file.save", json!({}));
+    std::fs::remove_file(&extra_src).unwrap();
+
+    let reopened2 = Session::open(PathBuf::from(&xmind_path).as_path()).unwrap();
+    assert_eq!(
+        reopened2
+            .package()
+            .entry_bytes(&att_entry)
+            .unwrap()
+            .unwrap(),
+        att_bytes
+    );
+    assert_eq!(
+        reopened2
+            .package()
+            .entry_bytes(&extra_entry)
+            .unwrap()
+            .unwrap(),
+        b"second-save-extra"
+    );
+    let manifest2: Value = serde_json::from_slice(
+        &reopened2
+            .package()
+            .entry_bytes("manifest.json")
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(manifest2["file-entries"].get(&extra_entry).is_some());
+    assert!(manifest2["file-entries"].get(&att_entry).is_some());
+}

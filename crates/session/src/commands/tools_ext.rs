@@ -32,16 +32,23 @@ pub(super) fn image_change(session: &mut Session, args: &Args) -> Result<Value, 
         ));
     }
 
-    let new_src = match (text(args, "path"), text(args, "src")) {
+    let (new_src, entry_path, embedded) = match (text(args, "path"), text(args, "src")) {
         (Some(p), _) => {
             let path = Path::new(p);
-            if !path.is_file() {
-                return Err(CommandError::BadArgs(format!("新图片文件不存在：{p}")));
+            let meta = std::fs::metadata(path)
+                .map_err(|_| CommandError::BadArgs(format!("新图片文件不存在：{p}")))?;
+            if !meta.is_file() {
+                return Err(CommandError::BadArgs(format!("新图片路径不是文件：{p}")));
             }
-            let abs = std::path::absolute(path)?;
-            format!("file://{}", abs.display())
+            let bytes = std::fs::read(path)?;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "image.png".into());
+            let (entry, uri) = session.stage_resource(bytes, Some(&name));
+            (uri, Some(entry), true)
         }
-        (None, Some(s)) if !s.trim().is_empty() => s.trim().to_string(),
+        (None, Some(s)) if !s.trim().is_empty() => (s.trim().to_string(), None, false),
         _ => {
             return Err(CommandError::BadArgs("必须提供新图片 path 或 src".into()));
         }
@@ -67,6 +74,8 @@ pub(super) fn image_change(session: &mut Session, args: &Args) -> Result<Value, 
     Ok(json!({
         "topic": id_of(session, key),
         "src": new_src,
+        "entry": entry_path,
+        "embedded": embedded,
         "image": next,
     }))
 }

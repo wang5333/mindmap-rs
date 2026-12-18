@@ -697,8 +697,9 @@ pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Valu
     }))
 }
 
-/// 7. `import.dragFile`：拖入本地文件成为子主题或当前主题的文件链接/附件元数据（可撤销）。
+/// 7. `import.dragFile`：拖入本地文件成为子主题的文件链接或真实嵌入包内附件（可撤销）。
 pub(super) fn drag_file(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    const MAX_DRAG_ATTACHMENT_BYTES: u64 = 64 * 1024 * 1024;
     let parent_key = required_topic(session, args, "parent")?;
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
@@ -708,8 +709,8 @@ pub(super) fn drag_file(session: &mut Session, args: &Args) -> Result<Value, Com
             "mode 仅支持 link 或 attachment".into(),
         ));
     }
-    let uri = normalize_file_uri(path_str, false)?;
-    let default_title = Path::new(path_str)
+    let path = Path::new(path_str);
+    let default_title = path
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|s| !s.is_empty())
@@ -717,7 +718,23 @@ pub(super) fn drag_file(session: &mut Session, args: &Args) -> Result<Value, Com
         .to_string();
     let title = text(args, "title")
         .map(str::to_string)
-        .unwrap_or(default_title);
+        .unwrap_or_else(|| default_title.clone());
+
+    let (uri, entry_path, embedded, size_bytes) = if mode == "attachment" && path.is_file() {
+        let meta = std::fs::metadata(path)?;
+        if meta.len() > MAX_DRAG_ATTACHMENT_BYTES {
+            return Err(CommandError::BadArgs(format!(
+                "拖入附件过大（{} 字节），超过单文件上限 {MAX_DRAG_ATTACHMENT_BYTES} 字节",
+                meta.len()
+            )));
+        }
+        let bytes = std::fs::read(path)?;
+        let size = bytes.len() as u64;
+        let (entry, xap_uri) = session.stage_resource(bytes, Some(&default_title));
+        (xap_uri, Some(entry), true, Some(size))
+    } else {
+        (normalize_file_uri(path_str, false)?, None, false, None)
+    };
 
     let len = session
         .doc()
@@ -739,18 +756,43 @@ pub(super) fn drag_file(session: &mut Session, args: &Args) -> Result<Value, Com
         let mut meta = Map::new();
         meta.insert("kind".into(), json!("attachment"));
         meta.insert("sourcePath".into(), json!(path_str));
+        meta.insert("embedded".into(), json!(embedded));
+        if let Some(ref entry) = entry_path {
+            meta.insert("entry".into(), json!(entry));
+        }
+        if let Some(size) = size_bytes {
+            meta.insert("size".into(), json!(size));
+        }
         set_field(
             session,
             Owner::Topic(new_key),
             "fileAttachmentMeta",
             Some(Value::Object(meta)),
         )?;
+        if embedded {
+            super::fields::set_extension(
+                session,
+                Owner::Topic(new_key),
+                "org.xmind.ui.attachment",
+                Some(json!({
+                    "name": default_title,
+                    "size": size_bytes.unwrap_or(0),
+                    "sourcePath": path_str,
+                    "resource": uri,
+                    "entry": entry_path,
+                    "embedded": true,
+                })),
+            )?;
+        }
     }
 
     Ok(json!({
         "id": new_id,
         "title": title,
         "href": uri,
+        "entry": entry_path,
+        "bytes": size_bytes,
+        "embedded": embedded,
         "mode": mode,
     }))
 }

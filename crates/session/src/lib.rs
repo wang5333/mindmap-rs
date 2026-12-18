@@ -459,6 +459,15 @@ impl Session {
         self.ids.next(&self.doc)
     }
 
+    /// 将附件、图片或音频字节暂存到当前 `.xmind` 文件包，返回 `(条目路径, xap:URI)`。
+    pub(crate) fn stage_resource(
+        &mut self,
+        bytes: Vec<u8>,
+        hint_name: Option<&str>,
+    ) -> (String, String) {
+        self.package.stage_resource(bytes, hint_name)
+    }
+
     /// 把 `root` 这棵子树复制成一棵还没接入文档的新树，返回新树的根。之后用
     /// [`Op::Attach`] 接入。
     ///
@@ -1035,7 +1044,11 @@ impl Session {
             Err(e) => return Err(e.into()),
         }
 
-        if let (false, Some(source)) = (self.is_dirty(), self.package.source()) {
+        if let (false, false, Some(source)) = (
+            self.is_dirty(),
+            self.package.has_staged(),
+            self.package.source(),
+        ) {
             store::write_atomic(path, source)?;
         } else {
             let bytes = self.package.write(&self.doc)?;

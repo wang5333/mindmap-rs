@@ -2140,7 +2140,27 @@ impl App {
         }
 
         for file in ctx.input(|i| i.raw.dropped_files.clone()) {
-            self.perform(Action::OpenPath(file.path().to_path_buf()));
+            let path = file.path().to_path_buf();
+            let is_xmind = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("xmind"));
+            if is_xmind {
+                self.perform(Action::OpenPath(path));
+            } else if let Some(parent) = self.selected.clone().or_else(|| self.root_id()) {
+                let path_text = path.display().to_string();
+                if path.is_dir() {
+                    self.run(
+                        "import.dragFolder",
+                        json!({ "parent": parent, "path": path_text }),
+                    );
+                } else if path.is_file() {
+                    self.run(
+                        "import.dragFile",
+                        json!({ "parent": parent, "path": path_text, "mode": "attachment" }),
+                    );
+                }
+            }
         }
         if self.note_draft.is_none()
             && !self.show_home

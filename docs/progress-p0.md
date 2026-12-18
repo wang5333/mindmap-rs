@@ -17,4 +17,23 @@
   - 单元测试/集成测试：`crates/session/tests/it/ai_ops_ext.rs` 中 `ai_agent_review_protects_manual_edits_and_tracks_transactions`（覆盖 7 组场景）与原有测试全部通过。
   - CLI 实测：`mm run -c 'sheet.add {"title":"人工新增"}' -c 'ai.agent.review {"action":"revert"}' -c 'doc.stats'` 正确返回 `code: "conflict"` 且拒绝误撤人工画布。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`3942504c`
 - **残余未完成部分**：桌面端交互式差异预览弹窗与提案级批量确认流程待后续 AI 面板迭代补齐。
+
+### 2. #251 `insert.attachment`、#266 `insert.localImage`、#47 `import.dragFile` — 附件与本地图片真实打包入 `.xmind` 并跨机读回
+- **改前问题**：
+  - `insert.attachment` 只生成虚拟 `xap:resources/...` 路径，保存后的 `.xmind` 压缩包内没有真实附件字节；
+  - `insert.localImage`（及 `image.change`）只写本机 `file://` URI，包内无图片资源，跨机后失效；
+  - `import.dragFile` 仅写入链接和元数据，桌面端拖入非 `.xmind` 文件仍按打开导图处理，未接入拖放附件/文件夹逻辑。
+- **改后实现**：
+  - `crates/format-xmind/src/package.rs` 增加 `staged` 资源暂存机制、`stage_resource`（SHA-256 前缀 + 安全文件名）、`stage_entry`、`entry_bytes` 优先读取暂存资源，以及 `Package::write` 写出新增资源并同步更新 `manifest.json` 的 `file-entries`。
+  - `insert.attachment` 真实读取本地文件（64 MiB 上限）或内联文本字节，入包并生成 `xap:resources/...` 与完整附件扩展；
+  - `insert.localImage` 与 `image.change` 真实读取本地图片字节入包、自动解析 PNG/GIF/JPEG 真实像素宽高，写入 `xap:resources/...`；
+  - `import.dragFile` 在 `mode: "attachment"` 且本地文件存在时真实读取字节入包并写入附件扩展；
+  - `crates/desktop/src/lib.rs` 接通窗口 `dropped_files`：`.xmind` 打开导图，目录走 `import.dragFolder`，普通文件走 `import.dragFile`（`mode: "attachment"`）真实入包；
+  - 同步加固 `insert.audioNote`：传入本地音频文件路径时同样真实入包。
+- **验证证据**：
+  - 集成测试：`crates/session/tests/it/media_elements.rs` 新增 `embedded_attachment_local_image_and_drag_file_survive_save_reopen_after_source_removed`——插入真实二进制附件、内联文本附件、真实可解码 PNG 图片与拖拽附件 → `file.saveAs` → **删除所有原本地文件** → `Session::open` 重开 → 验证 `manifest.json` 登记、`export.saveAttachment` / `export.saveTopicImage` 逐字节完全一致、`image.preview` 成功输出 `data:image/png;base64,...`，以及已有包二次追加保存不丢旧资源。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：尚未实现保存时自动回收已取消引用的孤立资源垃圾清理（不影响数据安全，现有行为与原样保留原则一致）。
+

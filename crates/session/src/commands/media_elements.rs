@@ -275,6 +275,8 @@ pub(super) fn link_refresh(session: &mut Session, args: &Args) -> Result<Value, 
     }))
 }
 
+const MAX_RESOURCE_BYTES: u64 = 64 * 1024 * 1024;
+
 // ---- 3. insert.attachment ----
 
 pub(super) fn insert_attachment(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
@@ -282,7 +284,7 @@ pub(super) fn insert_attachment(session: &mut Session, args: &Args) -> Result<Va
     let path_str = text(args, "path");
     let inline_name = text(args, "name");
 
-    let (file_name, size_bytes, source_path) = match (path_str, inline_name) {
+    let (file_name, bytes, source_path) = match (path_str, inline_name) {
         (Some(p), _) => {
             let path = Path::new(p);
             let meta = std::fs::metadata(path)
@@ -290,15 +292,22 @@ pub(super) fn insert_attachment(session: &mut Session, args: &Args) -> Result<Va
             if !meta.is_file() {
                 return Err(CommandError::BadArgs(format!("附件路径不是文件：{p}")));
             }
+            if meta.len() > MAX_RESOURCE_BYTES {
+                return Err(CommandError::BadArgs(format!(
+                    "附件文件过大（{} 字节），超过单文件上限 {MAX_RESOURCE_BYTES} 字节",
+                    meta.len()
+                )));
+            }
+            let bytes = std::fs::read(path)?;
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "attachment.bin".into());
-            (name, meta.len(), Some(p.to_string()))
+            (name, bytes, Some(p.to_string()))
         }
         (None, Some(name)) if !name.trim().is_empty() => {
-            let size = text(args, "content").map_or(0, |c| c.len() as u64);
-            (name.trim().to_string(), size, None)
+            let bytes = text(args, "content").unwrap_or("").as_bytes().to_vec();
+            (name.trim().to_string(), bytes, None)
         }
         _ => {
             return Err(CommandError::BadArgs(
@@ -307,8 +316,8 @@ pub(super) fn insert_attachment(session: &mut Session, args: &Args) -> Result<Va
         }
     };
 
-    let resource_id = session.fresh_id();
-    let href = format!("xap:resources/{resource_id}_{file_name}");
+    let size_bytes = bytes.len() as u64;
+    let (entry_path, href) = session.stage_resource(bytes, Some(&file_name));
     set_field(session, Owner::Topic(key), "href", Some(json!(href)))?;
     set_extension(
         session,
@@ -319,6 +328,8 @@ pub(super) fn insert_attachment(session: &mut Session, args: &Args) -> Result<Va
             "size": size_bytes,
             "sourcePath": source_path,
             "resource": href,
+            "entry": entry_path,
+            "embedded": true,
         })),
     )?;
 
@@ -326,7 +337,9 @@ pub(super) fn insert_attachment(session: &mut Session, args: &Args) -> Result<Va
         "topic": id_of(session, key),
         "name": file_name,
         "href": href,
+        "entry": entry_path,
         "size": size_bytes,
+        "embedded": true,
     }))
 }
 
@@ -341,18 +354,32 @@ pub(super) fn insert_audio_note(session: &mut Session, args: &Args) -> Result<Va
         .unwrap_or(5000);
     let title = text(args, "title").unwrap_or("语音备注").to_string();
 
-    let resource = if let Some(p) = path_str {
+    let (resource, entry_path, embedded) = if let Some(p) = path_str {
         let path = Path::new(p);
-        if !path.is_file() {
-            return Err(CommandError::BadArgs(format!("音频文件不存在：{p}")));
+        let meta = std::fs::metadata(path)
+            .map_err(|_| CommandError::BadArgs(format!("音频文件不存在：{p}")))?;
+        if !meta.is_file() {
+            return Err(CommandError::BadArgs(format!("音频路径不是文件：{p}")));
         }
+        if meta.len() > MAX_RESOURCE_BYTES {
+            return Err(CommandError::BadArgs(format!(
+                "音频文件过大（{} 字节），超过单文件上限 {MAX_RESOURCE_BYTES} 字节",
+                meta.len()
+            )));
+        }
+        let bytes = std::fs::read(path)?;
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "audio.m4a".into());
-        format!("xap:resources/{}_{name}", session.fresh_id())
+        let (entry, uri) = session.stage_resource(bytes, Some(&name));
+        (uri, Some(entry), true)
     } else {
-        format!("xap:resources/{}_audio.m4a", session.fresh_id())
+        (
+            format!("xap:resources/{}_audio.m4a", session.fresh_id()),
+            None,
+            false,
+        )
     };
 
     let content = json!([{
@@ -360,14 +387,17 @@ pub(super) fn insert_audio_note(session: &mut Session, args: &Args) -> Result<Va
         "resource": resource,
         "title": title,
         "durationMs": duration_ms,
+        "embedded": embedded,
     }]);
     set_extension(session, Owner::Topic(key), AUDIO_EXT, Some(content))?;
 
     Ok(json!({
         "topic": id_of(session, key),
         "resource": resource,
+        "entry": entry_path,
         "title": title,
         "durationMs": duration_ms,
+        "embedded": embedded,
     }))
 }
 
@@ -622,6 +652,12 @@ pub(super) fn insert_local_image(
             "路径不是图片文件：{path_str}"
         )));
     }
+    if meta.len() > MAX_RESOURCE_BYTES {
+        return Err(CommandError::BadArgs(format!(
+            "图片文件过大（{} 字节），超过单文件上限 {MAX_RESOURCE_BYTES} 字节",
+            meta.len()
+        )));
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -635,14 +671,29 @@ pub(super) fn insert_local_image(
             "不支持的图片格式 .{ext}，支持 png/jpg/jpeg/svg/gif/webp"
         )));
     }
+    let bytes = std::fs::read(path)?;
+    let byte_len = bytes.len() as u64;
+    let detected_dims = detect_image_dimensions(&bytes);
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("image.{ext}"));
+    let (entry_path, src) = session.stage_resource(bytes, Some(&file_name));
     let abs = std::path::absolute(path)?;
-    let src = format!("file://{}", abs.display());
     let mut img = Map::new();
     img.insert("src".into(), json!(src));
-    if let Some(w) = args.get("width").and_then(Value::as_u64) {
+    if let Some(w) = args
+        .get("width")
+        .and_then(Value::as_u64)
+        .or_else(|| detected_dims.map(|(w, _)| w))
+    {
         img.insert("width".into(), json!(w));
     }
-    if let Some(h) = args.get("height").and_then(Value::as_u64) {
+    if let Some(h) = args
+        .get("height")
+        .and_then(Value::as_u64)
+        .or_else(|| detected_dims.map(|(_, h)| h))
+    {
         img.insert("height".into(), json!(h));
     }
     set_field(
@@ -656,9 +707,69 @@ pub(super) fn insert_local_image(
         "topic": id_of(session, key),
         "path": abs.display().to_string(),
         "src": src,
-        "bytes": meta.len(),
+        "entry": entry_path,
+        "bytes": byte_len,
         "format": ext,
+        "embedded": true,
     }))
+}
+
+fn detect_image_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
+    // PNG: 8 字节签名 + 4 字节长度 + "IHDR" + 4 字节宽 + 4 字节高
+    if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") && &bytes[12..16] == b"IHDR" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if w > 0 && h > 0 {
+            return Some((u64::from(w), u64::from(h)));
+        }
+    }
+    // GIF: "GIF87a"/"GIF89a" + 2 字节小端宽 + 2 字节小端高
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        let w = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let h = u16::from_le_bytes([bytes[8], bytes[9]]);
+        if w > 0 && h > 0 {
+            return Some((u64::from(w), u64::from(h)));
+        }
+    }
+    // JPEG: 查找 SOF0/SOF1/SOF2 段读取宽高
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2;
+        while i + 9 < bytes.len() {
+            if bytes[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            while i < bytes.len() && bytes[i] == 0xFF {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let marker = bytes[i];
+            i += 1;
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            if i + 2 > bytes.len() {
+                break;
+            }
+            let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+            if seg_len < 2 || i + seg_len > bytes.len() {
+                break;
+            }
+            if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF)
+                && seg_len >= 7
+            {
+                let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]);
+                let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]);
+                if w > 0 && h > 0 {
+                    return Some((u64::from(w), u64::from(h)));
+                }
+            }
+            i += seg_len;
+        }
+    }
+    None
 }
 
 fn slugify(s: &str) -> String {
