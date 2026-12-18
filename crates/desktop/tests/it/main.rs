@@ -4697,3 +4697,56 @@ fn test_desktop_minimize_all() {
         0
     );
 }
+
+#[test]
+fn bring_all_front_command_order() {
+    let mut h = harness();
+    h.state_mut().perform(Action::MinimizeAll);
+    h.state_mut().perform(Action::BringAllFront);
+    h.step();
+    let cmds = &h.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Minimized(false)))
+    );
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Focus))
+    );
+    assert!(
+        !cmds
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+    );
+    assert!(
+        cmds.iter()
+            .position(|c| matches!(c, egui::ViewportCommand::Minimized(false)))
+            .unwrap()
+            < cmds
+                .iter()
+                .position(|c| matches!(c, egui::ViewportCommand::Focus))
+                .unwrap()
+    );
+    // 下一帧不重复
+    h.step();
+    let cmds2 = &h.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(cmds2.is_empty());
+    // 同帧先 run 再 MinimizeAll，最小化优先
+    let mut h2 = harness();
+    h2.state_mut()
+        .run_for_agent("window.bringAllFront", &Default::default())
+        .unwrap();
+    h2.state_mut().perform(Action::MinimizeAll);
+    h2.step();
+    let cmds3 = &h2.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(
+        !cmds3
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Focus))
+    );
+    assert!(
+        cmds3
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+    );
+}

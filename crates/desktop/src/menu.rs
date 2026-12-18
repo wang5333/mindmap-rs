@@ -160,6 +160,7 @@ impl Action {
             Action::ZoomWindow => "window.zoom",
             Action::Minimize => "window.minimize",
             Action::MinimizeAll => "window.minimizeAll",
+            Action::BringAllFront => "window.bringAllFront",
             Action::ToggleFullScreen => "view.fullScreen",
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
@@ -618,6 +619,7 @@ impl App {
                         true,
                         true,
                     ),
+                    entry("前置全部窗口", Action::BringAllFront, None, true, true),
                     entry("最小化", Action::Minimize, key(CMD, Key::M), true, true),
                     entry(
                         "全部最小化",

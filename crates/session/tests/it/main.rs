@@ -3235,3 +3235,19 @@ fn test_minimize_all() {
     assert!(s.tabs().all(|t| !t.view().minimized));
     assert!(s.tabs().all(|t| !t.is_dirty()));
 }
+
+#[test]
+fn bring_all_front_resets_minimized() {
+    let mut s = Session::blank();
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "window.minimizeAll", json!({}));
+    ok(&mut s, "window.bringAllFront", json!({}));
+    assert!(s.tabs().all(|t| !t.view().minimized && !t.is_dirty()));
+    // 未知参数报错且不恢复状态
+    let before = s.tabs().count();
+    ok(&mut s, "window.minimizeAll", json!({}));
+    let err = run(&mut s, "window.bringAllFront", json!({"bad": 1}));
+    assert!(err.is_err());
+    assert!(s.tabs().all(|t| t.view().minimized));
+    assert_eq!(s.tabs().count(), before);
+}

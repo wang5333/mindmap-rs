@@ -121,6 +121,7 @@ pub enum Action {
     ZoomWindow,
     Minimize,
     MinimizeAll,
+    BringAllFront,
     ToggleFullScreen,
     ToggleStatusBar,
     ToggleNotes,
@@ -322,6 +323,7 @@ pub struct App {
     pending_maximized: Option<bool>,
     full_screen: bool,
     pending_minimize: bool,
+    pending_front: bool,
     pending_full_screen: Option<bool>,
     native_menu: bool,
     /// 上一帧光标是否在输入框里。
@@ -393,6 +395,7 @@ impl App {
             pending_maximized: None,
             full_screen: false,
             pending_minimize: false,
+            pending_front: false,
             pending_full_screen: None,
             native_menu: false,
             typing: false,
@@ -685,9 +688,17 @@ impl App {
             self.pending_maximized = Some(self.maximized);
             return Ok(result);
         }
+        if id == "window.bringAllFront" {
+            let v = self.session.run(id, args)?;
+            self.pending_minimize = false;
+            self.pending_front = true;
+            return Ok(v);
+        }
+
         if matches!(id, "window.minimize" | "window.minimizeAll") {
             let value = self.session.run(id, args)?;
             self.pending_minimize = self.session.view().minimized;
+            self.pending_front = false;
             return Ok(value);
         }
         if id == "view.fullScreen" {
@@ -1445,6 +1456,9 @@ impl App {
             Action::ZoomWindow => {
                 self.run("window.zoom", json!({}));
             }
+            Action::BringAllFront => {
+                self.run("window.bringAllFront", json!({}));
+            }
             Action::MinimizeAll => {
                 self.run("window.minimizeAll", json!({}));
             }
@@ -1932,6 +1946,12 @@ impl App {
         }
     }
     fn flush_minimize(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.pending_front) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            return;
+        }
+
         if std::mem::take(&mut self.pending_minimize) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         } else if let Some(value) = ctx.input(|i| i.viewport().minimized) {

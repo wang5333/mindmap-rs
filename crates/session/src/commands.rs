@@ -784,6 +784,16 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "window.bringAllFront",
+        title: "恢复并前置本进程全部文件共用的编辑窗口，无窗口时仅更新内部状态",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            s.sync_minimized(false);
+            Ok(json!({"minimized": false, "tabs": s.tabs().count()}))
+        },
+    },
+    CommandSpec {
         id: "window.minimizeAll",
         title: "最小化本进程全部文件共用的编辑窗口，返回标签数。无窗口时记录目标状态",
         effect: Effect::View,

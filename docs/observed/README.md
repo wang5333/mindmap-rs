@@ -157,3 +157,5 @@
 - rel.resetPoints 的原版命令 editor.resetRelationshipPointPositions 只有 01 §4.1 的 C 档记录。按 sdk-swift-example0-two-sheets-image 的坐标和 xmindparser-2026-clockwise-summary 的无控制点形式恢复默认，拒绝含未知属性或极坐标的控制点。重设后原版保存形式及曲线外观待复测，不计一致。
 
 - 01 未提供 window.minimizeAll 的可靠行为。按系统菜单的 ⌥⌘M 最小化当前进程所有文件共享的主窗口，恢复时同步每个标签。多独立窗口及系统快捷键实机效果待复测，不计一致。
+
+- 01 无 window.bringAllFront 可靠记录。按菜单恢复本进程共用编辑窗口并请求系统前置，不切换标签。原版对已最小化窗口的处理和系统焦点限制待复测，不计一致。
