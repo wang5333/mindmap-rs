@@ -35,6 +35,7 @@ mod selection;
 mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
+mod account_help_ext;
 mod ai_account_ext;
 mod ai_ops_ext;
 mod cloud_ai_ext;
@@ -6536,6 +6537,80 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::View,
         params: &[],
         run: ai_account_ext::account_sign_out,
+    },
+    CommandSpec {
+        id: "account.profile",
+        title: "查看或更新当前账户资料",
+        effect: Effect::View,
+        params: &[
+            opt("name", ParamKind::Text, "新显示名称"),
+            opt("avatar", ParamKind::Text, "头像资源 URI"),
+        ],
+        run: account_help_ext::account_profile,
+    },
+    CommandSpec {
+        id: "account.giftCard",
+        title: "兑换礼品卡",
+        effect: Effect::View,
+        params: &[req("code", ParamKind::Text, "礼品卡卡密（至少 8 位）")],
+        run: account_help_ext::account_gift_card,
+    },
+    CommandSpec {
+        id: "account.coupon",
+        title: "应用、查询或清除优惠码",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：apply/list/clear"),
+            opt("code", ParamKind::Text, "优惠码"),
+        ],
+        run: account_help_ext::account_coupon,
+    },
+    CommandSpec {
+        id: "help.news",
+        title: "查看产品资讯并支持标记已读",
+        effect: Effect::View,
+        params: &[opt("markRead", ParamKind::Bool, "是否标记为已读")],
+        run: account_help_ext::help_news,
+    },
+    CommandSpec {
+        id: "help.userGuide",
+        title: "浏览或检索使用指南章节",
+        effect: Effect::View,
+        params: &[opt("topic", ParamKind::Text, "筛选关键词")],
+        run: account_help_ext::help_user_guide,
+    },
+    CommandSpec {
+        id: "help.feedback",
+        title: "提交问题反馈（可选附带诊断数据）",
+        effect: Effect::View,
+        params: &[
+            req("message", ParamKind::Text, "反馈正文"),
+            opt(
+                "category",
+                ParamKind::Text,
+                "分类：general/bug/feature/performance",
+            ),
+            opt(
+                "includeDiagnostics",
+                ParamKind::Bool,
+                "是否附带诊断数据，默认 true",
+            ),
+        ],
+        run: account_help_ext::help_feedback,
+    },
+    CommandSpec {
+        id: "help.whatsNew",
+        title: "查看最近更新介绍",
+        effect: Effect::View,
+        params: &[],
+        run: account_help_ext::help_whats_new,
+    },
+    CommandSpec {
+        id: "help.discord",
+        title: "获取 Discord 社区入口与频道信息",
+        effect: Effect::View,
+        params: &[],
+        run: account_help_ext::help_discord,
     },
 ];
 
