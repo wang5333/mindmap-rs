@@ -2163,6 +2163,20 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_fields::cjk_font,
     },
     CommandSpec {
+        id: "structure.unbalancedRightCount",
+        title: "固定思维导图右侧主分支数并关闭自动平衡，保持分支顺序",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req(
+                "count",
+                ParamKind::Index,
+                "右侧主分支数，从 0 到主分支总数，不能拆开外框或概要",
+            ),
+        ],
+        run: structure::set_right_count,
+    },
+    CommandSpec {
         id: "map.balance",
         title: "思维导图自动左右平衡（关闭时恢复原手动分侧，首次关闭固定当前分侧）",
         effect: Effect::Edit,

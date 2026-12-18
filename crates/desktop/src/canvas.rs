@@ -291,6 +291,18 @@ impl App {
             }
             None => {}
         }
+        // 未经原版确认：拖到对侧空白处调整分界，落在主题上仍按原来的拖放规则处理。
+        let side_count = preview.and_then(|(node, _, floating)| {
+            if floating || hit.is_some() || on_badge.is_some() {
+                return None;
+            }
+            self.side_drop(
+                &layout,
+                node,
+                view.to_screen(center, layout.nodes.first()?.rect),
+                pointer?,
+            )
+        });
         if response.drag_stopped_by(egui::PointerButton::Primary)
             && let Some((node, delta, floating)) = preview.take()
         {
@@ -304,6 +316,12 @@ impl App {
                 }
             } else if let Some(target) = drop.take() {
                 self.move_topic(&layout, node, target);
+            } else if let Some(count) = side_count {
+                self.run(
+                    "structure.unbalancedRightCount",
+                    json!({"sheet":self.sheet,"count":count}),
+                );
+                ui.ctx().request_repaint();
             }
         }
         if !response.dragged() {
@@ -416,6 +434,15 @@ impl App {
                     painter.line_segment(line, Stroke::new(1.0, Color32::from_rgb(212, 57, 145)));
                 }
             }
+        }
+        if let (Some(count), Some(pos)) = (side_count, pointer) {
+            painter.text(
+                pos + egui::vec2(0.0, -20.0),
+                egui::Align2::CENTER_BOTTOM,
+                format!("右侧 {count} 个主分支"),
+                egui::FontId::proportional(14.0),
+                SELECTION,
+            );
         }
         if let Some(rect) = marquee {
             painter.rect(
@@ -703,6 +730,32 @@ impl App {
                 && (world.y - y).abs() <= BADGE_RADIUS + 2.0
                 && self.has_children(node)
         })
+    }
+
+    fn side_drop(
+        &self,
+        layout: &SheetLayout,
+        node: usize,
+        root_rect: Rect,
+        pos: Pos2,
+    ) -> Option<usize> {
+        let source = layout.nodes.get(node)?;
+        if source.parent != Some(0) {
+            return None;
+        }
+        let root = self.session.doc().topic(layout.nodes.first()?.topic)?;
+        mm_session::commands::auto_balance(root)?;
+        let i = root.children().iter().position(|c| *c == source.topic)?;
+        let cuts = mm_layout::map_cuts(root);
+        match source.side {
+            mm_layout::Side::Right if pos.x < root_rect.left() => {
+                cuts.iter().rev().copied().find(|&c| c <= i)
+            }
+            mm_layout::Side::Left if pos.x > root_rect.right() => {
+                cuts.iter().copied().find(|&c| c > i)
+            }
+            _ => None,
+        }
     }
 
     fn move_topic(&mut self, layout: &SheetLayout, node: usize, target: Drop) {

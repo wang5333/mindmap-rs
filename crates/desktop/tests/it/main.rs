@@ -4289,3 +4289,70 @@ fn balance_panel() {
     press_with(&mut h, Modifiers::COMMAND, Key::Z);
     assert_eq!(right(&h), 3);
 }
+
+#[test]
+fn drag_right_count() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    // 两个短分支自动分侧时都在右边，先固定一左一右。
+    h.state_mut()
+        .run_for_agent(
+            "structure.unbalancedRightCount",
+            serde_json::json!({"count":1}).as_object().unwrap(),
+        )
+        .unwrap();
+    h.run();
+
+    let root = center_of(&h, "中心主题");
+    let b = center_of(&h, "B");
+    assert!(b.x < root.x);
+    assert_eq!(children_of(&h, "中心主题"), ["A", "B"]);
+    drag_canvas(&mut h, b, root + egui::vec2(160.0, 160.0), Modifiers::NONE);
+    let b2 = center_of(&h, "B");
+    assert!(b2.x > root.x);
+    press_with(&mut h, Modifiers::COMMAND, Key::Z);
+    let b3 = center_of(&h, "B");
+    assert!(b3.x < root.x);
+    let a = center_of(&h, "A");
+    drag_canvas(&mut h, a, root + egui::vec2(-160.0, 160.0), Modifiers::NONE);
+    assert!(center_of(&h, "A").x < root.x);
+    assert!(center_of(&h, "A1").x < root.x);
+    assert_eq!(children_of(&h, "中心主题"), ["A", "B"]);
+}
+
+#[test]
+fn right_count_and_balance_follow_active_sheet() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/sdk-swift-example0-two-sheets-image.xmind"),
+    ));
+    h.run();
+    h.state_mut().perform(Action::SwitchSheet(1));
+    h.run();
+    for (command, args, expected) in [
+        (
+            "structure.unbalancedRightCount",
+            serde_json::json!({"count":1}),
+            1,
+        ),
+        ("map.balance", serde_json::json!({"enabled":true}), 2),
+        ("map.balance", serde_json::json!({"enabled":false}), 1),
+    ] {
+        let output = h
+            .state_mut()
+            .run_for_agent(command, args.as_object().unwrap())
+            .unwrap();
+        h.run();
+        assert_eq!(output["sheetIndex"], 1);
+        assert_eq!(h.state().sheet(), 1);
+        let nodes = &h.state().layout().unwrap().nodes;
+        assert_eq!(
+            nodes
+                .iter()
+                .filter(|n| n.parent == Some(0) && n.rect.x > nodes[0].rect.x)
+                .count(),
+            expected
+        );
+    }
+}

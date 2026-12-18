@@ -460,6 +460,16 @@ fn group_cuts(extra: &mm_model::Extra, n: usize) -> Vec<bool> {
         .collect()
 }
 
+/// 按主分支顺序列出不拆开外框或概要的所有右侧数量。
+pub fn map_cuts(topic: &mm_model::Topic) -> Vec<usize> {
+    let children = topic.children();
+    let cuts = group_cuts(&topic.extra, children.len());
+    cuts.iter()
+        .enumerate()
+        .filter_map(|(i, &banned)| (!banned).then_some(i))
+        .collect()
+}
+
 /// 从两端按高度分配，连续同组的主分支一次放完。
 fn right_count(heights: &[f32], minor: f32, cuts: &[bool]) -> usize {
     let n = heights.len();
@@ -677,7 +687,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     .map(|t| group_cuts(&t.extra, kids.len()))
                     .unwrap_or_else(|| vec![false; kids.len() + 1]);
                 let k = if let Some(fixed) = fixed {
-                    (fixed..kids.len())
+                    (fixed..=kids.len())
                         .find(|&i| !cuts[i])
                         .unwrap_or(fixed.min(kids.len()))
                 } else {

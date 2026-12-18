@@ -266,3 +266,202 @@ fn balance_uses_requested_sheet_and_restores_structure_and_extensions() {
     assert!(!second.extra.contains_key("extensions"));
     assert!(!s.can_undo());
 }
+
+#[test]
+fn right_count_never_splits_a_group_ending_at_last_branch() {
+    let mut s = from_root(&json!({"id":"r","structureClass":"org.xmind.ui.map.unbalanced",
+        "extensions":[{"provider":"org.xmind.ui.map.unbalanced","content":[{"name":"right-number","content":"2"}]}],
+        "summaries":[{"range":"(1,2)"}],
+        "children":{"attached":[{"id":"a"},{"id":"b"},{"id":"c"}]}
+    }).to_string());
+    assert_eq!(right(&s), 3);
+    ok(&mut s, "structure.unbalancedRightCount", json!({"count":1}));
+    assert_eq!(right(&s), 1);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(right(&s), 3);
+}
+
+#[test]
+fn right_count_roundtrip() {
+    let mut s = from_root(
+        &json!({
+            "id": "r", "title": "根",
+            "structureClass": "org.xmind.ui.map.clockwise",
+            "children": {"attached": [{"id":"a"},{"id":"b"},{"id":"c"}]}
+        })
+        .to_string(),
+    );
+    let auto = right(&s);
+    ok(&mut s, "structure.unbalancedRightCount", json!({"count":0}));
+    assert_eq!(right(&s), 0);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(right(&s), auto);
+    assert!(!s.can_undo());
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(right(&s), 0);
+    ok(&mut s, "structure.unbalancedRightCount", json!({"count":3}));
+    assert_eq!(right(&s), 3);
+    ok(&mut s, "map.balance", json!({"enabled":true}));
+    assert_eq!(right(&s), auto);
+    ok(&mut s, "map.balance", json!({"enabled":false}));
+    assert_eq!(right(&s), 3);
+    let dir = TempDir::new("right");
+    let path = dir.path("test.xmind");
+    ok(&mut s, "file.saveAs", json!({"path":path}));
+    let reopened = Session::open(std::path::Path::new(&path)).unwrap();
+    assert_eq!(right(&reopened), 3);
+}
+
+#[test]
+fn right_count_reject_negative_float_overflow() {
+    let mut s = from_root(r#"{"id":"r","children":{"attached":[{"id":"a"}]}}"#);
+    assert!(
+        run(
+            &mut s,
+            "structure.unbalancedRightCount",
+            json!({"count": -1})
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "structure.unbalancedRightCount",
+            json!({"count": 1.5})
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "structure.unbalancedRightCount",
+            json!({"count": 999})
+        )
+        .is_err()
+    );
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn right_count_reject_folded() {
+    let mut s = from_root(
+        &json!({
+            "id":"r","title":"R","branch":"folded",
+            "children":{"attached":[{"id":"c","title":"C"}]}
+        })
+        .to_string(),
+    );
+    assert!(
+        run(
+            &mut s,
+            "structure.unbalancedRightCount",
+            json!({"count": 0})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn right_count_reject_non_map() {
+    let mut s = from_root(
+        &json!({
+            "id":"r","title":"R",
+            "structureClass":"org.xmind.ui.logic.right",
+            "children":{"attached":[{"id":"c","title":"C"}]}
+        })
+        .to_string(),
+    );
+    assert!(
+        run(
+            &mut s,
+            "structure.unbalancedRightCount",
+            json!({"count": 0})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn right_count_reject_overlapping_boundaries_summaries() {
+    let mut s = from_root(
+        &json!({
+            "id":"r","title":"R",
+            "structureClass":"org.xmind.ui.map.unbalanced",
+            "children":{"attached":[
+                {"id":"a","title":"A"},
+                {"id":"b","title":"B"},
+                {"id":"c","title":"C"}
+            ]},
+            "boundaries":[{"range":"(0,1)"}],
+            "summaries":[{"range":"(1,2)"}]
+        })
+        .to_string(),
+    );
+    assert!(
+        run(
+            &mut s,
+            "structure.unbalancedRightCount",
+            json!({"count": 1})
+        )
+        .is_err()
+    );
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn right_count_second_sheet() {
+    let mut s = Session::open(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/sdk-swift-example0-two-sheets-image.xmind"),
+    )
+    .unwrap();
+    let root0 = s.doc().sheets()[0].root;
+    let saved_root = s.doc().topic(root0).unwrap().clone();
+    let root1 = s.doc().sheets()[1].root;
+    let saved_root1 = s.doc().topic(root1).unwrap().clone();
+    let r = ok(
+        &mut s,
+        "structure.unbalancedRightCount",
+        json!({"sheet":1,"count":1}),
+    );
+    assert_eq!(r["sheetIndex"], 1);
+    assert_eq!(*s.doc().topic(root0).unwrap(), saved_root);
+    let layout = mm_layout::layout_sheet(
+        s.doc(),
+        1,
+        &mm_layout::EstimateMeasurer,
+        &mm_layout::Metrics::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        layout
+            .nodes
+            .iter()
+            .filter(|n| n.parent == Some(0) && n.side == mm_layout::Side::Right)
+            .count(),
+        1
+    );
+    ok(
+        &mut s,
+        "structure.unbalancedRightCount",
+        json!({"sheet":1,"count":1}),
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(*s.doc().topic(root1).unwrap(), saved_root1);
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn right_count_preserves_other_extensions_and_symmetric_structure() {
+    let mut s=from_root(&json!({"id":"root","structureClass":"org.xmind.ui.map.unbalanced.symmetric",
+        "extensions":[{"provider":"other","extra":1},{"provider":"org.xmind.ui.map.unbalanced","keep":true,
+        "content":[{"name":"a"},{"name":"right-number","content":"2","other":3}]}],
+        "children":{"attached":[{"id":"a"},{"id":"b"}],"detached":[{"id":"c"}]}}).to_string());
+    let root = s.doc().sheets()[0].root;
+    let mut expected = s.doc().topic(root).unwrap().clone();
+    assert!(run(&mut s, "structure.unbalancedRightCount", json!({"count":3})).is_err());
+    ok(&mut s, "structure.unbalancedRightCount", json!({"count":1}));
+    expected.extra.get_mut("extensions").unwrap()[1]["content"][1]["content"] = json!("1");
+    assert_eq!(s.doc().topic(root).unwrap(), &expected);
+    assert_eq!(right(&s), 1);
+}

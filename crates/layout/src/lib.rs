@@ -7,6 +7,7 @@
 
 mod draw;
 mod engine;
+pub use engine::map_cuts;
 mod marker;
 mod tidy;
 

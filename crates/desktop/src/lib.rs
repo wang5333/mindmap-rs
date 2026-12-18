@@ -853,6 +853,13 @@ impl App {
                     revision == self.session.doc().revision() && sheet == self.sheet
                 })
             });
+            if matches!(id, "structure.unbalancedRightCount" | "map.balance")
+                && !args.contains_key("sheet")
+            {
+                let mut current = args.clone();
+                current.insert("sheet".into(), json!(self.sheet));
+                return self.session.run_with_layout(id, &current, layout);
+            }
             return self.session.run_with_layout(id, args, layout);
         }
         if self.editing.is_some() {

@@ -223,3 +223,41 @@ pub(crate) fn balance_in(
     }
     Ok(json!({"enabled":target,"sheetIndex":page}))
 }
+
+pub(super) fn set_right_count(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let page = sheet(s, args)?;
+    let root = s.doc().sheets()[page].root;
+    let topic = s
+        .doc()
+        .topic(root)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    if topic.folded {
+        return Err(CommandError::BadArgs("请先展开中心主题".into()));
+    }
+    let (_, manual) = balance_state(topic)?;
+    let idx = super::index(args, "count")
+        .ok_or_else(|| CommandError::BadArgs("需要右侧主分支数".into()))?;
+    let cuts = mm_layout::map_cuts(topic);
+    if !cuts.contains(&idx) {
+        return Err(CommandError::BadArgs(
+            "右侧数超出主分支范围，或会拆开外框、概要".into(),
+        ));
+    }
+    let symmetric = topic.structure.as_deref() == Some("org.xmind.ui.map.unbalanced.symmetric");
+    let mut arr = manual.to_vec();
+    let name = "right-number";
+    let content = idx.to_string();
+    if let Some(item) = arr
+        .iter_mut()
+        .find(|v| v.get("name").and_then(Value::as_str) == Some(name))
+    {
+        item["content"] = Value::String(content);
+    } else {
+        arr.push(json!({"name": name, "content": content}));
+    }
+    set_extension(s, Owner::Topic(root), MANUAL, Some(Value::Array(arr)))?;
+    if !symmetric {
+        apply(s, root, Some(MANUAL.into()))?;
+    }
+    Ok(json!({"sheetIndex": page, "count": idx}))
+}

@@ -536,7 +536,7 @@ impl App {
             .map(|s| s.strip_prefix("org.xmind.ui.").unwrap_or(s));
         if let Some(mut enabled) =
             mm_session::commands::auto_balance(self.session.doc().topic(root)?)
-            && ui.checkbox(&mut enabled, "自动左右平衡").changed()
+            && ui.checkbox(&mut enabled, "自动左右平衡").on_hover_text("把主分支拖到中心主题另一侧的空白处，可手动调整右侧数量，外框和概要内的分支会一起移动。").changed()
         {
             pick = Some(("map.balance", json!({"sheet": sheet, "enabled": enabled})));
         }
