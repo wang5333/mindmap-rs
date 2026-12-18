@@ -128,15 +128,15 @@ fn attachment_audio_marker_sticker_illustration_and_local_image() {
     let st = ok(
         &mut s,
         "insert.sticker",
-        json!({ "topic": t1, "sticker": "rocket", "width": 80, "height": 80 }),
+        json!({ "topic": t1, "sticker": "transport-rocket-14", "width": 80, "height": 80 }),
     );
-    assert_eq!(st["sticker"], "rocket");
+    assert_eq!(st["sticker"], "transport-rocket-14");
     let il = ok(
         &mut s,
         "insert.illustration",
-        json!({ "topic": t1, "illustration": "teamwork" }),
+        json!({ "topic": t1, "illustration": "business-team-08" }),
     );
-    assert_eq!(il["illustration"], "teamwork");
+    assert_eq!(il["illustration"], "business-team-08");
     let li = ok(
         &mut s,
         "insert.localImage",
