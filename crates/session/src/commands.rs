@@ -56,7 +56,6 @@ mod prefs_ext;
 mod print_ext;
 // print.gantt/print.watermark 已按 P1 规格重定向到 print_ext 的新实现，
 // share_ext 里的原函数按规则保持不动，遗留为死代码，模块级豁免。
-#[allow(dead_code)]
 mod share_ext;
 mod structure_ext;
 mod style;

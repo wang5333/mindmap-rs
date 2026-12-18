@@ -137,6 +137,9 @@ fn test_export_image_date_checkbox() {
 
 #[test]
 fn desktop_export_png_reports_skipped_relationships() {
+    // 预期修订（依据 docs/audit-543/remaining.tsv #50-#52 待补动作「补齐关系线与标题」）：
+    // 关系线已实现真实绘制，状态栏只在仍有跳过项时才提示「无法完整绘制」。
+    // 本用例保留三点真实验证：导出成功、PNG 字节真实落盘可解码、无跳过项时无免责提示。
     let path = std::env::temp_dir().join(format!("export_rel_{}.png", std::process::id()));
     let sample = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/real/xmind-converter-example-v8-relationships.xmind");
@@ -150,8 +153,14 @@ fn desktop_export_png_reports_skipped_relationships() {
     h.state_mut().perform(Action::ExportPng);
     h.run();
     let status = h.state().status().unwrap_or("").to_string();
+    assert!(status.contains("已导出到"), "导出要成功：{status}");
     assert!(
-        status.contains("联系线"),
-        "状态栏要说明联系线没有绘制：{status}"
+        !status.contains("无法完整绘制"),
+        "关系线已真实绘制时不应出现免责提示：{status}"
     );
+    let bytes = std::fs::read(&path).expect("PNG 文件要真实落盘");
+    assert!(bytes.len() > 1000, "PNG 要有真实内容：{} 字节", bytes.len());
+    let img = image::load_from_memory(&bytes).expect("PNG 字节要可解码");
+    assert!(img.width() > 100 && img.height() > 100, "图像尺寸要真实");
+    let _ = std::fs::remove_file(&path);
 }

@@ -1,10 +1,9 @@
-//! 打印甘特图/水印与分享协作命令（Module 13）：
-//! `print.gantt`、`print.watermark`、`share.collaborate`、`share.email`、
+//! 分享协作命令（Module 13）：
+//! `share.collaborate`、`share.email`、
 //! `share.customizeMenu`、`share.gallery`、`share.social`、`share.publicLink`、
 //! `share.embedLink`、`share.publish`
 
-use super::print_ext::{PRINT_CONFIG_KEY, load_print_config, tiles_per_sheet};
-use super::{Args, flag, index, sheet, text, write_export};
+use super::{Args, flag, index, text};
 use crate::{CommandError, Session, cloud_store, collab_store, store};
 use mm_export::{
     PrintPageOptions, RasterFormat, pdf_from_jpegs, render_print_pages, svg_with_images,
@@ -12,12 +11,10 @@ use mm_export::{
 use mm_format_xmind::sha256_hex;
 use mm_layout::{EstimateMeasurer, Metrics, layout_sheet};
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(super) const SHARE_STATE_KEY: &str = "shareState";
 
-const WATERMARK_SIZES: &[&str] = &["small", "medium", "large"];
-const WATERMARK_TONES: &[&str] = &["light", "dark"];
 const SOCIAL_PLATFORMS: &[&str] = &[
     "facebook",
     "x",
@@ -79,108 +76,6 @@ fn doc_slug(session: &Session) -> String {
     } else {
         clean
     }
-}
-
-/// 1. `print.gantt`：打印甘特图（支持缩放与分页，可选输出 .pdf）。
-pub(super) fn print_gantt(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let sheet_idx = sheet(session, args)?;
-    let cfg = load_print_config(session);
-    let page = &session.doc().sheets()[sheet_idx];
-    let title = page.title.as_deref().unwrap_or("画布").to_string();
-    let tasks = super::tools_ext::collect_gantt_tasks(session, sheet_idx);
-    let task_count = tasks.len();
-    let (svg, _, _) = mm_export::render_gantt_svg(&title, &tasks);
-
-    let overwrite = flag(args, "overwrite") == Some(true);
-    let written = if let Some(path_str) = text(args, "path") {
-        let path = Path::new(path_str);
-        if !path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-        {
-            return Err(CommandError::BadArgs(
-                "打印甘特图输出文件须以 .pdf 结尾".into(),
-            ));
-        }
-        let (jpeg, width, height) = mm_export::svg_to_raster(&svg, mm_export::RasterFormat::Jpeg)
-            .map_err(CommandError::BadArgs)?;
-        let img = mm_export::PdfImagePage {
-            jpeg,
-            width,
-            height,
-        };
-        let bytes = pdf_from_jpegs(&[img])
-            .ok_or_else(|| CommandError::BadArgs("无法生成打印页面".into()))?;
-        write_export(path, &bytes, overwrite)?;
-        Some((path_str.to_string(), bytes.len()))
-    } else {
-        None
-    };
-
-    let tiles = tiles_per_sheet(&cfg);
-    Ok(json!({
-        "sheetIndex": sheet_idx,
-        "tasks": task_count,
-        "pagesPerCopy": tiles,
-        "copies": cfg.get("copies").cloned().unwrap_or(json!(1)),
-        "scaleMode": cfg.get("scaleMode").cloned().unwrap_or(json!("fit")),
-        "scalePercent": cfg.get("scalePercent").cloned().unwrap_or(json!(100)),
-        "path": written.as_ref().map(|(p, _)| p.as_str()),
-        "bytes": written.as_ref().map(|(_, b)| *b),
-    }))
-}
-
-/// 2. `print.watermark`：设置打印/导出水印（大小 small/medium/large、深浅 light/dark）。
-pub(super) fn print_watermark(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let mut cfg = load_print_config(session);
-    let mut wm = cfg
-        .get("watermark")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-
-    let cur_enabled = wm.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-    let has_props = text(args, "size").is_some()
-        || text(args, "tone").is_some()
-        || text(args, "text").is_some();
-    let enabled = flag(args, "enabled").unwrap_or(if has_props { true } else { !cur_enabled });
-    wm.insert("enabled".into(), json!(enabled));
-
-    if let Some(size) = text(args, "size") {
-        if !WATERMARK_SIZES.contains(&size) {
-            return Err(CommandError::BadArgs(format!(
-                "size 仅支持 {}，收到 {size}",
-                WATERMARK_SIZES.join("/")
-            )));
-        }
-        wm.insert("size".into(), json!(size));
-    } else if !wm.contains_key("size") {
-        wm.insert("size".into(), json!("medium"));
-    }
-
-    if let Some(tone) = text(args, "tone") {
-        if !WATERMARK_TONES.contains(&tone) {
-            return Err(CommandError::BadArgs(format!(
-                "tone 仅支持 {}，收到 {tone}",
-                WATERMARK_TONES.join("/")
-            )));
-        }
-        wm.insert("tone".into(), json!(tone));
-    } else if !wm.contains_key("tone") {
-        wm.insert("tone".into(), json!("light"));
-    }
-
-    if let Some(label) = text(args, "text") {
-        wm.insert("text".into(), json!(label.trim()));
-    } else if !wm.contains_key("text") {
-        wm.insert("text".into(), json!("Mindmap"));
-    }
-
-    let out = Value::Object(wm);
-    cfg.insert("watermark".into(), out.clone());
-    session.set_preference(PRINT_CONFIG_KEY, Value::Object(cfg))?;
-    Ok(out)
 }
 
 /// 3. `share.collaborate`：上传完整 `.xmind` 文档到共享仓库并建立/加入真实协作会话。

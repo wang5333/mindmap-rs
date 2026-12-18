@@ -678,6 +678,12 @@ fn aux_placed(
         text: text_rect,
         markers: Vec::new(),
         image: None,
+        note: None,
+        task: None,
+        highlighted: false,
+        numbering: None,
+        aux: None,
+        spans: None,
     }
 }
 
