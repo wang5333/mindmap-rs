@@ -497,6 +497,69 @@ pub(super) fn add_summary(session: &mut Session, args: &Args) -> Result<Value, C
     }))
 }
 
+/// 主题标题的富文本：`attributedTitle` 是分段数组，每段 `{text, fo:* 样式}`（docs/format/02 §2）。
+/// `runs` 里的文字连起来就是标题；空数组清除富文本；单段纯文本等于标题时按约定省略字段。
+pub(super) fn rich_text(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let items = args
+        .get("runs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CommandError::BadArgs("runs 必须是数组".into()))?;
+    let mut text = String::new();
+    let mut runs = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(object) = item.as_object() else {
+            return Err(CommandError::BadArgs("runs 的每项必须是对象".into()));
+        };
+        let Some(Value::String(part)) = object.get("text") else {
+            return Err(CommandError::BadArgs("runs 的每项都要有字符串 text".into()));
+        };
+        for (name, value) in object {
+            if name == "text" {
+                continue;
+            }
+            if !name.starts_with("fo:") {
+                return Err(CommandError::BadArgs(format!(
+                    "富文本样式键只支持 fo: 开头：{name}"
+                )));
+            }
+            if !value.is_string() {
+                return Err(CommandError::BadArgs(format!(
+                    "fo: 样式值必须是字符串：{name}"
+                )));
+            }
+        }
+        text.push_str(part);
+        runs.push(Value::Object(object.clone()));
+    }
+    let plain = runs.len() == 1 && runs[0].as_object().is_some_and(|object| object.len() == 1);
+    let value = if runs.is_empty() || plain {
+        None
+    } else {
+        Some(Value::Array(runs))
+    };
+    let current = session
+        .doc()
+        .topic(key)
+        .map(|topic| topic.title_str().to_string())
+        .unwrap_or_default();
+    let mut changed = false;
+    if !items.is_empty() && text != current {
+        session.apply(Op::SetTitle {
+            topic: key,
+            title: Some(text.clone()),
+        })?;
+        changed = true;
+    }
+    if set_field(session, Owner::Topic(key), "attributedTitle", value)? {
+        changed = true;
+    }
+    if changed {
+        clear_callout_placeholder(session, key)?;
+    }
+    Ok(json!({ "changed": changed, "title": text }))
+}
+
 /// 缩进：成为前一个同级主题的最后一个子主题；那个主题折叠着就展开它。
 /// 按常见大纲软件的做法实现，未经原版确认。
 pub(super) fn indent(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
