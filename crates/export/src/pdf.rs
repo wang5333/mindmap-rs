@@ -4,7 +4,9 @@
 //! 图片 XObject 填满页面（页面大小等于图像像素数，1 像素记 1 点）。
 //! 只写导出所需的最小对象：目录、页树、页、内容流、图像。
 
-use crate::raster::svg_to_jpeg;
+use crate::raster::{RasterFormat, RasterOptions, rasterize, svg_to_jpeg};
+use mm_layout::SheetLayout;
+use mm_model::Document;
 
 /// PDF 导出的视图选项：`export.pdf.background` 与 `export.pdf.scope` 改这里。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,183 @@ pub struct PdfImagePage {
     pub jpeg: Vec<u8>,
     pub width: u32,
     pub height: u32,
+}
+
+/// 打印页面排版与分页选项，对应 `print.pageSize` / `print.scale` / `print.split` /
+/// `print.background` / `print.monochrome`。
+#[derive(Clone, Debug)]
+pub struct PrintPageOptions {
+    pub page_size: String,
+    pub orientation: String,
+    pub margins: String,
+    pub scale_mode: String,
+    pub scale_percent: u32,
+    pub split_cols: usize,
+    pub split_rows: usize,
+    pub monochrome: bool,
+    pub background: bool,
+}
+
+impl Default for PrintPageOptions {
+    fn default() -> Self {
+        Self {
+            page_size: "A4".into(),
+            orientation: "landscape".into(),
+            margins: "normal".into(),
+            scale_mode: "fit".into(),
+            scale_percent: 100,
+            split_cols: 1,
+            split_rows: 1,
+            monochrome: false,
+            background: true,
+        }
+    }
+}
+
+fn paper_points(size: &str, orientation: &str) -> (u32, u32) {
+    let (w, h) = match size {
+        "A3" => (842, 1191),
+        "A5" => (420, 595),
+        "Letter" => (612, 792),
+        "Legal" => (612, 1008),
+        "Tabloid" => (792, 1224),
+        "B5" => (499, 709),
+        _ => (595, 842), // A4
+    };
+    if orientation == "landscape" {
+        (h, w)
+    } else {
+        (w, h)
+    }
+}
+
+fn margin_points(margins: &str) -> u32 {
+    match margins {
+        "none" => 0,
+        "narrow" => 18,
+        "wide" => 54,
+        _ => 36, // normal
+    }
+}
+
+/// 按打印配置（纸型、方向、页边距、缩放、行列拆分、背景与黑白模式）将画布栅格化并切分为真实多页。
+pub fn render_print_pages(
+    doc: &Document,
+    layout: &SheetLayout,
+    opts: &PrintPageOptions,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Result<Vec<PdfImagePage>, String> {
+    let cols = opts.split_cols.clamp(1, 20);
+    let rows = opts.split_rows.clamp(1, 20);
+    let (page_w, page_h) = paper_points(&opts.page_size, &opts.orientation);
+    let margin = margin_points(&opts.margins).min(page_w / 4).min(page_h / 4);
+    let content_w = page_w.saturating_sub(margin * 2).max(1);
+    let content_h = page_h.saturating_sub(margin * 2).max(1);
+
+    let mut raster_opts = RasterOptions::default();
+    if !opts.background {
+        raster_opts.background = Some([255, 255, 255]);
+    }
+    let (png, _, _, _) = rasterize(&raster_opts, None, RasterFormat::Png, doc, layout, image)?;
+    let mut rgb_img = image::load_from_memory(&png)
+        .map_err(|e| format!("解码打印图像失败：{e}"))?
+        .to_rgb8();
+
+    if opts.monochrome {
+        for px in rgb_img.pixels_mut() {
+            let luma =
+                (0.299 * f32::from(px[0]) + 0.587 * f32::from(px[1]) + 0.114 * f32::from(px[2]))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            px[0] = luma;
+            px[1] = luma;
+            px[2] = luma;
+        }
+    }
+
+    let total_w = (content_w as u64)
+        .saturating_mul(cols as u64)
+        .clamp(1, 16_384) as u32;
+    let total_h = (content_h as u64)
+        .saturating_mul(rows as u64)
+        .clamp(1, 16_384) as u32;
+
+    let src_w = rgb_img.width().max(1);
+    let src_h = rgb_img.height().max(1);
+    let scale = match opts.scale_mode.as_str() {
+        "actual" => 1.0_f64,
+        "custom" => f64::from(opts.scale_percent.clamp(10, 400)) / 100.0,
+        _ => (f64::from(total_w) / f64::from(src_w)).min(f64::from(total_h) / f64::from(src_h)),
+    };
+    let scaled_w = ((f64::from(src_w) * scale).round() as u32).clamp(1, 16_384);
+    let scaled_h = ((f64::from(src_h) * scale).round() as u32).clamp(1, 16_384);
+
+    let resized = if scaled_w == src_w && scaled_h == src_h {
+        rgb_img
+    } else {
+        image::imageops::resize(
+            &rgb_img,
+            scaled_w,
+            scaled_h,
+            image::imageops::FilterType::Triangle,
+        )
+    };
+
+    // 居中拼到整个 cols×rows 的内容平面上（超出部分自动裁切，不足部分留白底）
+    let mut canvas = image::RgbImage::from_pixel(total_w, total_h, image::Rgb([255, 255, 255]));
+    let off_x = if total_w > scaled_w {
+        (total_w - scaled_w) / 2
+    } else {
+        0
+    };
+    let off_y = if total_h > scaled_h {
+        (total_h - scaled_h) / 2
+    } else {
+        0
+    };
+    let copy_w = scaled_w.min(total_w.saturating_sub(off_x));
+    let copy_h = scaled_h.min(total_h.saturating_sub(off_y));
+    for y in 0..copy_h {
+        for x in 0..copy_w {
+            canvas.put_pixel(off_x + x, off_y + y, *resized.get_pixel(x, y));
+        }
+    }
+
+    let mut pages = Vec::with_capacity(cols.saturating_mul(rows));
+    for r in 0..rows {
+        for c in 0..cols {
+            let mut page_img =
+                image::RgbImage::from_pixel(page_w, page_h, image::Rgb([255, 255, 255]));
+            let tile_x = (c as u32).saturating_mul(content_w);
+            let tile_y = (r as u32).saturating_mul(content_h);
+            let tile_w = content_w.min(total_w.saturating_sub(tile_x));
+            let tile_h = content_h.min(total_h.saturating_sub(tile_y));
+            for y in 0..tile_h {
+                for x in 0..tile_w {
+                    page_img.put_pixel(
+                        margin + x,
+                        margin + y,
+                        *canvas.get_pixel(tile_x + x, tile_y + y),
+                    );
+                }
+            }
+            let mut jpeg = Vec::new();
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
+            enc.encode(
+                page_img.as_raw(),
+                page_w,
+                page_h,
+                image::ExtendedColorType::Rgb8,
+            )
+            .map_err(|e| format!("编码打印页 JPEG 失败：{e}"))?;
+            pages.push(PdfImagePage {
+                jpeg,
+                width: page_w,
+                height: page_h,
+            });
+        }
+    }
+    Ok(pages)
 }
 
 /// 把若干 JPEG 页面装进一份 PDF。没有页面时返回 `None`。

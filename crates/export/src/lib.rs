@@ -16,7 +16,9 @@ mod tree;
 pub use markdown::markdown;
 pub use office::{docx, pptx, xlsx, xlsx_table};
 pub use opml::opml;
-pub use pdf::{PdfImagePage, PdfOptions, pdf_from_jpegs, text_image_page};
+pub use pdf::{
+    PdfImagePage, PdfOptions, PrintPageOptions, pdf_from_jpegs, render_print_pages, text_image_page,
+};
 pub use textbundle::{TEXTBUNDLE_INFO, textpack};
 pub use tree::TextExport;
 

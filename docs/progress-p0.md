@@ -35,5 +35,16 @@
 - **验证证据**：
   - 集成测试：`crates/session/tests/it/media_elements.rs` 新增 `embedded_attachment_local_image_and_drag_file_survive_save_reopen_after_source_removed`——插入真实二进制附件、内联文本附件、真实可解码 PNG 图片与拖拽附件 → `file.saveAs` → **删除所有原本地文件** → `Session::open` 重开 → 验证 `manifest.json` 登记、`export.saveAttachment` / `export.saveTopicImage` 逐字节完全一致、`image.preview` 成功输出 `data:image/png;base64,...`，以及已有包二次追加保存不丢旧资源。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`0554722c`
 - **残余未完成部分**：尚未实现保存时自动回收已取消引用的孤立资源垃圾清理（不影响数据安全，现有行为与原样保留原则一致）。
+
+### 3. #88 `print.split`（连带接通 #86 `print.pageSize`、#87 `print.scale`、#90 `print.monochrome`）— 真实多页切片 PDF 输出
+- **改前问题**：`print.split` 仅在返回 JSON 里虚报 `pagesPerCopy`，实际输出 PDF 仍为单画布单页（单画布 2×3 返回 6 页实得 1 页、两画布 2×2 返回 8 页实得 2 页）；纸张尺寸、方向、页边距、缩放与黑白模式均未影响 PDF 字节。
+- **改后实现**：
+  - `crates/export/src/pdf.rs` 新增 `PrintPageOptions` 与 `render_print_pages`：支持 A3/A4/A5/Letter/Legal/Tabloid/B5 纸张点尺寸、横/纵向、四档页边距、fit/actual/custom 缩放、ITU-R BT.601 灰阶转换以及 `columns × rows` 真实像素分块切页。
+  - `crates/session/src/commands/print_ext.rs` 中 `print.map` 与 `print.branch` 均改走 `render_print_pages`，将每张画布/分支真实切分为对应页数写入 PDF 页树。
+- **验证证据**：
+  - 集成测试：`crates/session/tests/it/print_ext.rs` 新增 `print_split_page_size_and_monochrome_produce_real_multipage_pdf`——验证默认 A4 横向 `/Count 1` 与 `/MediaBox [0 0 842 595]`；单画布 2×3 + A3 纵向 + 黑白打印产出 `/Count 6`、6 个 `/Type /Page` 对象、`/MediaBox [0 0 842 1191]`，且直接提取嵌入 JPEG 解码校验全图灰阶无彩色偏移；两画布 2×2 `scope=all` 产出 `/Count 8` 与 8 个 `/Type /Page` 对象。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：物理打印机系统队列提交（`print.printer` 枚举系统设备与提交打印作业）待后续 OS 打印后端补齐。
 

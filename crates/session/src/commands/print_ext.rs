@@ -4,7 +4,9 @@
 
 use super::{Args, flag, index, required_topic, sheet, text, write_export};
 use crate::{CommandError, Session};
-use mm_export::{PdfImagePage, RasterFormat, RasterOptions, pdf_from_jpegs, text_image_page};
+use mm_export::{
+    PdfImagePage, PrintPageOptions, pdf_from_jpegs, render_print_pages, text_image_page,
+};
 use mm_layout::{EstimateMeasurer, Metrics, layout_branch, layout_sheet};
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -68,12 +70,74 @@ pub(super) fn tiles_per_sheet(cfg: &Map<String, Value>) -> usize {
     cols.saturating_mul(rows)
 }
 
-fn render_sheet_pdf_page(
+fn print_page_options(cfg: &Map<String, Value>) -> PrintPageOptions {
+    let split_enabled = cfg
+        .get("splitEnabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let cols = if split_enabled {
+        cfg.get("splitColumns")
+            .and_then(Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(1)
+            .clamp(1, 20)
+    } else {
+        1
+    };
+    let rows = if split_enabled {
+        cfg.get("splitRows")
+            .and_then(Value::as_u64)
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(1)
+            .clamp(1, 20)
+    } else {
+        1
+    };
+    PrintPageOptions {
+        page_size: cfg
+            .get("pageSize")
+            .and_then(Value::as_str)
+            .unwrap_or("A4")
+            .to_string(),
+        orientation: cfg
+            .get("orientation")
+            .and_then(Value::as_str)
+            .unwrap_or("landscape")
+            .to_string(),
+        margins: cfg
+            .get("margins")
+            .and_then(Value::as_str)
+            .unwrap_or("normal")
+            .to_string(),
+        scale_mode: cfg
+            .get("scaleMode")
+            .and_then(Value::as_str)
+            .unwrap_or("fit")
+            .to_string(),
+        scale_percent: cfg
+            .get("scalePercent")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(100),
+        split_cols: cols,
+        split_rows: rows,
+        monochrome: cfg
+            .get("monochrome")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        background: cfg
+            .get("background")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    }
+}
+
+fn render_sheet_pdf_pages(
     session: &Session,
     sheet_idx: usize,
     branch: Option<mm_model::TopicKey>,
     cfg: &Map<String, Value>,
-) -> Result<PdfImagePage, CommandError> {
+) -> Result<Vec<PdfImagePage>, CommandError> {
     let layout = if branch.is_some() {
         layout_branch(
             session.doc(),
@@ -92,30 +156,10 @@ fn render_sheet_pdf_page(
     }
     .ok_or_else(|| CommandError::BadArgs("无法计算打印布局".into()))?;
 
-    let bg = cfg
-        .get("background")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let mut options = RasterOptions::default();
-    if !bg {
-        options.background = Some([255, 255, 255]);
-    }
+    let opts = print_page_options(cfg);
     let image =
         |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
-    let (jpeg, width, height, _) = mm_export::rasterize(
-        &options,
-        None,
-        RasterFormat::Jpeg,
-        session.doc(),
-        &layout,
-        &image,
-    )
-    .map_err(CommandError::BadArgs)?;
-    Ok(PdfImagePage {
-        jpeg,
-        width,
-        height,
-    })
+    render_print_pages(session.doc(), &layout, &opts, &image).map_err(CommandError::BadArgs)
 }
 
 fn maybe_write_pdf(
@@ -180,18 +224,18 @@ pub(super) fn print_map(session: &mut Session, args: &Args) -> Result<Value, Com
     let overwrite = flag(args, "overwrite") == Some(true);
     let path_arg = text(args, "path");
 
-    let mut pages = Vec::with_capacity(indices.len());
+    let tiles = tiles_per_sheet(&cfg);
+    let mut pages = Vec::with_capacity(indices.len().saturating_mul(tiles));
     for &idx in &indices {
-        pages.push(render_sheet_pdf_page(session, idx, None, &cfg)?);
+        pages.extend(render_sheet_pdf_pages(session, idx, None, &cfg)?);
     }
     let written = maybe_write_pdf(path_arg, &pages, overwrite)?;
-    let tiles = tiles_per_sheet(&cfg);
     let copies = cfg.get("copies").and_then(Value::as_u64).unwrap_or(1);
 
     Ok(json!({
         "scope": scope,
         "sheets": indices.len(),
-        "pagesPerCopy": indices.len().saturating_mul(tiles),
+        "pagesPerCopy": pages.len(),
         "copies": copies,
         "printer": cfg.get("printer").cloned().unwrap_or(json!("System Default")),
         "monochrome": cfg.get("monochrome").cloned().unwrap_or(json!(false)),
@@ -365,16 +409,15 @@ pub(super) fn print_branch(session: &mut Session, args: &Args) -> Result<Value, 
         .unwrap_or_default();
     let topic_count = session.doc().walk(key).count();
     let cfg = load_print_config(session);
-    let page = render_sheet_pdf_page(session, sheet_idx, Some(key), &cfg)?;
+    let pages = render_sheet_pdf_pages(session, sheet_idx, Some(key), &cfg)?;
     let overwrite = flag(args, "overwrite") == Some(true);
-    let written = maybe_write_pdf(text(args, "path"), &[page], overwrite)?;
-    let tiles = tiles_per_sheet(&cfg);
+    let written = maybe_write_pdf(text(args, "path"), &pages, overwrite)?;
 
     Ok(json!({
         "topic": topic_id,
         "sheetIndex": sheet_idx,
         "topics": topic_count,
-        "pagesPerCopy": tiles,
+        "pagesPerCopy": pages.len(),
         "copies": cfg.get("copies").cloned().unwrap_or(json!(1)),
         "path": written.as_ref().map(|(p, _)| p.as_str()),
         "bytes": written.as_ref().map(|(_, b)| *b),
