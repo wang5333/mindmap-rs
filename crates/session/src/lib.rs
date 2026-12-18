@@ -38,6 +38,7 @@ pub struct ViewState {
     /// 专注时保存进入前的全屏状态。
     pub zen: Option<bool>,
     pub zen_style: &'static str,
+    pub zen_keys: bool,
     pub status_bar: bool,
     pub beginner_mode: bool,
     pub overview: bool,
@@ -57,6 +58,7 @@ impl Default for ViewState {
             full_screen: false,
             zen: None,
             zen_style: "original",
+            zen_keys: false,
             status_bar: true,
             beginner_mode: false,
             overview: false,
@@ -518,6 +520,7 @@ impl Session {
         next.view.maximized = self.view.maximized;
         next.view.zen = self.view.zen.take();
         next.view.zen_style = self.view.zen_style;
+        next.view.zen_keys = std::mem::take(&mut self.view.zen_keys);
         next.view.full_screen = self.view.full_screen;
         if next.view.zen.is_some() {
             next.view.outliner = false;

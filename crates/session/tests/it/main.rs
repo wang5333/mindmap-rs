@@ -3449,3 +3449,30 @@ fn test_zen_appearance_session() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn test_zen_shortcuts_session() {
+    let mut s = Session::blank();
+    assert!(run(&mut s, "zen.shortcuts", json!({})).is_err());
+    ok(&mut s, "zen.toggle", json!({}));
+    let v = ok(&mut s, "zen.shortcuts", json!({}));
+    assert_eq!(v["enabled"], true);
+    assert!(
+        v["items"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["添加子主题", "Tab"]))
+    );
+    // 显式关闭
+    let v = ok(&mut s, "zen.shortcuts", json!({"enabled": false}));
+    assert_eq!(v["enabled"], false);
+    // 错误参数
+    let r = run(&mut s, "zen.shortcuts", json!({"enabled": "bad"}));
+    assert!(r.is_err());
+    ok(&mut s, "zen.shortcuts", json!({}));
+    assert!(s.view().zen_keys);
+    ok(&mut s, "zen.toggle", json!({}));
+    assert!(!s.view().zen_keys);
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

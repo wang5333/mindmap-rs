@@ -5041,3 +5041,18 @@ fn test_zen_appearance_desktop() {
     assert_eq!(h.ctx.theme(), egui::Theme::Light);
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn test_zen_shortcuts_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+    h.get_by_label("快捷键").click();
+    h.run();
+    assert!(h.query_by_label("添加子主题").is_some());
+    assert!(h.query_by_label("Tab").is_some());
+    h.get_by_label("收起提示").click();
+    h.run();
+    assert!(h.query_by_label("收起提示").is_none());
+    assert!(!h.state().session().view().zen_keys);
+}

@@ -8,6 +8,9 @@ impl App {
                     self.perform(Action::ToggleZen);
                 }
                 self.zen_appearance(ui);
+                if ui.button("快捷键").clicked() {
+                    self.run("zen.shortcuts", json!({}));
+                }
                 if let Some(message) = &self.status {
                     ui.label(message);
                 }
@@ -72,5 +75,32 @@ impl App {
     pub(super) fn zen_colors(&self) -> Option<[egui::Color32; 4]> {
         let v = self.session.view();
         v.zen.and_then(|_| colors(v.zen_style))
+    }
+}
+
+impl App {
+    pub(super) fn zen_shortcuts(&mut self, ctx: &egui::Context) {
+        if !self.session.view().zen_keys {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("专注快捷键")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                for (name, key) in mm_session::commands::zen_keys() {
+                    ui.horizontal(|ui| {
+                        ui.label(name);
+                        ui.label(key);
+                    });
+                }
+                if ui.button("收起提示").clicked() {
+                    self.run("zen.shortcuts", json!({"enabled": false}));
+                }
+            });
+        if !open {
+            self.run("zen.shortcuts", json!({"enabled": false}));
+        }
     }
 }

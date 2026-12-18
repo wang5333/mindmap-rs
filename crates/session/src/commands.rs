@@ -832,6 +832,7 @@ static REGISTRY: &[CommandSpec] = &[
                 }
             } else if let Some(prev) = s.view.zen.take() {
                 s.view.full_screen = prev;
+                s.view.zen_keys = false;
             }
             Ok(json!({
                 "enabled": s.view.zen.is_some(),
@@ -869,6 +870,20 @@ static REGISTRY: &[CommandSpec] = &[
                 }
                 None => Err(CommandError::BadArgs(String::from("未进入专注模式"))),
             }
+        },
+    },
+    CommandSpec {
+        id: "zen.shortcuts",
+        title: "显示或隐藏专注快捷键，items 返回动作和本平台键位",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            if s.view.zen.is_none() {
+                return Err(CommandError::BadArgs("请先进入专注模式".into()));
+            }
+            let enabled = flag(args, "enabled").unwrap_or(!s.view.zen_keys);
+            s.view.zen_keys = enabled;
+            Ok(json!({"enabled": enabled, "items": zen_keys()}))
         },
     },
     CommandSpec {
@@ -3476,4 +3491,21 @@ fn floating_toolbar(s: &mut Session, args: &Args) -> Result<Value, CommandError>
         "action": action,
         "text": content,
     }))
+}
+
+pub fn zen_keys() -> Vec<(&'static str, &'static str)> {
+    let [save, undo, redo, exit] = if cfg!(target_os = "macos") {
+        ["⌘S", "⌘Z", "⇧⌘Z", "⌥⌘F"]
+    } else {
+        ["Ctrl+S", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Alt+F"]
+    };
+    vec![
+        ("添加子主题", "Tab"),
+        ("添加同级主题", "Enter"),
+        ("编辑标题", "Space"),
+        ("保存", save),
+        ("撤销", undo),
+        ("重做", redo),
+        ("切换专注模式", exit),
+    ]
 }
