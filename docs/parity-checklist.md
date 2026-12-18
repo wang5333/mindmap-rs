@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 375 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 375 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 385 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 385 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,9 +21,9 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 271 | 271 | 63 |
+| Free | 361 | 277 | 277 | 63 |
 | Free（有限制） | 56 | 20 | 20 | 27 |
-| Pro | 78 | 59 | 59 | 3 |
+| Pro | 78 | 63 | 63 | 3 |
 | Pro+ | 28 | 21 | 21 | 4 |
 | 不适用 | 20 | 4 | 4 | 10 |
 
@@ -32,9 +32,9 @@
 | 分组 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
 | 应用 | 15 | 3 | 3 | 12 |
-| 文件 | 23 | 22 | 22 | 0 |
-| 导入 | 11 | 3 | 3 | 0 |
-| 导出 | 34 | 26 | 26 | 0 |
+| 文件 | 23 | 23 | 23 | 0 |
+| 导入 | 11 | 11 | 11 | 0 |
+| 导出 | 34 | 27 | 27 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
 | 分享与协作 | 24 | 0 | 0 | 24 |
 | 编辑 | 28 | 24 | 24 | 0 |
@@ -114,23 +114,23 @@
 | 有测试 | 打开旧版文件提示（保存后 Xmind 8 无法正常打开） | `file.legacyWarning` |  | Free |  |
 | 有测试 | 文件属性（作者、创建/修改时间、主题数、字数、版本数等） | `file.properties` |  | Free |  |
 | 有测试 | 打开附件（保存并打开/仅保存） | `file.openAttachment` |  | Free |  |
-| 未做 | 打开本地文件/外部链接前的安全提醒 | `file.securityPrompt` |  | Free |  |
+| 有测试 | 打开本地文件/外部链接前的安全提醒 | `file.securityPrompt` |  | Free |  |
 
 ### 导入
 
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
-| 未做 | 导入其他思维导图格式（MindManager .mmap / FreeMind .mm / Lighten / MindNode / MindMaster .emmx / iThoughts .itmz / MindMeister .mind） | `import.otherMindMap` |  | Free |  |
+| 有测试 | 导入其他思维导图格式（MindManager .mmap / FreeMind .mm / Lighten / MindNode / MindMaster .emmx / iThoughts .itmz / MindMeister .mind） | `import.otherMindMap` |  | Free |  |
 | 有测试 | 导入 FreeMind（.mm） | `import.freeMind` |  | Free |  |
 | 有测试 | 导入 Markdown | `import.markdown` |  | Free |  |
 | 有测试 | 导入 OPML | `import.opml` |  | Free |  |
-| 未做 | 导入 TextBundle（.textbundle/.textpack） | `import.textBundle` |  | Free |  |
-| 未做 | 导入 Word（仅 DOCX） | `import.word` |  | Free |  |
-| 未做 | 导入自定义风格（.xtheme） | `import.customTheme` |  | Pro |  |
-| 未做 | 打开/使用 Xmind 模板文件（.xmt） | `import.template` |  | Free |  |
-| 未做 | 拖入文件成为文件链接/附件 | `import.dragFile` |  | Pro |  |
-| 未做 | 拖入文件夹成为文件夹链接 | `import.dragFolder` |  | Pro |  |
-| 未做 | 粘贴外部文本/图片生成主题 | `import.pasteContent` |  | Free | ⌘V |
+| 有测试 | 导入 TextBundle（.textbundle/.textpack） | `import.textBundle` |  | Free |  |
+| 有测试 | 导入 Word（仅 DOCX） | `import.word` |  | Free |  |
+| 有测试 | 导入自定义风格（.xtheme） | `import.customTheme` |  | Pro |  |
+| 有测试 | 打开/使用 Xmind 模板文件（.xmt） | `import.template` |  | Free |  |
+| 有测试 | 拖入文件成为文件链接/附件 | `import.dragFile` |  | Pro |  |
+| 有测试 | 拖入文件夹成为文件夹链接 | `import.dragFolder` |  | Pro |  |
+| 有测试 | 粘贴外部文本/图片生成主题 | `import.pasteContent` |  | Free | ⌘V |
 
 ### 导出
 
@@ -148,7 +148,7 @@
 | 有测试 | 导出为 TextBundle | `export.textBundle` |  | Pro |  |
 | 有测试 | 导出任务到 Excel | `export.taskExcel` |  | Pro+ |  |
 | 有测试 | 导出任务到日历（.ics） | `export.taskCalendar` |  | Pro+ |  |
-| 未做 | 导出自定义风格（.xtheme） | `export.customTheme` |  | Pro |  |
+| 有测试 | 导出自定义风格（.xtheme） | `export.customTheme` |  | Pro |  |
 | 未做 | 图片导出：内容范围（当前画布 / 当前文件全部画布 / 选中部分） | `export.image.content` |  | Free（当前文件为 Pro） |  |
 | 有测试 | 图片导出：缩放 100% / 200% / 300% | `export.image.scale` |  | Free（2x/3x 为 Pro） |  |
 | 有测试 | 图片导出：长宽比（自动/1:1/4:3/16:9/3:4/9:16） | `export.image.aspectRatio` |  | Free（部分为 Pro） |  |

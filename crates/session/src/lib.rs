@@ -133,6 +133,7 @@ pub struct Session {
     txn: Option<Txn>,
     pub(crate) file_cache: Vec<commands::file_ops::CacheEntry>,
     pub(crate) version_history: Vec<commands::file_ops::VersionEntry>,
+    pub(crate) custom_themes: Vec<Value>,
 }
 
 impl Session {
@@ -177,6 +178,7 @@ impl Session {
             style_clipboard: None,
             file_cache: Vec::new(),
             version_history: Vec::new(),
+            custom_themes: Vec::new(),
         }
     }
 
@@ -227,6 +229,7 @@ impl Session {
             style_clipboard: None,
             file_cache: Vec::new(),
             version_history: Vec::new(),
+            custom_themes: Vec::new(),
         })
     }
 
@@ -568,6 +571,7 @@ impl Session {
         next.style_clipboard = self.style_clipboard.take();
         next.toolbar_text = self.toolbar_text;
         next.file_cache = std::mem::take(&mut self.file_cache);
+        next.custom_themes = std::mem::take(&mut self.custom_themes);
         next
     }
 

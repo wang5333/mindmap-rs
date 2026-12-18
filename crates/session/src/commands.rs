@@ -15,6 +15,7 @@ mod fields;
 pub(crate) mod file_ops;
 mod find_replace;
 mod gantt;
+mod import_ext;
 mod link_image;
 mod map_format;
 mod office;
@@ -4483,6 +4484,127 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: file_ops::open_attachment,
+    },
+    CommandSpec {
+        id: "file.securityPrompt",
+        title: "检查本地文件或外部链接的安全风险并管理可信白名单",
+        effect: Effect::View,
+        params: &[
+            opt("target", ParamKind::Text, "待检查的 URL 或本地文件路径"),
+            opt("topic", ParamKind::Topic, "或指定带链接的主题 ID"),
+            opt("trust", ParamKind::Bool, "true 将当前目标加入可信列表"),
+            opt("clearTrusted", ParamKind::Bool, "true 清空可信列表"),
+        ],
+        run: import_ext::security_prompt,
+    },
+    CommandSpec {
+        id: "import.otherMindMap",
+        title: "导入其他思维导图格式（MindManager/FreeMind/OPML/MindNode/MindMaster/iThoughts/MindMeister/Lighten）为新画布",
+        effect: Effect::Edit,
+        params: &[
+            opt("path", ParamKind::Path, "导入文件路径，与 text 二选一"),
+            opt("text", ParamKind::Text, "导入文本内容，与 path 二选一"),
+            opt(
+                "format",
+                ParamKind::Text,
+                "格式名，如 freemind/opml/mindmanager/mindnode/auto",
+            ),
+            opt("title", ParamKind::Text, "新画布标题"),
+        ],
+        run: import_ext::import_other_mindmap,
+    },
+    CommandSpec {
+        id: "import.textBundle",
+        title: "导入 TextBundle（.textbundle 目录或 .textpack 压缩包）为新画布",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "path",
+                ParamKind::Path,
+                ".textbundle 目录或 .textpack 文件路径",
+            ),
+            opt("title", ParamKind::Text, "新画布标题"),
+        ],
+        run: import_ext::import_text_bundle,
+    },
+    CommandSpec {
+        id: "import.word",
+        title: "导入 Word（.docx）文档按标题和段落层级生成新画布",
+        effect: Effect::Edit,
+        params: &[
+            req("path", ParamKind::Path, ".docx 文件路径"),
+            opt("title", ParamKind::Text, "新画布标题"),
+        ],
+        run: import_ext::import_word,
+    },
+    CommandSpec {
+        id: "import.customTheme",
+        title: "导入自定义风格（.xtheme JSON）并可选应用到画布",
+        effect: Effect::Edit,
+        params: &[
+            opt("path", ParamKind::Path, ".xtheme 文件路径，与 text 二选一"),
+            opt("text", ParamKind::Text, "风格 JSON 字符串，与 path 二选一"),
+            opt("name", ParamKind::Text, "风格名称"),
+            opt("apply", ParamKind::Bool, "是否立即应用到画布，默认 true"),
+            SHEET,
+        ],
+        run: import_ext::import_custom_theme,
+    },
+    CommandSpec {
+        id: "import.template",
+        title: "导入 Xmind 模板文件（.xmt/.xmind）的全部画布到当前文档",
+        effect: Effect::Edit,
+        params: &[
+            req("path", ParamKind::Path, "模板文件路径"),
+            opt("title", ParamKind::Text, "覆盖第一张导入画布的名称"),
+        ],
+        run: import_ext::import_template,
+    },
+    CommandSpec {
+        id: "import.dragFile",
+        title: "拖入本地文件在父主题下新建带文件链接/附件元数据的子主题",
+        effect: Effect::Edit,
+        params: &[
+            req("parent", ParamKind::Topic, "父主题 ID"),
+            req("path", ParamKind::Path, "拖入的本地文件路径"),
+            opt("mode", ParamKind::Text, "link（默认）或 attachment"),
+            opt("title", ParamKind::Text, "子主题标题，默认文件名"),
+        ],
+        run: import_ext::drag_file,
+    },
+    CommandSpec {
+        id: "import.dragFolder",
+        title: "拖入本地文件夹在父主题下新建带文件夹链接的子主题",
+        effect: Effect::Edit,
+        params: &[
+            req("parent", ParamKind::Topic, "父主题 ID"),
+            req("path", ParamKind::Path, "拖入的本地文件夹路径"),
+            opt("title", ParamKind::Text, "子主题标题，默认文件夹名"),
+        ],
+        run: import_ext::drag_folder,
+    },
+    CommandSpec {
+        id: "import.pasteContent",
+        title: "粘贴外部缩进文本或图片在父主题下生成主题子树",
+        effect: Effect::Edit,
+        params: &[
+            req("parent", ParamKind::Topic, "父主题 ID"),
+            opt("text", ParamKind::Text, "多行缩进文本或列表"),
+            opt("image", ParamKind::Text, "图片资源地址或路径"),
+        ],
+        run: import_ext::paste_content,
+    },
+    CommandSpec {
+        id: "export.customTheme",
+        title: "将指定画布风格导出为 .xtheme 文件",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .xtheme 文件路径"),
+            opt("title", ParamKind::Text, "导出的风格标题"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: import_ext::export_custom_theme,
     },
     CommandSpec {
         id: "style.rel.shape",

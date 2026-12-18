@@ -13,6 +13,7 @@ mod elements;
 mod file_ops;
 mod find_replace;
 mod gantt;
+mod import_ext;
 mod link_image;
 mod map_format;
 mod relationship;
