@@ -7,6 +7,7 @@ use std::path::PathBuf;
 mod alignment;
 mod boundary;
 mod clipboard;
+mod element_style;
 mod elements;
 mod find_replace;
 mod link_image;

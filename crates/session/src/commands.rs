@@ -7,6 +7,7 @@
 pub(super) mod alignment;
 mod boundary;
 pub(crate) mod clipboard;
+mod element_style;
 mod elements;
 pub use elements::marker_groups;
 mod fields;
@@ -3716,6 +3717,189 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[SHEET, ENABLED],
         run: sheet_fields::rel_line_follow_topic,
+    },
+    CommandSpec {
+        id: "map.compact",
+        title: "切换画布紧凑布局（写入 compactLayoutModeLevel=Second，关闭时清除）",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: element_style::map_compact,
+    },
+    CommandSpec {
+        id: "map.texture",
+        title: "设置或清除画布背景纹理（org.xmind.ui.background-texture：grid/dots/none）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt(
+                "style",
+                ParamKind::Text,
+                "纹理样式：grid、dots 或 none（清除）",
+            ),
+            opt("color", ParamKind::Text, "纹理颜色 #RRGGBB 或 #RRGGBBAA"),
+            opt("opacity", ParamKind::Number, "不透明度 0.0–1.0"),
+            opt(
+                "density",
+                ParamKind::Text,
+                "纹理密度：sparse、normal 或 dense",
+            ),
+        ],
+        run: element_style::map_texture,
+    },
+    CommandSpec {
+        id: "style.rel.shape",
+        title: "设置或清除联系线形状（org.xmind.relationshipShape.*）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("relationship", ParamKind::Text, "联系 ID"),
+            opt(
+                "value",
+                ParamKind::Text,
+                "形状短名或完整 ID；省略或空串清除",
+            ),
+        ],
+        run: element_style::rel_shape,
+    },
+    CommandSpec {
+        id: "style.rel.line",
+        title: "设置联系线的颜色、粗细与线型（空串清除对应项）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("relationship", ParamKind::Text, "联系 ID"),
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt("width", ParamKind::Text, "线宽如 2 或 2pt，空串清除"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "线型如 solid/dash/dot，空串清除",
+            ),
+        ],
+        run: element_style::rel_line,
+    },
+    CommandSpec {
+        id: "style.rel.arrows",
+        title: "设置联系线起点与终点箭头样式（org.xmind.arrowShape.*）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("relationship", ParamKind::Text, "联系 ID"),
+            opt("begin", ParamKind::Text, "起点箭头短名或完整 ID，空串清除"),
+            opt("end", ParamKind::Text, "终点箭头短名或完整 ID，空串清除"),
+        ],
+        run: element_style::rel_arrows,
+    },
+    CommandSpec {
+        id: "style.rel.text",
+        title: "设置联系标题的文字样式（字体/字号/字重/斜体/颜色/对齐/修饰）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("relationship", ParamKind::Text, "联系 ID"),
+            opt("fontFamily", ParamKind::Text, "字体名，空串清除"),
+            opt("fontSize", ParamKind::Text, "字号如 14pt，空串清除"),
+            opt(
+                "fontWeight",
+                ParamKind::Text,
+                "normal/bold/1-1000，空串清除",
+            ),
+            opt("fontStyle", ParamKind::Text, "normal/italic，空串清除"),
+            opt("color", ParamKind::Text, "#RRGGBB/#RRGGBBAA，空串清除"),
+            opt("align", ParamKind::Text, "left/center/right，空串清除"),
+            opt(
+                "decoration",
+                ParamKind::Text,
+                "none/underline/line-through，空串清除",
+            ),
+        ],
+        run: element_style::rel_text,
+    },
+    CommandSpec {
+        id: "style.boundary.shape",
+        title: "设置或清除外框形状（org.xmind.boundaryShape.*）",
+        effect: Effect::Edit,
+        params: &[
+            req("topic", ParamKind::Topic, "外框所在的父主题 ID"),
+            req("boundary", ParamKind::Text, "外框 ID"),
+            opt(
+                "value",
+                ParamKind::Text,
+                "形状短名或完整 ID；省略或空串清除",
+            ),
+        ],
+        run: element_style::boundary_shape,
+    },
+    CommandSpec {
+        id: "style.boundary.fill",
+        title: "设置外框填充颜色、不透明度与填充方式（空串清除对应项）",
+        effect: Effect::Edit,
+        params: &[
+            req("topic", ParamKind::Topic, "外框所在的父主题 ID"),
+            req("boundary", ParamKind::Text, "外框 ID"),
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt("opacity", ParamKind::Text, "不透明度 0–1，空串清除"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "填充方式如 solid/hachure，空串清除",
+            ),
+        ],
+        run: element_style::boundary_fill,
+    },
+    CommandSpec {
+        id: "style.boundary.border",
+        title: "设置外框边框颜色、粗细与线型（空串清除对应项）",
+        effect: Effect::Edit,
+        params: &[
+            req("topic", ParamKind::Topic, "外框所在的父主题 ID"),
+            req("boundary", ParamKind::Text, "外框 ID"),
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt("width", ParamKind::Text, "线宽如 2 或 2pt，空串清除"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "线型如 solid/dash/dot，空串清除",
+            ),
+        ],
+        run: element_style::boundary_border,
+    },
+    CommandSpec {
+        id: "style.boundary.text",
+        title: "设置外框标题的文字样式（字体/字号/字重/斜体/颜色/对齐/修饰）",
+        effect: Effect::Edit,
+        params: &[
+            req("topic", ParamKind::Topic, "外框所在的父主题 ID"),
+            req("boundary", ParamKind::Text, "外框 ID"),
+            opt("fontFamily", ParamKind::Text, "字体名，空串清除"),
+            opt("fontSize", ParamKind::Text, "字号如 14pt，空串清除"),
+            opt(
+                "fontWeight",
+                ParamKind::Text,
+                "normal/bold/1-1000，空串清除",
+            ),
+            opt("fontStyle", ParamKind::Text, "normal/italic，空串清除"),
+            opt("color", ParamKind::Text, "#RRGGBB/#RRGGBBAA，空串清除"),
+            opt("align", ParamKind::Text, "left/center/right，空串清除"),
+            opt(
+                "decoration",
+                ParamKind::Text,
+                "none/underline/line-through，空串清除",
+            ),
+        ],
+        run: element_style::boundary_text,
     },
     CommandSpec {
         id: "note.displayAll",
