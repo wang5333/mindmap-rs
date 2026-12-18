@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 395 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 395 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 405 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 405 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,11 +21,11 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 278 | 278 | 63 |
-| Free（有限制） | 56 | 22 | 22 | 27 |
-| Pro | 78 | 66 | 66 | 3 |
-| Pro+ | 28 | 21 | 21 | 4 |
-| 不适用 | 20 | 8 | 8 | 10 |
+| Free | 361 | 282 | 282 | 63 |
+| Free（有限制） | 56 | 24 | 24 | 27 |
+| Pro | 78 | 68 | 68 | 3 |
+| Pro+ | 28 | 22 | 22 | 4 |
+| 不适用 | 20 | 9 | 9 | 10 |
 
 ## 按分组
 
@@ -37,11 +37,11 @@
 | 导出 | 34 | 34 | 34 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
 | 分享与协作 | 24 | 0 | 0 | 24 |
-| 编辑 | 28 | 27 | 27 | 0 |
+| 编辑 | 28 | 28 | 28 | 0 |
 | 选择 | 14 | 12 | 12 | 2 |
 | 主题 | 33 | 33 | 33 | 0 |
 | 关系与区域 | 24 | 24 | 24 | 0 |
-| 主题元素 | 61 | 50 | 50 | 0 |
+| 主题元素 | 61 | 59 | 59 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
 | 文本样式 | 14 | 14 | 14 | 0 |
 | 主题样式 | 21 | 21 | 21 | 0 |
@@ -247,7 +247,7 @@
 | 有测试 | 拼写检查（建议、学习拼写、忽略） | `edit.spellCheck` |  | Free |  |
 | 有测试 | 开始听写 / 表情与符号（系统） | `edit.dictation` |  | 不适用 | fn E |
 | 有测试 | 写作工具（校对、改写、更友好、更正式、更简洁、摘要、要点、列表、表格、创作） | `edit.writingTools` |  | 不适用 |  |
-| 未做 | 自动填充（联系人/密码/信用卡，系统） | `edit.autofill` |  | 不适用 |  |
+| 有测试 | 自动填充（联系人/密码/信用卡，系统） | `edit.autofill` |  | 不适用 |  |
 
 ### 选择
 
@@ -365,17 +365,17 @@
 | 有测试 | 突出已完成/未完成的任务或待办 | `task.highlight` |  | Pro |  |
 | 有测试 | 插入网页链接 | `insert.webLink` |  | Free | ⌘K |
 | 有测试 | 网页链接显示方式（图标 / 链接预览 / 嵌入内容） | `link.webDisplayMode` |  | Free |  |
-| 未做 | 刷新链接内容 | `link.refresh` |  | Free |  |
+| 有测试 | 刷新链接内容 | `link.refresh` |  | Free |  |
 | 有测试 | 重设嵌入尺寸 | `link.resetEmbedSize` |  | Free |  |
 | 有测试 | 插入嵌入链接（视频等网页嵌入） | `insert.embedLink` |  | Free |  |
 | 有测试 | 插入主题链接（可选同时为目标添加返回链接） | `insert.topicLink` |  | Pro |  |
 | 有测试 | 插入本地文件链接 | `insert.fileLink` |  | Pro |  |
 | 有测试 | 插入本地文件夹链接 | `insert.folderLink` |  | Pro |  |
 | 有测试 | 打开 / 复制 / 编辑 / 移除链接 | `link.open` |  | Free |  |
-| 未做 | 插入附件 | `insert.attachment` |  | Pro |  |
+| 有测试 | 插入附件 | `insert.attachment` |  | Pro |  |
 | 有测试 | 移除附件 | `attachment.remove` |  | Pro |  |
-| 未做 | 插入语音备注（录音） | `insert.audioNote` |  | Pro |  |
-| 未做 | 播放语音备注 | `audio.play` |  | Free |  |
+| 有测试 | 插入语音备注（录音） | `insert.audioNote` |  | Pro |  |
+| 有测试 | 播放语音备注 | `audio.play` |  | Free |  |
 | 有测试 | 删除语音备注 | `audio.remove` |  | Free |  |
 | 有测试 | 插入标记（标记面板） | `insert.marker` |  | Free |  |
 | 有测试 | 按数字标记优先级 1–7 | `marker.priorityByNumber` |  | Free | ⌘1…⌘7 |
@@ -383,11 +383,11 @@
 | 有测试 | 标记的剪切/拷贝/删除 | `marker.copyCut` |  | Free |  |
 | 有测试 | 突出相关的主题（按标记） | `marker.highlight` |  | Pro |  |
 | 有测试 | 从所有主题上移除该标记 | `marker.removeFromAll` |  | Free |  |
-| 未做 | 自定义标记（导入 png/jpg/svg/xrb、新建/重命名/删除分组、移动） | `marker.custom` |  | Pro+ |  |
-| 未做 | 图例（显示所用标记及说明，可显示/隐藏、移动） | `marker.legend` |  | Free |  |
-| 未做 | 插入贴纸（13 类 468 个） | `insert.sticker` |  | Free（部分 Pro） |  |
-| 未做 | 插入插画（12 类，含搜索） | `insert.illustration` |  | Free（部分 Pro） |  |
-| 未做 | 插入本地图片 | `insert.localImage` |  | Free | ⇧⌘I |
+| 有测试 | 自定义标记（导入 png/jpg/svg/xrb、新建/重命名/删除分组、移动） | `marker.custom` |  | Pro+ |  |
+| 有测试 | 图例（显示所用标记及说明，可显示/隐藏、移动） | `marker.legend` |  | Free |  |
+| 有测试 | 插入贴纸（13 类 468 个） | `insert.sticker` |  | Free（部分 Pro） |  |
+| 有测试 | 插入插画（12 类，含搜索） | `insert.illustration` |  | Free（部分 Pro） |  |
+| 有测试 | 插入本地图片 | `insert.localImage` |  | Free | ⇧⌘I |
 | 未做 | 修改图片 | `image.change` |  | Free |  |
 | 有测试 | 预览图片 | `image.preview` |  | Free |  |
 | 有测试 | 向左旋转图片 | `image.rotateLeft` |  | Free |  |

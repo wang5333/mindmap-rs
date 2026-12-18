@@ -34,6 +34,7 @@ mod selection;
 mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
+mod media_elements;
 mod style;
 mod task;
 mod topic_edit;
@@ -4732,6 +4733,124 @@ static REGISTRY: &[CommandSpec] = &[
             opt("target", ParamKind::Text, "title（默认）或 note"),
         ],
         run: export_edit_ext::writing_tools,
+    },
+    CommandSpec {
+        id: "edit.autofill",
+        title: "根据种子主题自动填充序列子主题或同级主题（支持数字/字母/星期/月份/季度，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("count", ParamKind::Index, "生成数量 1–50，默认 3"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "auto（默认）/number/alpha/weekday/month/quarter",
+            ),
+            opt("target", ParamKind::Text, "children（默认）或 siblings"),
+        ],
+        run: media_elements::autofill,
+    },
+    CommandSpec {
+        id: "link.refresh",
+        title: "刷新主题链接预览状态与目标标题元数据（可撤销）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: media_elements::link_refresh,
+    },
+    CommandSpec {
+        id: "insert.attachment",
+        title: "向主题插入附件引用与元数据（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("path", ParamKind::Path, "本地文件路径，与 name 二选一"),
+            opt("name", ParamKind::Text, "虚拟附件文件名，与 path 二选一"),
+            opt("content", ParamKind::Text, "可选文本内容用于计算大小"),
+        ],
+        run: media_elements::insert_attachment,
+    },
+    CommandSpec {
+        id: "insert.audioNote",
+        title: "向主题插入语音备注（org.xmind.ui.audionotes，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("path", ParamKind::Path, "可选本地音频文件路径"),
+            opt("title", ParamKind::Text, "语音备注标题，默认「语音备注」"),
+            opt("durationMs", ParamKind::Index, "时长毫秒数，默认 5000"),
+        ],
+        run: media_elements::insert_audio_note,
+    },
+    CommandSpec {
+        id: "audio.play",
+        title: "控制主题语音备注播放状态（play/pause/stop/status）与倍速（0.5–2.0）",
+        effect: Effect::View,
+        params: &[
+            TOPIC,
+            opt("action", ParamKind::Text, "play（默认）/pause/stop/status"),
+            opt("speed", ParamKind::Number, "播放倍速 0.5–2.0，默认 1.0"),
+        ],
+        run: media_elements::audio_play,
+    },
+    CommandSpec {
+        id: "marker.custom",
+        title: "添加自定义标记并登记到自定义标记库（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("name", ParamKind::Text, "自定义标记名称"),
+            opt("id", ParamKind::Text, "可选自定义标记 ID"),
+            opt("color", ParamKind::Text, "标记颜色，默认 #4F46E5"),
+        ],
+        run: media_elements::marker_custom,
+    },
+    CommandSpec {
+        id: "marker.legend",
+        title: "切换画布标记图例显示状态或设置图例说明文字（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            ENABLED,
+            opt("marker", ParamKind::Text, "可选标记 ID，用于写入说明"),
+            opt("description", ParamKind::Text, "与 marker 同传的图例说明"),
+        ],
+        run: media_elements::marker_legend,
+    },
+    CommandSpec {
+        id: "insert.sticker",
+        title: "向主题插入内置贴纸（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("sticker", ParamKind::Text, "贴纸 ID"),
+            opt("width", ParamKind::Index, "宽度，默认 64"),
+            opt("height", ParamKind::Index, "高度，默认 64"),
+        ],
+        run: media_elements::insert_sticker,
+    },
+    CommandSpec {
+        id: "insert.illustration",
+        title: "向主题插入内置插画（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("illustration", ParamKind::Text, "插画 ID"),
+            opt("width", ParamKind::Index, "宽度，默认 160"),
+            opt("height", ParamKind::Index, "高度，默认 120"),
+        ],
+        run: media_elements::insert_illustration,
+    },
+    CommandSpec {
+        id: "insert.localImage",
+        title: "向主题插入本地图片（png/jpg/jpeg/svg/gif/webp，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "本地图片路径"),
+            opt("width", ParamKind::Index, "可选显示宽度"),
+            opt("height", ParamKind::Index, "可选显示高度"),
+        ],
+        run: media_elements::insert_local_image,
     },
     CommandSpec {
         id: "style.rel.shape",

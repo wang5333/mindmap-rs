@@ -17,6 +17,7 @@ mod gantt;
 mod import_ext;
 mod link_image;
 mod map_format;
+mod media_elements;
 mod relationship;
 mod resources;
 mod rich_elements;
