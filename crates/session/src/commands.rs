@@ -5,6 +5,7 @@
 //! 生成 `docs/parity-checklist.md`。
 
 pub(super) mod alignment;
+mod boundary;
 pub(crate) mod clipboard;
 mod elements;
 pub use elements::marker_groups;
@@ -1651,6 +1652,17 @@ static REGISTRY: &[CommandSpec] = &[
             ),
         ],
         run: resize_summary,
+    },
+    CommandSpec {
+        id: "boundary.add",
+        title: "给普通子主题插入外框，外框记在它的父主题上并覆盖选中的同级主题范围",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "被外框围住的主题 ID，或同一父主题下的一组相邻子主题 ID 数组。不能是中心主题",
+        )],
+        run: boundary::add,
     },
     CommandSpec {
         id: "rel.resetPoints",

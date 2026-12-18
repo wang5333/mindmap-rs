@@ -658,3 +658,104 @@ fn summary_resize_model_random() {
     }
     assert!(doc.content_eq(&snapshot));
 }
+
+#[test]
+fn boundary_list_and_order_lock_ops_are_reversible() {
+    let (mut doc, [root, a, ..]) = sample();
+    let initial = doc.clone();
+    let one = serde_json::json!([{"id":"b1","range":"(0,1)","rangeStart":0,"rangeEnd":1}]);
+    let add = doc
+        .apply(Op::SetBoundaryList {
+            topic: root,
+            value: Some(one.clone()),
+        })
+        .unwrap();
+    assert_eq!(doc.topic(root).unwrap().extra["boundaries"], one);
+    let lock = doc
+        .apply(Op::SetOrderLocked {
+            topic: root,
+            locked: true,
+        })
+        .unwrap();
+    assert!(doc.topic(root).unwrap().order_locked);
+    assert!(
+        doc.apply(Op::Move {
+            topic: a,
+            parent: root,
+            index: 0,
+        })
+        .is_err()
+    );
+    doc.apply(lock).unwrap();
+    assert!(!doc.topic(root).unwrap().order_locked);
+    doc.apply(add).unwrap();
+    assert!(doc.content_eq(&initial));
+    assert!(doc.topic(root).unwrap().extra.get("boundaries").is_none());
+}
+
+#[test]
+fn boundary_ops_model_random() {
+    let (mut doc, [root, ..]) = sample();
+    let initial = doc.clone();
+    let mut rng = Rng(731);
+    let mut backward = Vec::new();
+    for i in 0..100 {
+        let current: Vec<serde_json::Value> = doc
+            .topic(root)
+            .unwrap()
+            .extra
+            .get("boundaries")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut next = current;
+        match rng.below(3) {
+            0 => next.push(serde_json::json!({"id": format!("b{i}")})),
+            1 if !next.is_empty() => {
+                let at = rng.below(next.len());
+                next.remove(at);
+            }
+            _ if !next.is_empty() => {
+                let at = rng.below(next.len());
+                next[at] = serde_json::json!({"id": format!("c{i}")});
+            }
+            _ => {}
+        }
+        let value = if next.is_empty() {
+            None
+        } else {
+            Some(serde_json::Value::Array(next))
+        };
+        backward.push(
+            doc.apply(Op::SetBoundaryList { topic: root, value })
+                .unwrap(),
+        );
+        let locked = rng.below(2) == 0;
+        backward.push(
+            doc.apply(Op::SetOrderLocked {
+                topic: root,
+                locked,
+            })
+            .unwrap(),
+        );
+    }
+    let last = doc.clone();
+    let redo: Vec<_> = backward
+        .into_iter()
+        .rev()
+        .map(|op| doc.apply(op).unwrap())
+        .collect();
+    assert!(doc.content_eq(&initial));
+    assert_eq!(
+        doc.topic(root).unwrap().order_locked,
+        initial.topic(root).unwrap().order_locked
+    );
+    for op in redo.into_iter().rev() {
+        doc.apply(op).unwrap();
+    }
+    assert!(doc.content_eq(&last));
+    assert_eq!(
+        doc.topic(root).unwrap().order_locked,
+        last.topic(root).unwrap().order_locked
+    );
+}

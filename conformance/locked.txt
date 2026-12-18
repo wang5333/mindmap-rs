@@ -4,6 +4,9 @@ addParent.leaf
 addSibling.after
 addSibling.before
 app.preferences.open
+boundary.add.leaf
+boundary.add.root
+boundary.add.withChildren
 callout.add.branch
 callout.add.multiple
 clearText.branch

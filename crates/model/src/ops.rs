@@ -29,6 +29,17 @@ pub enum Op {
         start: usize,
         end: usize,
     },
+    /// 换掉主题的 `boundaries` 数组：`value` 为 `None` 时删掉这个字段。外框的范围用
+    /// 子主题下标表示，调用方负责校验；连列表一起换，撤销才能原样放回去。
+    SetBoundaryList {
+        topic: TopicKey,
+        value: Option<Value>,
+    },
+    /// 设置或清除主题的子项顺序锁。外框、概要加入后要锁住父主题的子主题顺序。
+    SetOrderLocked {
+        topic: TopicKey,
+        locked: bool,
+    },
     SetRelationshipText {
         sheet: usize,
         id: String,
@@ -263,6 +274,32 @@ impl Document {
                     start: old_s,
                     end: old_e,
                 }
+            }
+            Op::SetBoundaryList { topic, value } => {
+                self.require_live(topic)?;
+                if value.as_ref().is_some_and(|v| !v.is_array()) {
+                    return Err(ModelError::ReservedField("boundaries".into()));
+                }
+                let old = self
+                    .topic(topic)
+                    .and_then(|t| t.extra.get("boundaries"))
+                    .cloned();
+                match &value {
+                    Some(value) => {
+                        self.topic_mut(topic)?
+                            .extra
+                            .insert("boundaries".into(), value.clone());
+                    }
+                    None => {
+                        self.topic_mut(topic)?.extra.shift_remove("boundaries");
+                    }
+                }
+                Op::SetBoundaryList { topic, value: old }
+            }
+            Op::SetOrderLocked { topic, locked } => {
+                self.require_live(topic)?;
+                let old = std::mem::replace(&mut self.topic_mut(topic)?.order_locked, locked);
+                Op::SetOrderLocked { topic, locked: old }
             }
             Op::SetRelationshipText {
                 sheet,
