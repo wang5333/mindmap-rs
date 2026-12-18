@@ -174,6 +174,68 @@ fn preview_invalid_resource() {
 }
 
 #[test]
+fn save_equation_exports_mathjax_image_only_and_guards_overwrite() {
+    let dir = TempDir::new("save-equation");
+    let cmd = "export.saveEquation";
+    let path = dir.path("eq.svg");
+
+    // 拒绝普通图片、非包内链接、路径穿越和空 image
+    for image in [
+        json!({"src":"xap:resources/data.bin"}),
+        json!({"src":"xap:resources/data.bin","isMathJaxImage":false}),
+        json!({"src":"file:///tmp/eq.svg","isMathJaxImage":true}),
+        json!({"src":"xap:content.json","isMathJaxImage":true}),
+        json!({"src":"xap:resources/../content.json","isMathJaxImage":true}),
+        json!({"src":"xap:resources/missing.svg","isMathJaxImage":true}),
+        Value::Null,
+    ] {
+        let pkg =
+            resource_package(&json!([{"id":"s","rootTopic":{"id":"r","image":image}}]).to_string());
+        let mut s = Session::from_bytes(pkg).unwrap();
+        assert!(run(&mut s, cmd, json!({"topic":"r","path":path})).is_err());
+        assert!(!PathBuf::from(&path).exists());
+    }
+
+    // 正常导出 isMathJaxImage: true，并校验覆盖保护与禁止覆盖源文件
+    let src = dir.path("eq-source.xmind");
+    let original = resource_package(
+        r#"[{"id":"s","rootTopic":{"id":"r","image":{"src":"xap:resources/data.bin","isMathJaxImage":true}}}]"#,
+    );
+    std::fs::write(&src, &original).unwrap();
+    let mut s = Session::open(PathBuf::from(&src).as_path()).unwrap();
+
+    let res = ok(&mut s, cmd, json!({"topic":"r","path":path}));
+    assert_eq!(res["entry"], "resources/data.bin");
+    assert_eq!(res["bytes"], 3);
+    assert_eq!(std::fs::read(&path).unwrap(), b"\0\xff\n");
+    assert!(!s.is_dirty() && !s.can_undo());
+
+    // 隐式覆盖拒绝
+    std::fs::write(&path, b"keep").unwrap();
+    assert!(run(&mut s, cmd, json!({"topic":"r","path":path})).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+
+    // 禁止覆盖当前导图
+    assert!(
+        run(
+            &mut s,
+            cmd,
+            json!({"topic":"r","path":src,"overwrite":true})
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&src).unwrap(), original);
+
+    // 显式 overwrite=true 成功
+    ok(
+        &mut s,
+        cmd,
+        json!({"topic":"r","path":path,"overwrite":true}),
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"\0\xff\n");
+}
+
+#[test]
 fn preview_missing_topic() {
     let pkg = resource_package(&json!([{"id":"s","rootTopic":{"id":"r"}}]).to_string());
     let mut s = Session::from_bytes(pkg).unwrap();

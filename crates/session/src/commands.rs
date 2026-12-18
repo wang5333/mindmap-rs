@@ -1394,6 +1394,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: resources::save_topic_image,
     },
     CommandSpec {
+        id: "export.saveEquation",
+        title: "将指定主题的包内方程渲染图（isMathJaxImage）原样另存到本地，不下载外链，不导出普通图片",
+        effect: Effect::File,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "输出文件路径，扩展名应与原图相同"),
+            OVERWRITE,
+        ],
+        run: resources::save_equation,
+    },
+    CommandSpec {
         id: "export.image.scale",
         title: "设置当前文档图片导出的缩放",
         effect: Effect::View,
