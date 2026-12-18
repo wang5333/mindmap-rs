@@ -1016,7 +1016,7 @@ fn p1_167_summary_lays_out_right_of_range_with_brace() {
         .expect("概要在布局里");
     assert!(l.links.iter().any(|link| link.node == sidx), "概要应有括线");
     // 概要主题本身的标题参与 SVG 输出（它是真实主题）。
-    let dir = TempDir::new("p1-aux");
+    let dir = TempDir::new("p1-aux-167");
     let svg_path = dir.path("summary.svg");
     ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
     let svg = std::fs::read_to_string(&svg_path).unwrap();
@@ -1077,7 +1077,7 @@ fn p1_166_callout_lays_out_above_parent_with_leader() {
         .expect("标注在布局里");
     assert!(l.links.iter().any(|link| link.node == cidx), "标注应有引线");
     // SVG 画出标注标题。
-    let dir = TempDir::new("p1-aux");
+    let dir = TempDir::new("p1-aux-166");
     let svg_path = dir.path("callout.svg");
     ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
     let svg = std::fs::read_to_string(&svg_path).unwrap();
