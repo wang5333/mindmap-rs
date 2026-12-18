@@ -31,6 +31,8 @@ use std::sync::Arc;
 
 /// 临时界面状态，独立于文档和撤销栈。
 pub struct ViewState {
+    /// 最近一次「选择」命令写入的可操作画布选区，供桌面联动高亮与后续命令使用。
+    pub canvas_selection: Option<CanvasSelection>,
     pub raster: mm_export::RasterOptions,
     pub pdf: mm_export::PdfOptions,
     branch: Option<TopicKey>,
@@ -63,9 +65,25 @@ impl ViewState {
         self.focus.seconds()
     }
 }
+
+/// 可操作画布选区（P1 #154/#156）：主题 ID 可直接喂给接受多选的命令；
+/// `objects` 携带选中的对象级 ID（外框选区为外框 ID，方程选区为主题自身 ID）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasSelection {
+    /// 选区种类，例如 `boundaries`、`equations`。
+    pub kind: String,
+    /// 画布零基序号。
+    pub sheet: usize,
+    /// 按文档序去重后的主题 ID，可直接传给接受 TopicSelection 的命令。
+    pub topics: Vec<String>,
+    /// 选中的对象 ID（与返回结果中对象数组的 id 一一对应）。
+    pub objects: Vec<String>,
+}
+
 impl Default for ViewState {
     fn default() -> Self {
         Self {
+            canvas_selection: None,
             branch: None,
             raster: Default::default(),
             pdf: Default::default(),

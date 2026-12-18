@@ -5,8 +5,17 @@ fn image_change_web_video_and_outline_insert_elements() {
     let dir = TempDir::new("tools-ext-media");
     let img1 = dir.path("a.png");
     let img2 = dir.path("b.png");
-    std::fs::write(&img1, b"png1").unwrap();
-    std::fs::write(&img2, b"png2").unwrap();
+    // 真实 PNG 字节（P1 #267 起 image.change 校验字节格式）
+    let png_bytes = |rgb: [u8; 3]| {
+        let img = image::RgbImage::from_pixel(8, 6, image::Rgb(rgb));
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        buf.into_inner()
+    };
+    std::fs::write(&img1, png_bytes([200, 30, 30])).unwrap();
+    std::fs::write(&img2, png_bytes([30, 30, 200])).unwrap();
 
     let mut s = Session::blank();
     let r = root(&mut s, 0);
@@ -35,7 +44,7 @@ fn image_change_web_video_and_outline_insert_elements() {
     let vid = ok(
         &mut s,
         "insert.webVideo",
-        json!({ "topic": t, "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "autoplay": true }),
+        json!({ "topic": t, "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "autoplay": true, "fetch": false }),
     );
     assert_eq!(vid["provider"], "youtube");
     assert_eq!(vid["autoplay"], true);

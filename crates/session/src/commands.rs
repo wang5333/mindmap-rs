@@ -7,10 +7,12 @@
 mod advanced_style;
 pub(super) mod alignment;
 mod app_ext;
+mod art_assets;
 mod boundary;
 pub(crate) mod clipboard;
 mod element_style;
 mod elements;
+mod equation_typeset;
 pub use elements::marker_groups;
 // insert.note/note.edit/note.displayAll 已由 notes_ext 模块的富文本与批量实现接管注册；
 // elements/sheet_fields 中的原实现保留导出作为迁移期的兼容引用，避免误删。
@@ -28,6 +30,7 @@ pub(crate) mod file_ops;
 mod find_replace;
 mod gantt;
 mod import_ext;
+mod link_fetch;
 mod link_image;
 mod map_format;
 mod office;
@@ -3159,7 +3162,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "link.webDisplayMode",
-        title: "设置网页链接显示方式：icon（图标）、preview（链接预览）或 embed（嵌入内容）",
+        title: "设置网页链接显示方式：icon（图标）、preview（链接预览）或 embed（嵌入内容）；preview/embed 传 fetch:true 时真实抓取并缓存预览元数据",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -3173,6 +3176,11 @@ static REGISTRY: &[CommandSpec] = &[
                 "embedHeight",
                 ParamKind::Number,
                 "嵌入高度 100–1920，默认 271",
+            ),
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "preview/embed 是否真实抓取链接元数据写入缓存，默认 false",
             ),
         ],
         run: link_image::link_web_display_mode,
@@ -4363,19 +4371,32 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "insert.embedLink",
-        title: "插入网页嵌入链接（设置 href 与 linkPreview.mode=embed）",
+        title: "插入网页嵌入链接：真实抓取目标页 oEmbed/og/iframe 元数据并打包缩略图，离线目标明确报错（fetch:false 显式离线插入），写入 href 与 linkPreview.mode=embed",
         effect: Effect::Edit,
         params: &[
             TOPIC,
             req("url", ParamKind::Text, "完整 http:// 或 https:// 网址"),
-            opt("width", ParamKind::Number, "嵌入宽度 100–1920，默认 480"),
-            opt("height", ParamKind::Number, "嵌入高度 100–1920，默认 271"),
+            opt(
+                "width",
+                ParamKind::Number,
+                "嵌入宽度 100–1920，默认 480；oEmbed 报告尺寸时优先采用",
+            ),
+            opt(
+                "height",
+                ParamKind::Number,
+                "嵌入高度 100–1920，默认 271；oEmbed 报告尺寸时优先采用",
+            ),
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "是否真实抓取嵌入元数据，默认 true；目标不可达时整条命令报错回滚",
+            ),
         ],
         run: rich_elements::insert_embed_link,
     },
     CommandSpec {
         id: "link.open",
-        title: "打开、复制、编辑或移除主题链接（打开前强制安全风险检查）",
+        title: "打开/复制/编辑/移除链接：引擎层完成状态转换，系统打开与剪贴板如实交接 desktop 层（handoff 字段）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -4947,9 +4968,16 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "link.refresh",
-        title: "刷新主题链接预览状态与目标标题元数据（可撤销）",
+        title: "刷新链接内容：fetch:true 时真实重新抓取网页并把标题/描述/预览图写入 linkPreview 扩展（预览图打包进文件包）；目标不可达明确报错，可撤销",
         effect: Effect::Edit,
-        params: &[TOPIC],
+        params: &[
+            TOPIC,
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "网页链接是否真实发起 HTTP 抓取，默认 false 时仅校验可达性",
+            ),
+        ],
         run: media_elements::link_refresh,
     },
     CommandSpec {
@@ -4978,34 +5006,82 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "audio.play",
-        title: "控制主题语音备注播放状态（play/pause/stop/status）与倍速（0.5–2.0）",
+        title: "控制语音备注播放：引擎层真实校验包内音频资源并解析格式与真实时长（wav/mp3/m4a/ogg/flac），维护播放/暂停/停止/位置状态；真实音频输出属系统层，返回 playbackHandoff 如实汇报边界",
         effect: Effect::View,
         params: &[
             TOPIC,
             opt("action", ParamKind::Text, "play（默认）/pause/stop/status"),
             opt("speed", ParamKind::Number, "播放倍速 0.5–2.0，默认 1.0"),
+            opt(
+                "positionMs",
+                ParamKind::Number,
+                "播放位置毫秒；pause 时未给则保持上次位置，stop 归零",
+            ),
         ],
         run: media_elements::audio_play,
     },
     CommandSpec {
         id: "marker.custom",
-        title: "添加自定义标记并登记到自定义标记库（可撤销）",
+        title: "自定义标记管理：import 导入 png/jpg/svg/xrb 真实打包进文件包并登记 customMarkerGroups，apply 应用（组内互斥），createGroup/renameGroup/deleteGroup/move 管理分组；无 action 时按 name+color 生成程序化矢量徽标并应用（可撤销）",
         effect: Effect::Edit,
         params: &[
-            TOPIC,
-            req("name", ParamKind::Text, "自定义标记名称"),
-            opt("id", ParamKind::Text, "可选自定义标记 ID"),
-            opt("color", ParamKind::Text, "标记颜色，默认 #4F46E5"),
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "apply 或无 action 形态下的目标主题",
+            ),
+            opt("sheet", ParamKind::Sheet, "分组操作的画布，默认第一张"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "import/apply/createGroup/renameGroup/deleteGroup/move/list；省略时为兼容形态：按 name+color 定义并应用",
+            ),
+            opt(
+                "path",
+                ParamKind::Path,
+                "import：png/jpg/svg/xrb 图片路径，字节真实打包",
+            ),
+            opt("name", ParamKind::Text, "标记显示名（缺省取文件名）"),
+            opt(
+                "id",
+                ParamKind::Text,
+                "自定义标记 ID，缺省按名称生成 custom-<slug>",
+            ),
+            opt(
+                "group",
+                ParamKind::Text,
+                "import/createGroup/renameGroup/deleteGroup 的分组名，默认 custom",
+            ),
+            opt("newName", ParamKind::Text, "renameGroup 的新分组名"),
+            opt("toGroup", ParamKind::Text, "move 的目标分组"),
+            opt("markerId", ParamKind::Text, "apply/move 的标记 ID"),
+            opt(
+                "force",
+                ParamKind::Bool,
+                "deleteGroup：标记仍被引用时确认删除并清除引用",
+            ),
+            opt(
+                "overwrite",
+                ParamKind::Bool,
+                "import：同名标记已存在时确认覆盖",
+            ),
+            opt(
+                "color",
+                ParamKind::Text,
+                "兼容形态：程序化徽标颜色，默认 #4F46E5",
+            ),
         ],
         run: media_elements::marker_custom,
     },
     CommandSpec {
         id: "marker.legend",
-        title: "切换画布标记图例显示状态或设置图例说明文字（可撤销）",
+        title: "画布标记图例：真实统计画布使用的标记及次数生成条目（entries），enabled 显隐，x/y 移动位置，marker+description 写说明；导出绘制属渲染层接线并在 renderHandoff 如实汇报（可撤销）",
         effect: Effect::Edit,
         params: &[
             SHEET,
             ENABLED,
+            opt("x", ParamKind::Number, "图例横坐标（与 y 任一给出即移动）"),
+            opt("y", ParamKind::Number, "图例纵坐标"),
             opt("marker", ParamKind::Text, "可选标记 ID，用于写入说明"),
             opt("description", ParamKind::Text, "与 marker 同传的图例说明"),
         ],
@@ -5049,7 +5125,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "image.change",
-        title: "替换主题已有图片资源与尺寸（拒绝公式渲染图，可撤销）",
+        title: "替换主题图片资源：真实读字节、校验格式、打包进文件包并更新引用；尺寸缺省自动取真实解码尺寸；旧资源按数据不丢原则保留（拒绝公式渲染图，可撤销）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -5058,11 +5134,11 @@ static REGISTRY: &[CommandSpec] = &[
             opt("width", ParamKind::Index, "可选新宽度"),
             opt("height", ParamKind::Index, "可选新高度"),
         ],
-        run: tools_ext::image_change,
+        run: link_image::image_change,
     },
     CommandSpec {
         id: "insert.webVideo",
-        title: "向主题嵌入网页视频链接与播放器元数据（可撤销）",
+        title: "嵌入网页视频：真实抓取 og:video 播放入口与缩略图并打包进文件包，离线目标明确报错（fetch:false 显式离线插入），可撤销",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -5070,9 +5146,18 @@ static REGISTRY: &[CommandSpec] = &[
             opt("width", ParamKind::Index, "播放器宽度，默认 560"),
             opt("height", ParamKind::Index, "播放器高度，默认 315"),
             opt("autoplay", ParamKind::Bool, "是否自动播放，默认 false"),
-            opt("thumbnail", ParamKind::Text, "可选缩略图地址"),
+            opt(
+                "thumbnail",
+                ParamKind::Text,
+                "可选手动缩略图地址（优先于 og:image）",
+            ),
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "是否真实抓取视频元数据与缩略图，默认 true；目标不可达时整条命令报错回滚",
+            ),
         ],
-        run: tools_ext::insert_web_video,
+        run: rich_elements::insert_web_video,
     },
     CommandSpec {
         id: "outline.insertElements",
@@ -5465,15 +5550,15 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "select.boundaries",
-        title: "选择画布内全部外框，返回外框 ID、父主题与范围",
-        effect: Effect::Query,
+        title: "选择画布内全部外框并写入可操作画布选区状态，返回外框 ID、宿主主题 topics、父主题与范围",
+        effect: Effect::View,
         params: &[SHEET],
         run: view_select_ext::select_boundaries,
     },
     CommandSpec {
         id: "select.equations",
-        title: "选择画布内全部含数学方程的主题",
-        effect: Effect::Query,
+        title: "选择画布内全部含数学方程的主题并写入可操作画布选区状态（供桌面联动高亮与多选命令）",
+        effect: Effect::View,
         params: &[SHEET],
         run: view_select_ext::select_equations,
     },

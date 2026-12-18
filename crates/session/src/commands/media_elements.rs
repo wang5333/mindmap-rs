@@ -2,7 +2,7 @@
 
 use super::{
     Args,
-    fields::{Owner, set_extension, set_extension_with_refs, set_field},
+    fields::{Owner, array_field, set_array, set_extension, set_extension_with_refs, set_field},
     flag, id_of, index, required_topic, sheet, text,
 };
 use crate::{CommandError, Session};
@@ -10,7 +10,6 @@ use mm_model::Op;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
-const CUSTOM_MARKERS_KEY: &str = "customMarkers";
 const AUDIO_PLAYBACK_KEY: &str = "audioPlaybackState";
 const AUDIO_EXT: &str = "org.xmind.ui.audionotes";
 const ATTACHMENT_EXT: &str = "org.xmind.ui.attachment-meta";
@@ -210,6 +209,89 @@ fn split_trailing_number(s: &str) -> (String, Option<usize>) {
 
 // ---- 2. link.refresh ----
 
+/// 抓取网页元数据并把标题/描述/站点名/预览图写入 linkPreview 扩展的共享实现。
+/// 预览图与 favicon 真实下载并打包进文件包；下载失败的单项如实降级为远端 URL，不阻断整体刷新。
+pub(super) fn apply_fetched_preview(
+    session: &mut Session,
+    key: mm_model::TopicKey,
+    base_ext: Option<Map<String, Value>>,
+    meta: &Value,
+    timeout_ms: u64,
+) -> Result<(bool, Value, Vec<String>), CommandError> {
+    let mut ext_map = base_ext.unwrap_or_default();
+    let mut degraded = Vec::new();
+
+    for key_name in ["title", "description", "siteName", "ogType"] {
+        if let Some(v) = meta.get(key_name).and_then(Value::as_str)
+            && !v.is_empty()
+        {
+            ext_map.insert(key_name.into(), json!(v));
+        }
+    }
+    if let Some(embed_url) = meta.get("embedUrl").and_then(Value::as_str)
+        && !embed_url.is_empty()
+    {
+        ext_map.insert("embedUrl".into(), json!(embed_url));
+    }
+
+    // 预览图：真实抓取并打包进文件包，失败降级为远端 URL。
+    if let Some(image) = meta.get("imageUrl").and_then(Value::as_str)
+        && !image.is_empty()
+    {
+        match super::link_fetch::fetch_binary(image, timeout_ms, "链接预览图") {
+            Ok((bytes, _ct)) => {
+                let ext_name = image.rsplit('.').next().unwrap_or("png");
+                let clean_ext: String = ext_name
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(5)
+                    .collect();
+                let ext_or_default = if clean_ext.is_empty() {
+                    "png".to_string()
+                } else {
+                    clean_ext
+                };
+                let hint = format!("link-preview.{ext_or_default}");
+                let (_entry, uri) = session.stage_resource(bytes, Some(&hint));
+                ext_map.insert("imageUrl".into(), json!(uri));
+            }
+            Err(_) => {
+                ext_map.insert("imageUrl".into(), json!(image));
+                degraded.push("预览图下载失败，保留远端地址".into());
+            }
+        }
+    }
+    // favicon：同样真实抓取打包，失败仅省略该字段。
+    if let Some(favicon) = meta.get("faviconUrl").and_then(Value::as_str)
+        && !favicon.is_empty()
+    {
+        match super::link_fetch::fetch_binary(favicon, timeout_ms, "站点图标") {
+            Ok((bytes, _ct)) => {
+                let (_entry, uri) = session.stage_resource(bytes, Some("favicon.ico"));
+                ext_map.insert("faviconUrl".into(), json!(uri));
+            }
+            Err(_) => {
+                degraded.push("站点图标下载失败，已省略".into());
+            }
+        }
+    }
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    ext_map.insert("refreshedAt".into(), json!(now_ms));
+    ext_map.insert("refreshStatus".into(), json!("ok"));
+
+    let next = Value::Object(ext_map);
+    let changed = super::fields::set_extension(
+        session,
+        Owner::Topic(key),
+        "org.xmind.ui.linkPreview",
+        Some(next.clone()),
+    )?;
+    Ok((changed, next, degraded))
+}
+
 pub(super) fn link_refresh(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let href = session
@@ -219,6 +301,29 @@ pub(super) fn link_refresh(session: &mut Session, args: &Args) -> Result<Value, 
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| CommandError::BadArgs("该主题没有链接可刷新".into()))?;
+
+    let want_fetch = flag(args, "fetch").unwrap_or(false);
+
+    if want_fetch && (href.starts_with("http://") || href.starts_with("https://")) {
+        // 真实抓取管线：目标不可达、非 2xx 或非网页时明确报错（命令事务整体回滚）。
+        let meta = super::link_fetch::fetch_link_metadata(&href, 10_000)?;
+        let (changed, ext, degraded) = apply_fetched_preview(session, key, None, &meta, 10_000)?;
+        return Ok(json!({
+            "topic": id_of(session, key),
+            "href": href,
+            "kind": "web",
+            "valid": true,
+            "fetched": true,
+            "title": meta.get("title"),
+            "description": meta.get("description"),
+            "siteName": meta.get("siteName"),
+            "finalUrl": meta.get("finalUrl"),
+            "httpStatus": meta.get("httpStatus"),
+            "degraded": degraded,
+            "changed": changed,
+            "linkPreview": ext,
+        }));
+    }
 
     let (kind, valid, resolved_title) = if let Some(target_id) = href.strip_prefix("xmind:#") {
         let found = session.doc().find(target_id);
@@ -258,18 +363,33 @@ pub(super) fn link_refresh(session: &mut Session, args: &Args) -> Result<Value, 
     if let Some(title) = &resolved_title {
         preview.insert("title".into(), json!(title));
     }
-    set_field(
-        session,
-        Owner::Topic(key),
-        "linkPreview",
-        Some(Value::Object(preview)),
-    )?;
+    if kind == "web" {
+        // 网页链接的预览缓存写入原版扩展 org.xmind.ui.linkPreview（docs/format/02 §13.2）。
+        preview.insert(
+            "refreshStatus".into(),
+            json!(if valid { "ok" } else { "missing" }),
+        );
+        super::fields::set_extension(
+            session,
+            Owner::Topic(key),
+            "org.xmind.ui.linkPreview",
+            Some(Value::Object(preview)),
+        )?;
+    } else {
+        set_field(
+            session,
+            Owner::Topic(key),
+            "linkPreview",
+            Some(Value::Object(preview)),
+        )?;
+    }
 
     Ok(json!({
         "topic": id_of(session, key),
         "href": href,
         "kind": kind,
         "valid": valid,
+        "fetched": false,
         "title": resolved_title,
         "refreshedAt": now_ms,
     }))
@@ -458,6 +578,111 @@ fn detect_wav_duration_ms(bytes: &[u8]) -> Option<u64> {
 
 // ---- 5. audio.play ----
 
+/// 解析音频资源字节：识别格式并尽量给出真实时长（毫秒）。
+/// 返回 (format, duration_ms)。真实解码与出声属系统层，这里只做字节级校验。
+pub(super) fn analyze_audio_bytes(bytes: &[u8]) -> (&'static str, Option<u64>) {
+    // WAV/RIFF
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        return ("wav", detect_wav_duration_ms(bytes));
+    }
+    // MP3：帧同步 0xFFEx 或 ID3 标签头
+    if bytes.len() >= 3 && &bytes[0..3] == b"ID3" {
+        return ("mp3", None);
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0 {
+        return ("mp3", None);
+    }
+    // M4A/MP4：ftyp box
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return ("m4a", detect_mp4_duration_ms(bytes));
+    }
+    // Ogg 容器
+    if bytes.len() >= 4 && &bytes[0..4] == b"OggS" {
+        return ("ogg", None);
+    }
+    // FLAC
+    if bytes.len() >= 4 && &bytes[0..4] == b"fLaC" {
+        return ("flac", None);
+    }
+    ("unknown", None)
+}
+
+/// 扫描 MP4/M4A 的 mvhd box 取时长（毫秒）。结构非法时返回 None。
+fn detect_mp4_duration_ms(bytes: &[u8]) -> Option<u64> {
+    let mut pos = 0usize;
+    // 顶层与一层嵌套（moov 内）都扫，用显式区间栈而不是递归。
+    let mut regions = vec![(pos, bytes.len(), false)];
+    while let Some((start, end, inside_moov)) = regions.pop() {
+        pos = start;
+        while pos + 8 <= end.min(bytes.len()) {
+            let size =
+                u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+                    as usize;
+            let kind = &bytes[pos + 4..pos + 8];
+            if size < 8 || pos + size > bytes.len() {
+                break;
+            }
+            match (kind, inside_moov) {
+                (b"moov", false) => {
+                    regions.push((pos + 8, pos + size, true));
+                }
+                (b"mvhd", true) => {
+                    let body = pos + 8;
+                    if body + 20 > bytes.len() {
+                        return None;
+                    }
+                    let version = bytes[body];
+                    let (timescale, duration) = if version == 1 {
+                        if body + 32 > bytes.len() {
+                            return None;
+                        }
+                        (
+                            u32::from_be_bytes([
+                                bytes[body + 20],
+                                bytes[body + 21],
+                                bytes[body + 22],
+                                bytes[body + 23],
+                            ]) as u64,
+                            u64::from_be_bytes([
+                                bytes[body + 24],
+                                bytes[body + 25],
+                                bytes[body + 26],
+                                bytes[body + 27],
+                                bytes[body + 28],
+                                bytes[body + 29],
+                                bytes[body + 30],
+                                bytes[body + 31],
+                            ]),
+                        )
+                    } else {
+                        (
+                            u32::from_be_bytes([
+                                bytes[body + 12],
+                                bytes[body + 13],
+                                bytes[body + 14],
+                                bytes[body + 15],
+                            ]) as u64,
+                            u32::from_be_bytes([
+                                bytes[body + 16],
+                                bytes[body + 17],
+                                bytes[body + 18],
+                                bytes[body + 19],
+                            ]) as u64,
+                        )
+                    };
+                    if timescale == 0 {
+                        return None;
+                    }
+                    return Some(duration * 1000 / timescale);
+                }
+                _ => {}
+            }
+            pos += size;
+        }
+    }
+    None
+}
+
 pub(super) fn audio_play(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let audio_ext = session
@@ -483,15 +708,6 @@ pub(super) fn audio_play(session: &mut Session, args: &Args) -> Result<Value, Co
         return Err(CommandError::BadArgs("speed 必须在 0.5 到 2.0 之间".into()));
     }
 
-    let playing = match action {
-        "play" => true,
-        "pause" | "stop" => false,
-        _ => session
-            .preference(AUDIO_PLAYBACK_KEY)
-            .and_then(|v| v.get("playing"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    };
     let duration_ms = audio_ext
         .pointer("/content/0/durationMs")
         .and_then(Value::as_u64)
@@ -502,13 +718,69 @@ pub(super) fn audio_play(session: &mut Session, args: &Args) -> Result<Value, Co
         .unwrap_or_default()
         .to_string();
 
+    // 引擎层真实校验：资源必须在包内可读，格式必须真实可识别。
+    let entry = resource.strip_prefix("xap:");
+    let (resource_ready, format, real_duration_ms) = match entry {
+        Some(name) if !name.is_empty() => match session.package().entry_bytes(name) {
+            Ok(Some(bytes)) => {
+                let (fmt, dur) = analyze_audio_bytes(&bytes);
+                (true, fmt, dur)
+            }
+            _ => (false, "missing", None),
+        },
+        _ => (false, "missing", None),
+    };
+    if matches!(action, "play") {
+        if !resource_ready {
+            return Err(CommandError::BadArgs(format!(
+                "语音备注的音频资源 {resource} 不在文件包内或已损坏，无法播放"
+            )));
+        }
+        if format == "unknown" {
+            return Err(CommandError::BadArgs(
+                "音频资源不是可识别的音频格式（wav/mp3/m4a/ogg/flac），拒绝播放".into(),
+            ));
+        }
+    }
+
+    let prev = session.preference(AUDIO_PLAYBACK_KEY).cloned();
+    let prev_position = prev
+        .as_ref()
+        .and_then(|v| v.get("positionMs"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let playing = match action {
+        "play" => true,
+        "pause" | "stop" => false,
+        _ => prev
+            .as_ref()
+            .and_then(|v| v.get("playing"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
+    let position_ms = match action {
+        "play" => args.get("positionMs").and_then(Value::as_u64).unwrap_or(0),
+        "stop" => 0,
+        _ => args
+            .get("positionMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(prev_position),
+    };
+
     let state = json!({
         "topic": id_of(session, key),
         "action": action,
         "playing": playing,
         "speed": speed,
+        "positionMs": position_ms,
         "durationMs": duration_ms,
+        "realDurationMs": real_duration_ms,
+        "format": format,
+        "resourceReady": resource_ready,
         "resource": resource,
+        // 真实音频解码与输出属系统/桌面层，引擎层只校验资源并维护播放状态。
+        "actualPlayback": false,
+        "playbackHandoff": "desktop.audio_output",
     });
     session.set_preference(AUDIO_PLAYBACK_KEY, state.clone())?;
     Ok(state)
@@ -516,66 +788,581 @@ pub(super) fn audio_play(session: &mut Session, args: &Args) -> Result<Value, Co
 
 // ---- 6. marker.custom ----
 
+const CUSTOM_GROUPS_FIELD: &str = "customMarkerGroups";
+
+/// 校验并识别标记图片格式。返回 (格式扩展名, 真实图片字节)。
+/// png/jpg 查魔数；svg 查 XML 声明与 <svg 标签；xrb 按 zip 容器解出第一张图片（仅支持 stored 条目，压缩条目如实报错）。
+fn validate_marker_image(bytes: &[u8], ext_hint: &str) -> Result<(String, Vec<u8>), CommandError> {
+    let ext = ext_hint.trim_start_matches('.').to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => {
+            if bytes.len() >= 8 && bytes[..8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] {
+                Ok(("png".into(), bytes.to_vec()))
+            } else {
+                Err(CommandError::BadArgs(
+                    "文件扩展名是 png 但内容不是有效的 PNG 图片".into(),
+                ))
+            }
+        }
+        "jpg" | "jpeg" => {
+            if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+                Ok(("jpg".into(), bytes.to_vec()))
+            } else {
+                Err(CommandError::BadArgs(
+                    "文件扩展名是 jpg 但内容不是有效的 JPEG 图片".into(),
+                ))
+            }
+        }
+        "svg" => {
+            let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+            if head.contains("<svg") {
+                Ok(("svg".into(), bytes.to_vec()))
+            } else {
+                Err(CommandError::BadArgs(
+                    "文件扩展名是 svg 但内容不含 <svg> 元素".into(),
+                ))
+            }
+        }
+        "xrb" => extract_xrb_image(bytes),
+        other => Err(CommandError::BadArgs(format!(
+            "自定义标记只支持 png/jpg/svg/xrb，收到 .{other}"
+        ))),
+    }
+}
+
+/// xrb 资源包：zip 容器，取其中第一张 png/jpg/svg（stored 存储方式）。
+fn extract_xrb_image(zip_bytes: &[u8]) -> Result<(String, Vec<u8>), CommandError> {
+    if zip_bytes.len() < 4 || zip_bytes[0..2] != [0x50, 0x4B] {
+        return Err(CommandError::BadArgs(
+            "xrb 文件不是有效的 zip 资源包".into(),
+        ));
+    }
+    let mut pos = 0usize;
+    let mut deflated_found = false;
+    while pos + 30 <= zip_bytes.len() {
+        if zip_bytes[pos..pos + 4] != [0x50, 0x4B, 0x03, 0x04] {
+            break;
+        }
+        let compression = u16::from_le_bytes([zip_bytes[pos + 8], zip_bytes[pos + 9]]);
+        let size = u32::from_le_bytes([
+            zip_bytes[pos + 18],
+            zip_bytes[pos + 19],
+            zip_bytes[pos + 20],
+            zip_bytes[pos + 21],
+        ]) as usize;
+        let name_len = u16::from_le_bytes([zip_bytes[pos + 26], zip_bytes[pos + 27]]) as usize;
+        let extra_len = u16::from_le_bytes([zip_bytes[pos + 28], zip_bytes[pos + 29]]) as usize;
+        let name = String::from_utf8_lossy(
+            &zip_bytes[pos + 30..(pos + 30 + name_len).min(zip_bytes.len())],
+        )
+        .into_owned();
+        let data_start = pos + 30 + name_len + extra_len;
+        if data_start + size > zip_bytes.len() {
+            break;
+        }
+        let lower = name.to_ascii_lowercase();
+        let ext = lower.rsplit('.').next().unwrap_or("");
+        if matches!(ext, "png" | "jpg" | "jpeg" | "svg") {
+            if compression == 0 {
+                let body = zip_bytes[data_start..data_start + size].to_vec();
+                let real_ext = if ext == "jpeg" { "jpg" } else { ext };
+                // 解包后再按目标格式校验一次，防止包内伪装内容
+                return validate_marker_image(&body, real_ext);
+            }
+            deflated_found = true;
+        }
+        pos = data_start + size;
+    }
+    if deflated_found {
+        return Err(CommandError::BadArgs(
+            "xrb 内的图片条目使用了压缩存储，当前导入器只支持 stored 条目（如实报错，不解压猜测）"
+                .into(),
+        ));
+    }
+    Err(CommandError::BadArgs(
+        "xrb 资源包内没有找到 png/jpg/svg 图片".into(),
+    ))
+}
+
+/// 程序化生成原创圆形徽标 SVG（自定义标记占位资源；非复制任何原版素材）。
+fn generated_marker_svg(color: &str, name: &str) -> Vec<u8> {
+    let initial: String = name
+        .chars()
+        .next()
+        .map(|c| c.to_string())
+        .unwrap_or_default();
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"7\" fill=\"{color}\"/><text x=\"8\" y=\"11\" text-anchor=\"middle\" font-size=\"8\" fill=\"#FFFFFF\" font-family=\"sans-serif\">{initial}</text></svg>"
+    );
+    svg.into_bytes()
+}
+
+fn read_custom_groups(session: &Session, sheet_idx: usize) -> Vec<Value> {
+    session
+        .doc()
+        .sheets()
+        .get(sheet_idx)
+        .and_then(|sh| sh.extra.get(CUSTOM_GROUPS_FIELD))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn write_custom_groups(
+    session: &mut Session,
+    sheet_idx: usize,
+    groups: Vec<Value>,
+) -> Result<bool, CommandError> {
+    if groups.is_empty() {
+        set_field(session, Owner::Sheet(sheet_idx), CUSTOM_GROUPS_FIELD, None)
+    } else {
+        set_field(
+            session,
+            Owner::Sheet(sheet_idx),
+            CUSTOM_GROUPS_FIELD,
+            Some(Value::Array(groups)),
+        )
+    }
+}
+
+fn find_marker_group(groups: &[Value], marker_id: &str) -> Option<(usize, usize)> {
+    for (gi, g) in groups.iter().enumerate() {
+        if let Some(arr) = g.get("markers").and_then(Value::as_array) {
+            for (mi, m) in arr.iter().enumerate() {
+                if m.get("id").and_then(Value::as_str) == Some(marker_id) {
+                    return Some((gi, mi));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 主题所在画布序号。
+fn sheet_of_key(session: &Session, key: mm_model::TopicKey) -> Result<usize, CommandError> {
+    session
+        .doc()
+        .sheet_of(key)
+        .ok_or(mm_model::ModelError::NoSuchSheet)
+        .map_err(CommandError::from)
+}
+
+/// 确保分组存在并返回其下标；不存在时追加创建。
+fn ensure_group(groups: &mut Vec<Value>, group: &str) -> usize {
+    if let Some(idx) = groups
+        .iter()
+        .position(|g| g.get("id").and_then(Value::as_str) == Some(group))
+    {
+        return idx;
+    }
+    groups.push(json!({ "id": group, "markers": [] }));
+    groups.len() - 1
+}
+
+/// 组内互斥地把自定义标记应用到主题：同一自定义组内的其他标记被替换。
+fn apply_custom_marker_to_topic(
+    session: &mut Session,
+    key: mm_model::TopicKey,
+    marker_id: &str,
+) -> Result<bool, CommandError> {
+    let sheet_idx = sheet_of_key(session, key)?;
+    let groups = read_custom_groups(session, sheet_idx);
+    let Some((gi, _)) = find_marker_group(&groups, marker_id) else {
+        return Err(CommandError::BadArgs(format!(
+            "标记 {marker_id} 不在本画布的 customMarkerGroups 中"
+        )));
+    };
+    let same_group_ids: Vec<String> = groups[gi]
+        .get("markers")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let owner = Owner::Topic(key);
+    let mut items = array_field(session, owner, "markers")?;
+    if items
+        .iter()
+        .any(|m| m.get("markerId").and_then(Value::as_str) == Some(marker_id))
+    {
+        return Ok(false);
+    }
+    let same_group = |m: &Value| {
+        m.get("markerId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| same_group_ids.iter().any(|g| g == id))
+    };
+    match items.iter().position(same_group) {
+        Some(at) => {
+            items.retain(|m| !same_group(m));
+            items.insert(at, json!({ "markerId": marker_id }));
+        }
+        None => items.push(json!({ "markerId": marker_id })),
+    }
+    set_array(session, owner, "markers", items)
+}
+
 pub(super) fn marker_custom(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let action = text(args, "action");
+    match action {
+        Some("import") => marker_custom_import(session, args),
+        Some("apply") => marker_custom_apply(session, args),
+        Some("createGroup") => marker_custom_create_group(session, args),
+        Some("renameGroup") => marker_custom_rename_group(session, args),
+        Some("deleteGroup") => marker_custom_delete_group(session, args),
+        Some("move") => marker_custom_move(session, args),
+        Some("list") => marker_custom_list(session, args),
+        Some(other) => Err(CommandError::BadArgs(format!(
+            "action 仅支持 import/apply/createGroup/renameGroup/deleteGroup/move/list，收到 {other}"
+        ))),
+        None => marker_custom_legacy(session, args),
+    }
+}
+
+/// 导入 png/jpg/svg/xrb 图片为自定义标记，字节真实打包进文件包。
+fn marker_custom_import(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let path_str =
+        text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少标记图片路径 path".into()))?;
+    let path = Path::new(path_str);
+    let meta = std::fs::metadata(path)
+        .map_err(|_| CommandError::BadArgs(format!("标记图片文件不存在：{path_str}")))?;
+    if !meta.is_file() {
+        return Err(CommandError::BadArgs(format!(
+            "标记图片路径不是文件：{path_str}"
+        )));
+    }
+    if meta.len() > 1024 * 1024 {
+        return Err(CommandError::BadArgs("标记图片超过 1 MiB 上限".into()));
+    }
+    let raw = std::fs::read(path)?;
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (format, bytes) = validate_marker_image(&raw, &ext)?;
+
+    let name = text(args, "name")
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "标记".into())
+        });
+    let group = text(args, "group").unwrap_or("custom");
+    let marker_id = text(args, "id")
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("custom-{}", slugify(&name)));
+
+    let mut groups = read_custom_groups(session, sheet_idx);
+    if find_marker_group(&groups, &marker_id).is_some() && flag(args, "overwrite") != Some(true) {
+        return Err(CommandError::BadArgs(format!(
+            "标记 {marker_id} 已存在；确认覆盖请传 overwrite: true"
+        )));
+    }
+
+    let file_name = format!("marker-{marker_id}.{format}");
+    let (_entry, resource) = session.stage_resource(bytes, Some(&file_name));
+
+    // 写 customMarkerGroups（docs/format/02 §11.3：[{id, markers:[{id, name, resource}]}]）。
+    if let Some((gi, mi)) = find_marker_group(&groups, &marker_id) {
+        if let Some(arr) = groups[gi].get_mut("markers").and_then(Value::as_array_mut)
+            && let Some(slot) = arr.get_mut(mi)
+        {
+            *slot = json!({ "id": marker_id, "name": name, "resource": resource });
+        }
+    } else {
+        let gi = ensure_group(&mut groups, group);
+        if let Some(arr) = groups[gi].get_mut("markers").and_then(Value::as_array_mut) {
+            arr.push(json!({ "id": marker_id, "name": name, "resource": resource }));
+        }
+    }
+    write_custom_groups(session, sheet_idx, groups)?;
+
+    Ok(json!({
+        "sheetIndex": sheet_idx,
+        "markerId": marker_id,
+        "name": name,
+        "group": group,
+        "format": format,
+        "resource": resource,
+        "bytes": meta.len(),
+    }))
+}
+
+fn marker_custom_apply(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let marker_id = text(args, "markerId")
+        .or_else(|| text(args, "id"))
+        .ok_or_else(|| CommandError::BadArgs("缺少 markerId".into()))?;
+    let changed = apply_custom_marker_to_topic(session, key, marker_id)?;
+    Ok(json!({
+        "topic": id_of(session, key),
+        "markerId": marker_id,
+        "changed": changed,
+    }))
+}
+
+fn marker_custom_create_group(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let group = text(args, "group")
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .ok_or_else(|| CommandError::BadArgs("缺少非空分组名 group".into()))?;
+    let mut groups = read_custom_groups(session, sheet_idx);
+    if groups
+        .iter()
+        .any(|g| g.get("id").and_then(Value::as_str) == Some(group))
+    {
+        return Err(CommandError::BadArgs(format!("分组 {group} 已存在")));
+    }
+    groups.push(json!({ "id": group, "markers": [] }));
+    write_custom_groups(session, sheet_idx, groups)?;
+    Ok(json!({ "sheetIndex": sheet_idx, "group": group, "created": true }))
+}
+
+fn marker_custom_rename_group(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let group =
+        text(args, "group").ok_or_else(|| CommandError::BadArgs("缺少原分组名 group".into()))?;
+    let new_name = text(args, "newName")
+        .or_else(|| text(args, "to"))
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .ok_or_else(|| CommandError::BadArgs("缺少新分组名 newName".into()))?;
+    let mut groups = read_custom_groups(session, sheet_idx);
+    let Some(gi) = groups
+        .iter()
+        .position(|g| g.get("id").and_then(Value::as_str) == Some(group))
+    else {
+        return Err(CommandError::BadArgs(format!("分组 {group} 不存在")));
+    };
+    if group != new_name
+        && groups
+            .iter()
+            .any(|g| g.get("id").and_then(Value::as_str) == Some(new_name))
+    {
+        return Err(CommandError::BadArgs(format!("分组 {new_name} 已存在")));
+    }
+    groups[gi]
+        .as_object_mut()
+        .map(|obj| obj.insert("id".into(), json!(new_name)));
+    write_custom_groups(session, sheet_idx, groups)?;
+    Ok(json!({ "sheetIndex": sheet_idx, "renamed": true, "from": group, "to": new_name }))
+}
+
+fn marker_custom_delete_group(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let group =
+        text(args, "group").ok_or_else(|| CommandError::BadArgs("缺少分组名 group".into()))?;
+    let mut groups = read_custom_groups(session, sheet_idx);
+    let Some(gi) = groups
+        .iter()
+        .position(|g| g.get("id").and_then(Value::as_str) == Some(group))
+    else {
+        return Err(CommandError::BadArgs(format!("分组 {group} 不存在")));
+    };
+    let ids: Vec<String> = groups[gi]
+        .get("markers")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // 扫描画布实际引用（显式栈遍历）
+    let root = session.doc().sheets()[sheet_idx].root;
+    let mut in_use = Vec::new();
+    for key in session.doc().walk(root) {
+        if let Some(t) = session.doc().topic(key)
+            && let Some(arr) = t.extra.get("markers").and_then(Value::as_array)
+        {
+            for m in arr {
+                if let Some(id) = m.get("markerId").and_then(Value::as_str)
+                    && ids.iter().any(|x| x == id)
+                {
+                    in_use.push((key, id.to_string()));
+                }
+            }
+        }
+    }
+    if !in_use.is_empty() && flag(args, "force") != Some(true) {
+        return Err(CommandError::BadArgs(format!(
+            "分组 {group} 中的标记仍被 {} 处引用；确认删除并清除引用请传 force: true",
+            in_use.len()
+        )));
+    }
+
+    groups.remove(gi);
+    write_custom_groups(session, sheet_idx, groups)?;
+    // force：清除主题上的引用
+    for (key, _) in in_use {
+        let owner = Owner::Topic(key);
+        let mut items = array_field(session, owner, "markers")?;
+        items.retain(|m| {
+            m.get("markerId")
+                .and_then(Value::as_str)
+                .is_none_or(|id| !ids.iter().any(|x| x == id))
+        });
+        set_array(session, owner, "markers", items)?;
+    }
+    // 资源字节保留在包内：数据不丢原则
+    Ok(json!({
+        "sheetIndex": sheet_idx,
+        "group": group,
+        "deleted": true,
+        "removedReferences": true,
+        "resourcesRetained": true,
+    }))
+}
+
+fn marker_custom_move(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let marker_id = text(args, "markerId")
+        .or_else(|| text(args, "id"))
+        .ok_or_else(|| CommandError::BadArgs("缺少 markerId".into()))?;
+    let to_group = text(args, "toGroup")
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .ok_or_else(|| CommandError::BadArgs("缺少目标分组 toGroup".into()))?;
+    let mut groups = read_custom_groups(session, sheet_idx);
+    let Some((gi, mi)) = find_marker_group(&groups, marker_id) else {
+        return Err(CommandError::BadArgs(format!("标记 {marker_id} 不存在")));
+    };
+    let marker = groups[gi]
+        .get("markers")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.get(mi))
+        .cloned()
+        .ok_or_else(|| CommandError::Internal("读取标记失败".into()))?;
+    let from_group = groups[gi]
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if from_group == to_group {
+        return Ok(json!({ "moved": false, "markerId": marker_id, "group": to_group }));
+    }
+    if let Some(arr) = groups[gi].get_mut("markers").and_then(Value::as_array_mut) {
+        arr.remove(mi);
+    }
+    let tgt = ensure_group(&mut groups, to_group);
+    if let Some(arr) = groups[tgt].get_mut("markers").and_then(Value::as_array_mut) {
+        arr.push(marker);
+    }
+    write_custom_groups(session, sheet_idx, groups)?;
+    Ok(json!({
+        "sheetIndex": sheet_idx,
+        "moved": true,
+        "markerId": marker_id,
+        "fromGroup": from_group,
+        "toGroup": to_group,
+    }))
+}
+
+fn marker_custom_list(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let groups = read_custom_groups(session, sheet_idx);
+    Ok(json!({
+        "sheetIndex": sheet_idx,
+        "count": groups.len(),
+        "groups": groups,
+    }))
+}
+
+/// 兼容旧调用形态（name+color）：升级为真实分组 + 程序化原创矢量资源真实打包。
+fn marker_custom_legacy(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let name = text(args, "name")
         .ok_or_else(|| CommandError::BadArgs("缺少自定义标记名称 name".into()))?
-        .trim();
+        .trim()
+        .to_string();
     if name.is_empty() {
         return Err(CommandError::BadArgs("自定义标记名称不能为空".into()));
     }
     let color = text(args, "color").unwrap_or("#4F46E5");
     let marker_id = text(args, "id")
         .map(str::to_string)
-        .unwrap_or_else(|| format!("custom-{}", slugify(name)));
+        .unwrap_or_else(|| format!("custom-{}", slugify(&name)));
+    let sheet_idx = sheet_of_key(session, key)?;
 
-    let mut markers = session
-        .doc()
-        .topic(key)
-        .and_then(|t| t.extra.get("markers"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    if !markers
-        .iter()
-        .any(|m| m.get("markerId").and_then(Value::as_str) == Some(marker_id.as_str()))
-    {
-        markers.push(json!({ "markerId": marker_id }));
-        set_field(
-            session,
-            Owner::Topic(key),
-            "markers",
-            Some(Value::Array(markers)),
-        )?;
+    let mut groups = read_custom_groups(session, sheet_idx);
+    let mut resource = String::new();
+    if let Some((gi, mi)) = find_marker_group(&groups, &marker_id) {
+        resource = groups[gi]
+            .get("markers")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.get(mi))
+            .and_then(|m| m.get("resource"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+    }
+    if resource.is_empty() {
+        // 程序化生成原创 SVG 徽标（颜色参数化 + 首字符），真实打包进文件包。
+        let svg_bytes = generated_marker_svg(color, &name);
+        let file_name = format!("marker-{marker_id}.svg");
+        let (_entry, uri) = session.stage_resource(svg_bytes, Some(&file_name));
+        resource = uri;
+        let gi = ensure_group(&mut groups, "custom");
+        if let Some(arr) = groups[gi].get_mut("markers").and_then(Value::as_array_mut) {
+            arr.push(json!({ "id": marker_id, "name": name, "resource": resource }));
+        }
+        write_custom_groups(session, sheet_idx, groups)?;
     }
 
-    let mut catalog = session
-        .preference(CUSTOM_MARKERS_KEY)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    if !catalog
-        .iter()
-        .any(|m| m.get("id").and_then(Value::as_str) == Some(marker_id.as_str()))
-    {
-        catalog.push(json!({
-            "id": marker_id,
-            "name": name,
-            "color": color,
-        }));
-        session.set_preference(CUSTOM_MARKERS_KEY, Value::Array(catalog.clone()))?;
-    }
+    let changed = apply_custom_marker_to_topic(session, key, &marker_id)?;
 
     Ok(json!({
         "topic": id_of(session, key),
         "markerId": marker_id,
         "name": name,
         "color": color,
-        "customCount": catalog.len(),
+        "resource": resource,
+        "changed": changed,
     }))
 }
 
 // ---- 7. marker.legend ----
+
+/// 画布内全部主题实际使用的标记统计（显式栈遍历）：markerId → (使用次数, 首次出现的主题 id)。
+fn collect_marker_usage(session: &Session, sheet_idx: usize) -> Vec<(String, u64, String)> {
+    let doc = session.doc();
+    let root = doc.sheets()[sheet_idx].root;
+    let mut order: Vec<String> = Vec::new();
+    let mut counts: std::collections::HashMap<String, (u64, String)> =
+        std::collections::HashMap::new();
+    for key in doc.walk(root) {
+        let Some(t) = doc.topic(key) else {
+            continue;
+        };
+        let Some(arr) = t.extra.get("markers").and_then(Value::as_array) else {
+            continue;
+        };
+        for m in arr {
+            let Some(id) = m.get("markerId").and_then(Value::as_str) else {
+                continue;
+            };
+            match counts.get_mut(id) {
+                Some((n, _)) => *n += 1,
+                None => {
+                    order.push(id.to_string());
+                    counts.insert(id.to_string(), (1, t.id.clone()));
+                }
+            }
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|id| counts.get(&id).map(|(n, topic)| (id, *n, topic.clone())))
+        .collect()
+}
 
 pub(super) fn marker_legend(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let sheet_idx = sheet(session, args)?;
@@ -586,13 +1373,32 @@ pub(super) fn marker_legend(session: &mut Session, args: &Args) -> Result<Value,
         .cloned()
         .unwrap_or_default();
     let prev_visible = prev.get("visibility").and_then(Value::as_str) == Some("visible");
-    let enabled = flag(args, "enabled").unwrap_or(!prev_visible);
+    // enabled 未给时保持当前可见性（首次默认可见），移动位置或写说明不会误触开关。
+    let enabled = flag(args, "enabled").unwrap_or(prev_visible || !prev.contains_key("visibility"));
 
     let mut next = prev;
     next.insert(
         "visibility".into(),
         json!(if enabled { "visible" } else { "hidden" }),
     );
+    // 图例位置（可移动）：x/y 任一给出即更新，未给保留旧值。
+    let x = args.get("x").and_then(Value::as_f64);
+    let y = args.get("y").and_then(Value::as_f64);
+    if x.is_some() || y.is_some() {
+        let mut pos = next
+            .get("position")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(v) = x {
+            pos.insert("x".into(), json!(v));
+        }
+        if let Some(v) = y {
+            pos.insert("y".into(), json!(v));
+        }
+        next.insert("position".into(), Value::Object(pos));
+    }
+    // 说明文字覆盖表（保持旧键名 markers 兼容）
     if let Some(marker_id) = text(args, "marker")
         && let Some(desc) = text(args, "description")
     {
@@ -605,6 +1411,58 @@ pub(super) fn marker_legend(session: &mut Session, args: &Args) -> Result<Value,
         next.insert("markers".into(), Value::Object(descriptions));
     }
 
+    // 真实统计画布使用的标记并生成图例条目：内容随使用情况实时计算。
+    let usage = collect_marker_usage(session, sheet_idx);
+    let custom_groups = read_custom_groups(session, sheet_idx);
+    let descriptions = next
+        .get("markers")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut entries = Vec::new();
+    for (id, count, topic_id) in &usage {
+        let custom_hit = find_marker_group(&custom_groups, id);
+        let builtin_group = super::elements::marker_groups()
+            .iter()
+            .find(|(_, ids)| ids.iter().any(|x| x == id))
+            .map(|(g, _)| *g);
+        let (kind, default_name, group) = if let Some((gi, mi)) = custom_hit {
+            let nm = custom_groups[gi]
+                .get("markers")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.get(mi))
+                .and_then(|m| m.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .to_string();
+            let gid = custom_groups[gi]
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("custom")
+                .to_string();
+            ("custom", nm, gid)
+        } else if let Some(g) = builtin_group {
+            ("builtin", id.to_string(), g.to_string())
+        } else {
+            ("unknown", id.to_string(), String::new())
+        };
+        let display = descriptions
+            .get(id)
+            .and_then(|d| d.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or(&default_name)
+            .to_string();
+        entries.push(json!({
+            "markerId": id,
+            "kind": kind,
+            "group": group,
+            "count": count,
+            "name": display,
+            "firstTopic": topic_id,
+        }));
+    }
+    next.insert("entries".into(), Value::Array(entries.clone()));
+
     set_field(
         session,
         Owner::Sheet(sheet_idx),
@@ -615,28 +1473,103 @@ pub(super) fn marker_legend(session: &mut Session, args: &Args) -> Result<Value,
     Ok(json!({
         "sheetIndex": sheet_idx,
         "enabled": enabled,
+        "count": entries.len(),
+        "entries": entries,
         "legend": next,
+        // 导出/画布上的图例绘制属渲染层接线（W2/桌面），引擎层如实报告边界。
+        "renderedByExport": false,
+        "renderHandoff": "export-and-desktop",
     }))
 }
 
 // ---- 8. insert.sticker ----
 
-pub(super) fn insert_sticker(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+/// 贴纸/插画统一插入：从原创矢量素材库取真实 SVG 字节，打包进文件包并写 image 对象。
+fn insert_art_asset(session: &mut Session, args: &Args, kind: &str) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
-    let sticker = text(args, "sticker")
-        .ok_or_else(|| CommandError::BadArgs("缺少 sticker 标识".into()))?
-        .trim();
-    if sticker.is_empty() {
-        return Err(CommandError::BadArgs("sticker 标识不能为空".into()));
+    let query_field = if kind == "sticker" {
+        "sticker"
+    } else {
+        "illustration"
+    };
+    let raw = text(args, query_field)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if raw.is_empty() {
+        return Err(CommandError::BadArgs(format!("缺少 {query_field} 标识")));
     }
-    let width = args.get("width").and_then(Value::as_u64).unwrap_or(64);
-    let height = args.get("height").and_then(Value::as_u64).unwrap_or(64);
-    let src = format!("xap:resources/stickers/{sticker}.svg");
+
+    // 特殊指令：category/list 与关键词搜索如实返回真实目录内容。
+    if raw == ":categories" {
+        let categories = super::art_assets::categories_json(kind);
+        return Ok(json!({
+            "changed": false,
+            "categories": categories,
+        }));
+    }
+    if let Some(q) = raw.strip_prefix(":search ") {
+        let catalog = if kind == "sticker" {
+            super::art_assets::stickers()
+        } else {
+            super::art_assets::illustrations()
+        };
+        let hits = super::art_assets::search(catalog, q, text(args, "category"));
+        return Ok(json!({
+            "changed": false,
+            "query": q,
+            "count": hits.len(),
+            "matches": hits.iter().map(|a| super::art_assets::asset_json(a)).collect::<Vec<_>>(),
+        }));
+    }
+
+    let (svg_bytes, display_name) = if kind == "sticker" {
+        super::art_assets::sticker_svg_bytes(&raw).ok_or_else(|| {
+            let catalog = super::art_assets::stickers();
+            let hint = super::art_assets::search(catalog, &raw, None);
+            let suggestion = hint
+                .first()
+                .map(|a| format!("；相近的有 {}", a.id))
+                .unwrap_or_default();
+            CommandError::BadArgs(format!(
+                "贴纸库中没有 {raw}{suggestion}；用 :categories 查看 13 类目录、:search <关键词> 检索"
+            ))
+        })?
+    } else {
+        super::art_assets::illustration_svg_bytes(&raw).ok_or_else(|| {
+            CommandError::BadArgs(format!(
+                "插画库中没有 {raw}；用 :categories 查看 12 类目录、:search <关键词> 检索"
+            ))
+        })?
+    };
+
+    let width = args
+        .get("width")
+        .and_then(Value::as_u64)
+        .unwrap_or(if kind == "sticker" { 64 } else { 160 });
+    let height = args
+        .get("height")
+        .and_then(Value::as_u64)
+        .unwrap_or(if kind == "sticker" { 64 } else { 120 });
+
+    // 真实打包 SVG 字节进文件包（数据随文件走）。
+    let file_name = format!("{kind}-{raw}.svg");
+    let (_entry, src) = session.stage_resource(svg_bytes, Some(&file_name));
+
     let mut img = Map::new();
     img.insert("src".into(), json!(src));
     img.insert("width".into(), json!(width));
     img.insert("height".into(), json!(height));
-    img.insert("stickerId".into(), json!(sticker));
+    img.insert("align".into(), json!("right"));
+    img.insert(
+        if kind == "sticker" {
+            "stickerId"
+        } else {
+            "illustrationId"
+        }
+        .into(),
+        json!(raw),
+    );
     set_field(
         session,
         Owner::Topic(key),
@@ -646,11 +1579,17 @@ pub(super) fn insert_sticker(session: &mut Session, args: &Args) -> Result<Value
 
     Ok(json!({
         "topic": id_of(session, key),
-        "sticker": sticker,
+        query_field: raw,
+        "name": display_name,
         "src": src,
         "width": width,
         "height": height,
+        "packaged": true,
     }))
+}
+
+pub(super) fn insert_sticker(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    insert_art_asset(session, args, "sticker")
 }
 
 // ---- 9. insert.illustration ----
@@ -659,35 +1598,7 @@ pub(super) fn insert_illustration(
     session: &mut Session,
     args: &Args,
 ) -> Result<Value, CommandError> {
-    let key = required_topic(session, args, "topic")?;
-    let illustration = text(args, "illustration")
-        .ok_or_else(|| CommandError::BadArgs("缺少 illustration 标识".into()))?
-        .trim();
-    if illustration.is_empty() {
-        return Err(CommandError::BadArgs("illustration 标识不能为空".into()));
-    }
-    let width = args.get("width").and_then(Value::as_u64).unwrap_or(160);
-    let height = args.get("height").and_then(Value::as_u64).unwrap_or(120);
-    let src = format!("xap:resources/illustrations/{illustration}.svg");
-    let mut img = Map::new();
-    img.insert("src".into(), json!(src));
-    img.insert("width".into(), json!(width));
-    img.insert("height".into(), json!(height));
-    img.insert("illustrationId".into(), json!(illustration));
-    set_field(
-        session,
-        Owner::Topic(key),
-        "image",
-        Some(Value::Object(img)),
-    )?;
-
-    Ok(json!({
-        "topic": id_of(session, key),
-        "illustration": illustration,
-        "src": src,
-        "width": width,
-        "height": height,
-    }))
+    insert_art_asset(session, args, "illustration")
 }
 
 // ---- 10. insert.localImage ----
@@ -769,7 +1680,7 @@ pub(super) fn insert_local_image(
     }))
 }
 
-fn detect_image_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
+pub(crate) fn detect_image_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
     // PNG: 8 字节签名 + 4 字节长度 + "IHDR" + 4 字节宽 + 4 字节高
     if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") && &bytes[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
@@ -828,16 +1739,20 @@ fn detect_image_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
 }
 
 fn slugify(s: &str) -> String {
-    let out: String = s
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
+    // ASCII 字母数字原样保留；其余字符用其 Unicode 码位十六进制转写，避免中文名全部坍缩成同一个 id。
+    let mut out = String::new();
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if c.is_whitespace() || matches!(c, '-' | '_' | ' ') {
+            out.push('-');
+        } else {
+            out.push_str(&format!("-u{:x}-", c as u32));
+        }
+    }
+    while out.contains("--") {
+        out = out.replace("--", "-");
+    }
     let trimmed = out.trim_matches('-');
     if trimmed.is_empty() {
         "marker".into()

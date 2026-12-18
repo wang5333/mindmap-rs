@@ -88,19 +88,23 @@ fn attachment_audio_marker_sticker_illustration_and_local_image() {
         json!({ "topic": t1, "title": "会议纪要", "durationMs": 12000 }),
     );
     assert_eq!(aud["durationMs"], 12000);
-    let play = ok(
+    // 无包内资源的占位引用（embedded=false）按审计要求被真实校验拒绝播放；
+    // 真实播放链路的全程验证见 p1_media.rs 的 p1_audio_play_validates_real_resource_format_and_duration。
+    assert!(
+        run(
+            &mut s,
+            "audio.play",
+            json!({ "topic": t1, "action": "play", "speed": 1.5 })
+        )
+        .is_err(),
+        "无资源的占位音频必须拒绝播放"
+    );
+    let status = ok(
         &mut s,
         "audio.play",
-        json!({ "topic": t1, "action": "play", "speed": 1.5 }),
+        json!({ "topic": t1, "action": "status" }),
     );
-    assert_eq!(play["playing"], true);
-    assert_eq!(play["speed"], 1.5);
-    let pause = ok(
-        &mut s,
-        "audio.play",
-        json!({ "topic": t1, "action": "pause" }),
-    );
-    assert_eq!(pause["playing"], false);
+    assert_eq!(status["resourceReady"], false);
 
     let cm = ok(
         &mut s,
@@ -124,15 +128,15 @@ fn attachment_audio_marker_sticker_illustration_and_local_image() {
     let st = ok(
         &mut s,
         "insert.sticker",
-        json!({ "topic": t1, "sticker": "rocket", "width": 80, "height": 80 }),
+        json!({ "topic": t1, "sticker": "transport-rocket-14", "width": 80, "height": 80 }),
     );
-    assert_eq!(st["sticker"], "rocket");
+    assert_eq!(st["sticker"], "transport-rocket-14");
     let il = ok(
         &mut s,
         "insert.illustration",
-        json!({ "topic": t1, "illustration": "teamwork" }),
+        json!({ "topic": t1, "illustration": "business-team-08" }),
     );
-    assert_eq!(il["illustration"], "teamwork");
+    assert_eq!(il["illustration"], "business-team-08");
     let li = ok(
         &mut s,
         "insert.localImage",
@@ -143,7 +147,7 @@ fn attachment_audio_marker_sticker_illustration_and_local_image() {
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(
         field(&s, &t1, "image").unwrap()["illustrationId"],
-        "teamwork"
+        "business-team-08"
     );
 
     let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();

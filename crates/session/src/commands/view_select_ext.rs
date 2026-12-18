@@ -4,7 +4,7 @@
 //! `view.illustrationPanel`、`home.templates`、`home.library`
 
 use super::{Args, flag, format_panel, id_of, sheet, text, topic};
-use crate::{CommandError, Session};
+use crate::{CanvasSelection, CommandError, Session};
 use mm_model::Op;
 use serde_json::{Value, json};
 
@@ -53,12 +53,14 @@ pub(super) fn structure_fishbone(
     }))
 }
 
-/// 2. `select.boundaries`：选中画布内所有外框。
+/// 2. `select.boundaries`：选中画布内所有外框，并把宿主主题写入可操作画布选区状态。
 pub(super) fn select_boundaries(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let sheet_idx = sheet(session, args)?;
     let doc = session.doc();
     let root = doc.sheets()[sheet_idx].root;
     let mut boundaries = Vec::new();
+    let mut object_ids = Vec::new();
+    let mut host_topics = Vec::new();
     for key in doc.walk(root) {
         let Some(t) = doc.topic(key) else {
             continue;
@@ -70,6 +72,10 @@ pub(super) fn select_boundaries(session: &mut Session, args: &Args) -> Result<Va
             let Some(bid) = b.get("id").and_then(Value::as_str) else {
                 continue;
             };
+            object_ids.push(bid.to_string());
+            if !host_topics.contains(&t.id) {
+                host_topics.push(t.id.clone());
+            }
             boundaries.push(json!({
                 "id": bid,
                 "topic": t.id,
@@ -78,14 +84,21 @@ pub(super) fn select_boundaries(session: &mut Session, args: &Args) -> Result<Va
             }));
         }
     }
+    session.view.canvas_selection = Some(CanvasSelection {
+        kind: "boundaries".into(),
+        sheet: sheet_idx,
+        topics: host_topics.clone(),
+        objects: object_ids,
+    });
     Ok(json!({
         "sheetIndex": sheet_idx,
         "count": boundaries.len(),
+        "topics": host_topics,
         "boundaries": boundaries,
     }))
 }
 
-/// 3. `select.equations`：选中画布内所有带数学方程的主题。
+/// 3. `select.equations`：选中画布内所有带数学方程的主题，并写入可操作画布选区状态。
 pub(super) fn select_equations(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let sheet_idx = sheet(session, args)?;
     let doc = session.doc();
@@ -114,6 +127,12 @@ pub(super) fn select_equations(session: &mut Session, args: &Args) -> Result<Val
             topics.push(t.id.clone());
         }
     }
+    session.view.canvas_selection = Some(CanvasSelection {
+        kind: "equations".into(),
+        sheet: sheet_idx,
+        topics: topics.clone(),
+        objects: topics.clone(),
+    });
     Ok(json!({
         "sheetIndex": sheet_idx,
         "count": topics.len(),

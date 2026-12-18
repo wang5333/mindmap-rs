@@ -142,14 +142,16 @@ fn insert_equation_and_resize() {
         .is_err()
     );
 
+    // 新实现（P1 #275/#276）：真实排版为矢量 SVG 并打包，公式源存 org.xmind.ui.mathJax。
+    // 该命令的完整排版/往返/缩放验证见 p1_media.rs 的 p1_insert_equation_* 与 p1_equation_resize_*。
     let v = ok(
         &mut s,
         "insert.equation",
         json!({ "topic": r, "latex": "E = mc^2", "size": "large" }),
     );
     assert_eq!(v["changed"], true);
-    assert_eq!(v["equation"]["content"], "E = mc^2");
-    assert_eq!(v["equation"]["size"], "large");
+    assert_eq!(v["latex"], "E = mc^2");
+    assert_eq!(v["typeset"], true);
 
     let v = ok(
         &mut s,
@@ -157,10 +159,17 @@ fn insert_equation_and_resize() {
         json!({ "topic": r, "width": 240, "height": 80 }),
     );
     assert_eq!(v["changed"], true);
-    let ext = &field(&s, &r, "extensions").unwrap()[0]["content"];
-    assert_eq!(ext["width"], 240);
-    assert_eq!(ext["height"], 80);
-    assert_eq!(ext["content"], "E = mc^2");
+    assert_eq!(v["retypeset"], true);
+    let ext_entry = field(&s, &r, "extensions")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["provider"] == "org.xmind.ui.mathJax")
+        .expect("mathJax 扩展必须存在")
+        .clone();
+    let ext_text = ext_entry.to_string();
+    assert!(ext_text.contains("E = mc^2"), "公式源必须保留");
 
     // 空白 latex 拒绝
     assert!(
@@ -202,7 +211,7 @@ fn insert_embed_link_and_link_open_actions() {
     let v = ok(
         &mut s,
         "insert.embedLink",
-        json!({ "topic": r, "url": "https://example.com/video", "width": 640, "height": 360 }),
+        json!({ "topic": r, "url": "https://example.com/video", "width": 640, "height": 360, "fetch": false }),
     );
     assert_eq!(v["changed"], true);
     assert_eq!(v["href"], "https://example.com/video");
