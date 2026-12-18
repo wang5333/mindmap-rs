@@ -210,3 +210,48 @@ fn scale_rejects_invalid_and_preserves_option() {
     // 2x 导出宽度应为 1x 的两倍（launch_plan 有 2 张画布 8 个可见主题）
     assert!(w > 0 && h > 0);
 }
+
+#[test]
+fn test_aspect_ratio() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("ratio");
+    let original = ok(
+        &mut s,
+        "export.png",
+        json!({"path":dir.path("original.png")}),
+    );
+    for (i, (ratio, rw, rh)) in [
+        ("1:1", 1u64, 1u64),
+        ("4:3", 4, 3),
+        ("16:9", 16, 9),
+        ("3:4", 3, 4),
+        ("9:16", 9, 16),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ok(
+            &mut s,
+            "export.image.aspectRatio",
+            json!({"aspectRatio": ratio}),
+        );
+        let fname = format!("a{i}.png");
+        let v = ok(&mut s, "export.png", json!({"path": dir.path(&fname)}));
+        let w = v["width"].as_u64().unwrap();
+        let h = v["height"].as_u64().unwrap();
+        assert!(
+            w >= original["width"].as_u64().unwrap() && h >= original["height"].as_u64().unwrap()
+        );
+        assert_eq!(
+            image::image_dimensions(dir.path(&fname)).unwrap(),
+            (w as u32, h as u32)
+        );
+        assert_eq!(w * rh, h * rw, "比例 {ratio}");
+    }
+    let r = run(
+        &mut s,
+        "export.image.aspectRatio",
+        json!({"aspectRatio": "2:1"}),
+    );
+    assert!(r.is_err());
+}

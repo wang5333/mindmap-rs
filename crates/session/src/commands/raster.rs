@@ -69,3 +69,19 @@ pub(super) fn scale(s: &mut Session, args: &Args) -> Result<Value, CommandError>
     s.view.raster.scale = n as u32;
     Ok(json!({"scale": n}))
 }
+
+pub(super) fn aspect(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    const ALLOWED: &[&str] = &["auto", "1:1", "4:3", "16:9", "3:4", "9:16"];
+    let key =
+        text(args, "aspectRatio").ok_or_else(|| CommandError::BadArgs("aspectRatio".into()))?;
+    let found = ALLOWED.iter().find(|&&a| a == key);
+    match found {
+        Some(&a) => {
+            s.view.raster.aspect = a;
+            Ok(json!({"aspectRatio": a}))
+        }
+        None => Err(CommandError::BadArgs(format!(
+            "aspectRatio: {key}, 允许: {ALLOWED:?}"
+        ))),
+    }
+}

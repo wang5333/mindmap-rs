@@ -1390,6 +1390,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::scale,
     },
     CommandSpec {
+        id: "export.image.aspectRatio",
+        title: "设置当前文档图片导出的长宽比",
+        effect: Effect::View,
+        params: &[req(
+            "aspectRatio",
+            ParamKind::Text,
+            "auto、1:1、4:3、16:9、3:4 或 9:16，默认 auto",
+        )],
+        run: raster::aspect,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,

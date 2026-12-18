@@ -3,7 +3,7 @@
 use resvg::{tiny_skia, usvg};
 use std::sync::OnceLock;
 
-use super::{Document, SheetLayout, svg_with_images};
+use super::{Document, SheetLayout, render_svg};
 
 /// 系统字体缓存，全局只初始化一次。
 static FONT_DB: OnceLock<usvg::FontdbResolver> = OnceLock::new();
@@ -53,10 +53,14 @@ impl RasterFormat {
 #[derive(Debug, Clone)]
 pub struct RasterOptions {
     pub scale: u32,
+    pub aspect: &'static str,
 }
 impl Default for RasterOptions {
     fn default() -> Self {
-        Self { scale: 1 }
+        Self {
+            scale: 1,
+            aspect: "auto",
+        }
     }
 }
 
@@ -107,7 +111,19 @@ pub fn rasterize(
         loaded.set(loaded.get() + 1);
         Some(bytes)
     };
-    let svg = svg_with_images(doc, layout, safe_image);
+    let margin = super::MARGIN;
+    let size = fit_ratio(
+        layout.bounds.w + margin * 2.0,
+        layout.bounds.h + margin * 2.0,
+        options.aspect,
+    )?;
+    let svg = render_svg(
+        doc,
+        layout,
+        safe_image,
+        size,
+        Some(layout.background.to_hex()),
+    );
     let skipped = layout
         .nodes
         .iter()
@@ -158,4 +174,21 @@ pub fn rasterize(
     let bytes = format.encode(&pixmap)?;
 
     Ok((bytes, w, h, skipped))
+}
+
+fn fit_ratio(width: f32, height: f32, aspect: &str) -> Result<(f32, f32), String> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(format!("非法尺寸 {width}x{height}"));
+    }
+    let (rw, rh): (f32, f32) = match aspect {
+        "auto" => return Ok((width, height)),
+        "1:1" => (1.0, 1.0),
+        "4:3" => (4.0, 3.0),
+        "16:9" => (16.0, 9.0),
+        "3:4" => (3.0, 4.0),
+        "9:16" => (9.0, 16.0),
+        other => return Err(format!("未知比例 {other}")),
+    };
+    let units = (width / rw).max(height / rh).ceil();
+    Ok((units * rw, units * rh))
 }

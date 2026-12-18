@@ -205,3 +205,5 @@
 - export.jpeg 沿用画布布局，支持 .jpg 和 .jpeg，编码质量取 92。workbench.exportJpeg 只见 C 档，质量、色差和尺寸待复测，不计一致。
 
 - export.image.scale 按盘点 06 §3.1 接通缩放。档位为 100%、200%、300%，按倍数放大像素尺寸，待原版复测，不计一致。
+
+- export.image.aspectRatio 按盘点 06 §3.1 接通长宽比。向外扩展并居中，不拉伸内容，像素取整方式待原版复测，不计一致。

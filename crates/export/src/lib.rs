@@ -35,7 +35,27 @@ pub fn svg_with_images(
 ) -> String {
     let bounds = layout.bounds;
     let (width, height) = (bounds.w + MARGIN * 2.0, bounds.h + MARGIN * 2.0);
-    let (dx, dy) = (MARGIN - bounds.x, MARGIN - bounds.y);
+    render_svg(
+        doc,
+        layout,
+        image,
+        (width, height),
+        Some(layout.background.to_hex()),
+    )
+}
+
+fn render_svg(
+    doc: &Document,
+    layout: &SheetLayout,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+    (width, height): (f32, f32),
+    background: Option<String>,
+) -> String {
+    let bounds = layout.bounds;
+    let (dx, dy) = (
+        (width - bounds.w) * 0.5 - bounds.x,
+        (height - bounds.h) * 0.5 - bounds.y,
+    );
 
     let mut out = String::new();
     // 写入 String 不会失败，忽略返回值。
@@ -43,11 +63,9 @@ pub fn svg_with_images(
         out,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.1} {height:.1}" font-family="{FONT}">"#
     );
-    let _ = write!(
-        out,
-        r#"<rect width="100%" height="100%" fill="{}"/>"#,
-        layout.background.to_hex()
-    );
+    if let Some(color) = background {
+        let _ = write!(out, r#"<rect width="100%" height="100%" fill="{color}"/>"#);
+    }
     let _ = write!(out, r#"<g transform="translate({dx:.1} {dy:.1})">"#);
 
     for link in &layout.links {

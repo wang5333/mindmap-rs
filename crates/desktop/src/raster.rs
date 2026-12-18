@@ -11,6 +11,17 @@ impl App {
                     }
                 }
             });
+            ui.horizontal_wrapped(|ui| {
+                for &key in &["auto", "1:1", "4:3", "16:9", "3:4", "9:16"] {
+                    let label = if key == "auto" { "自动比例" } else { key };
+                    if ui
+                        .selectable_label(self.session.view().raster.aspect == key, label)
+                        .clicked()
+                    {
+                        self.run("export.image.aspectRatio", json!({"aspectRatio": key}));
+                    }
+                }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 for (label, action) in [
