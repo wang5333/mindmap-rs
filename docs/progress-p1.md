@@ -194,3 +194,15 @@
 - 标注/概要排版单一事实源：export 附加物层对 layout 已排布的概要/标注跳过重复计算（消除 SVG 双画），layout 引擎碰撞障碍补已定位 aux 节点（同父多标注真实竖直错开）。
 - 全仓恢复零 `#[allow]`：7 处 too_many_arguments 豁免装箱重构消除；share_ext 死代码（print_gantt/print_watermark 旧实现）删除。
 - 桌面过时测试预期修订（单独提交）：关系线已真实绘制后导出不再提示未绘制。
+
+---
+
+## 批次 W8 · 关系线与专区（15 项 P1，合入后 P1 全量收官）
+
+#194 rel.add/#197 rel.dragControlPoint 桌面画布贝塞尔关系线绘制与控制点手柄拖动落库（egui_kittest 真实拖拽 GUI 级证据、实时重绘）；#198/#200 boundary 外框体绘制与上下边范围手柄（拖 120px 落库终点与参考换算逐位一致）；#202/#203/#206 专区可视层三端渲染（SVG/PNG/桌面）、拖拽创建与 8 手柄 resize（预览阶段零写入、松手一次落库）；#208 zone.autoFit 事务尾钩持续重算（成员变化同事务重算几何、undo 原子还原）；#209/#210 zone.fold/unfold 接通布局（成员整棵子树不排版不绘制、zone_hidden 如实计数、持久化重开持续生效）；#213 clearContent 语义核实为解除归属不删主题；#214-217 arrange 层序像素级遮挡证据（红蓝重叠区像素随层序真实互换）。976 项测试全绿、零新依赖。受限项如实记录于 `docs/progress-p1-relzone.md`（画布点击选中未接、zen 模式不画叠加层、部分几何约定未经原版确认）。
+
+---
+
+## 总结（2026-12-18 P1 全量清零）
+
+`docs/audit-543/remaining.tsv` 136 项 P1 全部真实闭环：基线 12 项 + 六路并行批次（W1 布局 23 / W2 导出打印甘特 25 / W3 笔记任务 11 / W4 链接媒体 20 / W5 剪贴板编辑导入 22 / W6 开放 AI 18）+ W8 关系区域 15 项，合计 136/136（含批次间审计重叠核销）。全量 `cargo xtask gate` 通过：fmt + clippy -D warnings（全仓零 #[allow]）+ 全 workspace 测试（976+ 项）+ 12 crate 分层 + 清单同步 + 样本库 + 34 项原版行为对照全一致。Windows 目标（x86_64-pc-windows-msvc）静态检查通过。桌面接线以独立 hook 模块落地并经 egui_kittest 真实驱动验证；系统集成与 GUI 事件的剩余边界全部如实记录，无模拟冒充。
