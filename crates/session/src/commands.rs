@@ -35,6 +35,7 @@ mod selection;
 mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
+mod cloud_ai_ext;
 mod cloud_ext;
 mod media_elements;
 mod prefs_ext;
@@ -6179,6 +6180,124 @@ static REGISTRY: &[CommandSpec] = &[
             opt("fileId", ParamKind::Text, "云端文件 ID"),
         ],
         run: cloud_ext::cloud_trash,
+    },
+    CommandSpec {
+        id: "cloud.sharedWithMe",
+        title: "与我分享的云端导图（list/add/accept/remove）",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：list/add/accept/remove"),
+            opt("id", ParamKind::Text, "分享项 ID"),
+            opt("title", ParamKind::Text, "导图标题"),
+            opt("owner", ParamKind::Text, "所有者邮箱"),
+            opt("role", ParamKind::Text, "角色：editor/viewer"),
+        ],
+        run: cloud_ai_ext::cloud_shared_with_me,
+    },
+    CommandSpec {
+        id: "cloud.team",
+        title: "团队与空间管理（list/createTeam/createSpace/inviteMember）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：list/createTeam/createSpace/inviteMember",
+            ),
+            opt("name", ParamKind::Text, "团队名称"),
+            opt("teamId", ParamKind::Text, "团队 ID"),
+            opt("space", ParamKind::Text, "空间名称"),
+            opt("email", ParamKind::Text, "成员邮箱"),
+            opt("role", ParamKind::Text, "成员角色：admin/member/guest"),
+        ],
+        run: cloud_ai_ext::cloud_team,
+    },
+    CommandSpec {
+        id: "cloud.moveFile",
+        title: "移动或重命名云端文件与文件夹",
+        effect: Effect::View,
+        params: &[
+            opt("fileId", ParamKind::Text, "云端文件 ID"),
+            opt("title", ParamKind::Text, "新文件名"),
+            opt("folder", ParamKind::Text, "目标文件夹"),
+            opt("fromFolder", ParamKind::Text, "原文件夹路径"),
+            opt("toFolder", ParamKind::Text, "新文件夹路径"),
+        ],
+        run: cloud_ai_ext::cloud_move_file,
+    },
+    CommandSpec {
+        id: "cloud.multiSheetUpload",
+        title: "上传多画布导图（支持超过 3 张画布拆分或整包上传）",
+        effect: Effect::View,
+        params: &[
+            opt("mode", ParamKind::Text, "上传模式：split（默认）/combined"),
+            opt("chunkSize", ParamKind::Index, "每包最大画布数，默认 3"),
+            opt("space", ParamKind::Text, "空间：myWorks/team"),
+            opt("title", ParamKind::Text, "上传标题"),
+        ],
+        run: cloud_ai_ext::cloud_multi_sheet_upload,
+    },
+    CommandSpec {
+        id: "cloud.comments",
+        title: "管理主题评论（list/add/edit/delete，支持撤销重做与只读拒绝）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("action", ParamKind::Text, "操作：list/add/edit/delete"),
+            opt("commentId", ParamKind::Text, "评论 ID"),
+            opt("content", ParamKind::Text, "评论内容"),
+            opt("author", ParamKind::Text, "评论作者"),
+        ],
+        run: cloud_ai_ext::cloud_comments,
+    },
+    CommandSpec {
+        id: "cloud.syncStatus",
+        title: "查询云端连接状态、切换离线或重新连接",
+        effect: Effect::View,
+        params: &[opt(
+            "action",
+            ParamKind::Text,
+            "操作：status/offline/reconnect",
+        )],
+        run: cloud_ai_ext::cloud_sync_status,
+    },
+    CommandSpec {
+        id: "ai.agent",
+        title: "Xmind 智能体对话面板（可读写导图）",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("prompt", ParamKind::Text, "发送给智能体的对话内容"),
+        ],
+        run: cloud_ai_ext::ai_agent,
+    },
+    CommandSpec {
+        id: "ai.agent.discussion",
+        title: "切换智能体讨论模式（只对话不修改导图内容）",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: cloud_ai_ext::ai_agent_discussion,
+    },
+    CommandSpec {
+        id: "ai.agent.idea",
+        title: "切换智能体灵感模式与心情选择",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt(
+                "mood",
+                ParamKind::Text,
+                "心情：neutral/creative/analytical/playful/focused",
+            ),
+        ],
+        run: cloud_ai_ext::ai_agent_idea,
+    },
+    CommandSpec {
+        id: "ai.agent.depth",
+        title: "切换智能体快速/深度推理模式",
+        effect: Effect::View,
+        params: &[opt("mode", ParamKind::Text, "模式：fast/deep，省略时切换")],
+        run: cloud_ai_ext::ai_agent_depth,
     },
 ];
 
