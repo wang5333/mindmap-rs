@@ -4791,3 +4791,33 @@ fn open_home_unsaved_cancel_stays_dirty() {
     assert_eq!(titles(&h).len(), 4);
     assert!(h.query_by_label("返回编辑").is_none());
 }
+
+#[test]
+fn test_home_recent_desktop() {
+    let mut h = harness();
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+
+    h.state_mut().perform(Action::OpenPath(p.clone()));
+    h.run();
+
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+
+    h.state_mut().perform(Action::OpenHome);
+    h.run();
+
+    h.get_by_label("最近文件").click();
+    h.run();
+
+    // 切到栅格
+    h.get_by_label("栅格").click();
+    h.run();
+
+    // 点文件名验证路径
+    h.get_by_label("unknown-fields.xmind").click();
+    h.run();
+    assert_eq!(h.state().session().path(), Some(p.as_path()));
+
+    assert!(h.query_by_label("关闭列表").is_none());
+}

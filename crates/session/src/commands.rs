@@ -977,6 +977,19 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, _| Ok(json!({"paths": s.recent})),
     },
     CommandSpec {
+        id: "home.recent",
+        title: "最近文件列表，仅本窗口本次运行有效，无窗口时返回路径与栅格",
+        effect: Effect::View,
+        params: &[opt("grid", ParamKind::Bool, "栅格视图，默认列表")],
+        run: |s, args| {
+            let grid = args.get("grid").and_then(Value::as_bool).unwrap_or(false);
+            Ok(json!({
+                "paths": s.recent,
+                "grid": grid,
+            }))
+        },
+    },
+    CommandSpec {
         id: "file.openRecent",
         title: "最近打开文件列表（仅本窗口本次运行，最新优先，路径交 file.open 打开）",
         effect: Effect::Query,

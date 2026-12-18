@@ -3263,3 +3263,25 @@ fn test_open_home() {
     let err = run(&mut s, "file.openHome", json!({"extra": 1}));
     assert!(err.is_err());
 }
+
+#[test]
+fn test_home_recent() {
+    let p = fixture("unknown-fields.xmind");
+    let mut s = Session::open(&p).unwrap();
+
+    // 默认列表模式
+    let val = run(&mut s, "home.recent", json!({})).unwrap();
+    assert_eq!(val["paths"], json!([p]));
+    assert_eq!(val["grid"], json!(false));
+
+    // 栅格模式
+    let val = run(&mut s, "home.recent", json!({"grid": true})).unwrap();
+    assert_eq!(val["paths"], json!([p]));
+    assert_eq!(val["grid"], json!(true));
+
+    // 错误类型参数
+    assert!(run(&mut s, "home.recent", json!({"grid": 123})).is_err());
+
+    // 无脏数据
+    assert!(!s.is_dirty());
+}

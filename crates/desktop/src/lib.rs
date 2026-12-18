@@ -305,6 +305,7 @@ pub struct App {
     preview: Option<egui::ColorImage>,
     preview_texture: Option<egui::TextureHandle>,
     show_home: bool,
+    recent_grid: bool,
     show_recent: bool,
     show_windows: bool,
     show_preferences: bool,
@@ -381,6 +382,7 @@ impl App {
             preview: None,
             preview_texture: None,
             show_home: false,
+            recent_grid: false,
             show_recent: false,
             show_windows: false,
             show_preferences: false,
@@ -654,6 +656,12 @@ impl App {
             self.layout_stamp = None;
             self.center_root = true;
             self.view.pan = egui::Vec2::ZERO;
+            return Ok(result);
+        }
+        if id == "home.recent" {
+            let result = self.session.run(id, args)?;
+            self.show_recent = true;
+            self.recent_grid = result.get("grid").and_then(Value::as_bool).unwrap_or(false);
             return Ok(result);
         }
         if id == "file.openHome" {
@@ -1209,7 +1217,9 @@ impl App {
             Action::OpenHome => {
                 self.run("file.openHome", json!({}));
             }
-            Action::OpenRecent => self.show_recent = true,
+            Action::OpenRecent => {
+                self.run("home.recent", json!({}));
+            }
             Action::Open => self.guarded(Pending::Open(None)),
             Action::OpenPath(path) => self.guarded(Pending::Open(Some(path))),
             Action::Save => {
@@ -2893,15 +2903,46 @@ impl App {
             Err(_) => Vec::new(),
         };
         let response = egui::Modal::new(egui::Id::unique("recent")).show(ctx, |ui| {
+            ui.heading("最近文件");
+            ui.horizontal(|ui| {
+                if ui.selectable_label(!self.recent_grid, "列表").clicked() {
+                    self.run("home.recent", json!({"grid": false}));
+                }
+                if ui.selectable_label(self.recent_grid, "栅格").clicked() {
+                    self.run("home.recent", json!({"grid": true}));
+                }
+            });
+            ui.separator();
+
             egui::ScrollArea::vertical()
                 .max_height(350.0)
                 .show(ui, |ui| {
                     if paths.is_empty() {
                         ui.label("暂无最近文件");
-                    }
-                    for path in &paths {
-                        if ui.button(path).clicked() {
-                            selected = Some(path.clone());
+                    } else if self.recent_grid {
+                        egui::Grid::new("recent_grid").show(ui, |ui| {
+                            for (i, path) in paths.iter().enumerate() {
+                                let name = std::path::Path::new(path)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or(path);
+                                let resp = ui.push_id(path.as_str(), |ui| {
+                                    ui.add_sized([150.0, 56.0], egui::Button::new(name).truncate())
+                                        .on_hover_text(path)
+                                });
+                                if resp.inner.clicked() {
+                                    selected = Some(path.clone());
+                                }
+                                if i % 2 == 1 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                    } else {
+                        for path in &paths {
+                            if ui.button(path).clicked() {
+                                selected = Some(path.clone());
+                            }
                         }
                     }
                 });
