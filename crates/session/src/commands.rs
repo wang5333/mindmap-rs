@@ -1684,6 +1684,30 @@ static REGISTRY: &[CommandSpec] = &[
         run: boundary::edit_title,
     },
     CommandSpec {
+        id: "boundary.resize",
+        title: "调整外框覆盖的普通子主题范围，起止均包含在内",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "topic",
+                ParamKind::Topic,
+                "外框所在的主题 ID（外框记在父主题上）",
+            ),
+            req(
+                "boundary",
+                ParamKind::Text,
+                "外框 ID，boundary.add 的返回值",
+            ),
+            req("start", ParamKind::Index, "起点下标，从 0 开始"),
+            req(
+                "end",
+                ParamKind::Index,
+                "终点下标，不能小于起点或超出同级子主题范围",
+            ),
+        ],
+        run: boundary::resize,
+    },
+    CommandSpec {
         id: "rel.resetPoints",
         title: "移除联系的自定义控制点，恢复默认连线。仅支持已核实的 x、y 坐标",
         effect: Effect::Edit,
