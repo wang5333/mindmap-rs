@@ -24,7 +24,7 @@ mm：无界面的导图工具
       -c '<命令> [JSON]'   执行一条命令，可重复
       --stdin              从标准输入逐行读取命令（每行：命令 [JSON]）
       --out <路径>         全部成功后另存到这里
-      --save               全部成功后保存回原文件
+      --save               全部成功后保存所有有路径且有修改的标签页
       --overwrite          --out 的目标已存在时覆盖
       每条命令输出一行 JSON。任何一条失败就停止，不保存。
 
@@ -353,26 +353,46 @@ fn run(args: &[String]) -> Result<bool, String> {
         }
     }
 
-    let save = if let Some(path) = value(&options, "--out") {
-        Some((
-            "file.saveAs",
-            args_of(&[
-                ("path", json!(path)),
-                ("overwrite", json!(has(&options, "--overwrite"))),
-            ]),
-        ))
-    } else if has(&options, "--save") {
-        Some(("file.save", Args::new()))
-    } else {
-        None
-    };
-    if let Some((id, call)) = save {
+    if let Some(path) = value(&options, "--out") {
+        let id = "file.saveAs";
+        let call = args_of(&[
+            ("path", json!(path)),
+            ("overwrite", json!(has(&options, "--overwrite"))),
+        ]);
         match session.run(id, &call) {
             Ok(result) => emit(json!({ "ok": true, "command": id, "result": result }))?,
             Err(error) => {
                 emit(json!({
                     "ok": false,
                     "command": id,
+                    "error": { "code": error.code(), "message": error.to_string() },
+                }))?;
+                return Ok(false);
+            }
+        }
+    } else if has(&options, "--save") {
+        match session.save_dirty_tabs() {
+            Ok(saved) => {
+                let saved: Vec<Value> = saved
+                    .iter()
+                    .map(|tab| {
+                        json!({
+                            "index": tab.index,
+                            "path": tab.path.display().to_string(),
+                            "written": tab.written,
+                        })
+                    })
+                    .collect();
+                emit(json!({
+                    "ok": true,
+                    "command": "file.save",
+                    "result": { "saved": saved },
+                }))?;
+            }
+            Err(error) => {
+                emit(json!({
+                    "ok": false,
+                    "command": "file.save",
                     "error": { "code": error.code(), "message": error.to_string() },
                 }))?;
                 return Ok(false);
