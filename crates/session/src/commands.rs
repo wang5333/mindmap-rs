@@ -1027,6 +1027,25 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "file.legacyWarning",
+        title: "查询是否为旧版 XML 并返回兼容警告",
+        effect: Effect::Query,
+        params: &[],
+        run: |s, _args| {
+            if s.generation() == crate::Generation::LegacyXml {
+                Ok(json!({
+                    "legacy": true,
+                    "warning": "旧版 XML 文件只允许原样另存。转换为新版格式后，旧版 8 可能无法打开。"
+                }))
+            } else {
+                Ok(json!({
+                    "legacy": false,
+                    "warning": null
+                }))
+            }
+        },
+    },
+    CommandSpec {
         id: "file.openRecent",
         title: "最近打开文件列表（仅本窗口本次运行，最新优先，路径交 file.open 打开）",
         effect: Effect::Query,

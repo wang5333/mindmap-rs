@@ -3323,3 +3323,45 @@ fn test_home_search() {
     assert_eq!(s.path(), Some(q.as_path()));
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn legacy_warning_command() {
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/real");
+
+    // 旧版 XML 样本
+    let legacy_samples = [
+        "xmindparser-xmind8-pro-legacy.xmind",
+        "xmind-sdk-javascript-features-legacy.xmind",
+    ];
+    for name in &legacy_samples {
+        let p = corpus.join(name);
+        let mut s = Session::open(&p).unwrap();
+        let result = ok(&mut s, "file.legacyWarning", json!({}));
+        assert_eq!(result.get("legacy"), Some(&json!(true)));
+        let warning = result.get("warning").and_then(|v| v.as_str());
+        assert!(warning.is_some(), "旧版文件应返回警告文本");
+        assert!(warning.unwrap().contains("旧版 XML"));
+        assert!(!s.is_dirty(), "查询不应弄脏文档");
+        assert!(matches!(s.access(), Access::ReadOnly(_)));
+    }
+
+    // 同时有 json 和 xml 不算旧版
+    let p = corpus.join("xmindparser-zen-attachment-callout.xmind");
+    let mut s = Session::open(&p).unwrap();
+    let access = s.access().clone();
+    let result = ok(&mut s, "file.legacyWarning", json!({}));
+    assert_eq!(result.get("legacy"), Some(&json!(false)));
+    assert_eq!(result.get("warning"), Some(&json!(null)));
+    assert!(!s.is_dirty());
+    assert_eq!(*s.access(), access);
+}
+
+#[test]
+fn legacy_warning_encrypted_boundary() {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/sdk-swift-example1-encrypted.xmind");
+    let mut s = Session::open(&p).unwrap();
+    let v = ok(&mut s, "file.legacyWarning", json!({}));
+    assert!(matches!(s.access(), Access::ReadOnly(_)));
+    assert_eq!(v, json!({"legacy":false,"warning":null}));
+}

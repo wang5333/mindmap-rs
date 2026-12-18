@@ -4898,3 +4898,26 @@ fn test_home_search_recent_switch() {
     h.get_by_label(p.to_str().unwrap());
     assert!(h.query_by_label("清除搜索").is_none());
 }
+
+#[test]
+fn desktop_legacy_warning_banner() {
+    let mut h = harness();
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmindparser-xmind8-pro-legacy.xmind");
+    let full_warning = "旧版 XML 文件只允许原样另存。转换为新版格式后，旧版 8 可能无法打开。";
+
+    // 打开旧版文件，横幅应显示完整警告
+    h.state_mut().perform(Action::OpenPath(sample));
+    h.run();
+    h.get_by_label(full_warning);
+
+    // 新建标签页后，当前标签无旧版文件，警告消失
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    assert!(h.query_by_label(full_warning).is_none());
+
+    // 切回前一标签，警告恢复
+    h.state_mut().perform(Action::PrevTab);
+    h.run();
+    h.get_by_label(full_warning);
+}

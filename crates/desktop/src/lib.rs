@@ -2047,10 +2047,13 @@ impl App {
         if let Access::ReadOnly(reason) = self.session.access() {
             let reason = reason.clone();
             egui::Panel::top("readonly").show(ui, |ui| {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("只读：{reason}。可以查看和另存，不能修改。"),
-                );
+                let message = self
+                    .session
+                    .run("file.legacyWarning", &Args::new())
+                    .ok()
+                    .and_then(|v| v["warning"].as_str().map(String::from))
+                    .unwrap_or_else(|| format!("只读：{reason}。可以查看和另存，不能修改。"));
+                ui.colored_label(ui.visuals().warn_fg_color, message);
             });
         }
         if self.session.view().sheet_bar || self.session.view().status_bar {
