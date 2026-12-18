@@ -150,6 +150,17 @@ fn draw_node(
 ) {
     let rect = node.rect;
     let style = &node.style;
+    // task.highlight 突出光圈：画在形状之下，外圈 3px 露出来，不遮盖文字。
+    if node.highlighted {
+        let _ = write!(
+            out,
+            r##"<rect class="task-highlight" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="6" fill="#f59e0b" fill-opacity="0.25" stroke="#f59e0b" stroke-width="2.5"/>"##,
+            rect.x - 4.0,
+            rect.y - 4.0,
+            rect.w + 8.0,
+            rect.h + 8.0
+        );
+    }
     let fill = style.fill.map_or("none".to_string(), |c| c.to_hex());
     let stroke = match style.border_color {
         Some(color) if style.border_width > 0.0 => color.to_hex(),
@@ -264,9 +275,14 @@ fn draw_node(
     }
     // 排在前面的标记画在上层，所以倒着画。
     for marker in node.markers.iter().rev() {
+        let class = match marker.id.as_str() {
+            "mm-note" => " class=\"note-icon\"",
+            "mm-task-cancelled" => " class=\"task-cancelled-icon\"",
+            _ => "",
+        };
         let _ = write!(
             out,
-            r#"<g transform="translate({:.1} {:.1}) scale({:.2})">"#,
+            r#"<g{class} transform="translate({:.1} {:.1}) scale({:.2})">"#,
             rect.x + marker.x,
             rect.y + marker.y,
             marker.size
@@ -275,6 +291,53 @@ fn draw_node(
             draw_prim(out, &prim);
         }
         out.push_str("</g>");
+    }
+
+    // 「块」模式笔记卡片：矩形卡片 + 折行文本（真实几何来自布局层）。
+    if let Some(note) = &node.note {
+        let at = node.absolute(note.rect);
+        let _ = write!(
+            out,
+            r##"<rect class="note-card" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="3" fill="#fffbe8" stroke="#d9c97e" stroke-width="0.8"/>"##,
+            at.x, at.y, at.w, at.h
+        );
+        let note_font = node.font_size * 0.78;
+        for (i, line) in note.lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let baseline = rect.y + note.text_y + note.line_height * (i as f32 + 0.75);
+            let _ = write!(
+                out,
+                r##"<text class="note-text" x="{:.1}" y="{:.1}" font-size="{note_font:.1}" fill="#5c5644">{}</text>"##,
+                rect.x + note.text_x,
+                baseline,
+                escape(line)
+            );
+        }
+    }
+
+    // 主题内任务信息行（task.displayInTopic）。
+    if let Some(task) = &node.task {
+        let at = node.absolute(task.rect);
+        let color = match task.status.as_deref() {
+            Some("done") => "#16a34a",
+            Some("cancelled") => "#8a8f98",
+            _ => "#475569",
+        };
+        let deco = if task.status.as_deref() == Some("cancelled") {
+            r#" text-decoration="line-through""#
+        } else {
+            ""
+        };
+        let task_font = node.font_size * 0.72;
+        let _ = write!(
+            out,
+            r##"<text class="task-row" x="{:.1}" y="{:.1}" font-size="{task_font:.1}" fill="{color}"{deco}>{}</text>"##,
+            at.x,
+            at.y + task_font,
+            escape(&task.text)
+        );
     }
 
     if node.hidden > 0 {

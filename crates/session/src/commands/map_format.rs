@@ -510,3 +510,29 @@ pub(super) fn map_show_boundary_title(
     };
     Ok(json!({ "sheetIndex": sheet_idx, "enabled": enabled, "changed": changed }))
 }
+
+// ==================== 兼容引用（P1 迁移期） ====================
+// task.displayInTopic / task.globalSettings / task.workingDays 的注册已由
+// task_ext 模块的原版字段实现接管；以下包装保留原实现为 crate 公共引用，
+// 供审计与迁移比对使用，行为与接管前完全一致。
+
+/// 兼容引用：`task.displayInTopic` 接管前的原实现（只写自定义扩展）。
+pub fn legacy_task_display_in_topic(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    task_display_in_topic(session, args)
+}
+
+/// 兼容引用：`task.globalSettings` 接管前的原实现（只写自定义扩展）。
+pub fn legacy_task_global_settings(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    task_global_settings(session, args)
+}
+
+/// 兼容引用：`task.workingDays` 接管前的原实现（无 ICS 导入导出）。
+pub fn legacy_task_working_days(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    task_working_days(session, args)
+}

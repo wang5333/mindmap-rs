@@ -135,7 +135,7 @@ pub(super) fn rel_line_follow_topic(
 
 /// 在画布上显示所有笔记：topicNotesDisplay 取 block；关闭回到缺省的 icon。
 /// 单个主题自己的 notesDisplay 不动（未经原版确认）。
-pub(super) fn notes_display_all(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+pub fn notes_display_all(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     sheet_switch(session, args, "topicNotesDisplay", json!("block"))
 }
 

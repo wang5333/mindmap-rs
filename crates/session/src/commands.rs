@@ -12,6 +12,15 @@ pub(crate) mod clipboard;
 mod element_style;
 mod elements;
 pub use elements::marker_groups;
+// insert.note/note.edit/note.displayAll 已由 notes_ext 模块的富文本与批量实现接管注册；
+// elements/sheet_fields 中的原实现保留导出作为迁移期的兼容引用，避免误删。
+pub use elements::{edit_note as legacy_edit_note, insert_note as legacy_insert_note};
+pub use sheet_fields::notes_display_all as legacy_notes_display_all;
+// task.displayInTopic/globalSettings/workingDays 已由 task_ext 模块的原版字段实现接管注册；
+// map_format 中的接管前实现保留为兼容引用，供审计与迁移比对。
+pub use map_format::{
+    legacy_task_display_in_topic, legacy_task_global_settings, legacy_task_working_days,
+};
 mod export_edit_ext;
 mod fields;
 pub(crate) mod file_ops;
@@ -41,12 +50,15 @@ mod ai_ops_ext;
 mod cloud_ai_ext;
 mod cloud_ext;
 mod media_elements;
+mod notes_ext;
 mod prefs_ext;
 mod print_ext;
 mod share_ext;
 mod structure_ext;
 mod style;
 mod task;
+mod task_calc;
+mod task_ext;
 mod theme_ext;
 mod tools_ext;
 mod topic_edit;
@@ -2649,10 +2661,19 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[
             TOPIC,
-            req("text", ParamKind::Text, "笔记内容（纯文本，可含换行）"),
+            opt(
+                "text",
+                ParamKind::Text,
+                "笔记内容（纯文本，可含换行）；与 html 二选一",
+            ),
+            opt(
+                "html",
+                ParamKind::Text,
+                "富文本笔记 HTML；白名单净化后写入 realHTML 并同步抽取纯文本",
+            ),
             DISCARD_FORMAT,
         ],
-        run: elements::insert_note,
+        run: notes_ext::insert_note,
     },
     CommandSpec {
         id: "note.edit",
@@ -2661,6 +2682,11 @@ static REGISTRY: &[CommandSpec] = &[
         params: &[
             TOPIC,
             opt("text", ParamKind::Text, "新的笔记内容（纯文本）"),
+            opt(
+                "html",
+                ParamKind::Text,
+                "新的富文本笔记 HTML；白名单净化后写入 realHTML 并同步抽取纯文本",
+            ),
             opt("remove", ParamKind::Bool, "删除笔记"),
             opt(
                 "display",
@@ -2669,7 +2695,7 @@ static REGISTRY: &[CommandSpec] = &[
             ),
             DISCARD_FORMAT,
         ],
-        run: elements::edit_note,
+        run: notes_ext::edit_note,
     },
     CommandSpec {
         id: "edit.removeNote",
@@ -2746,12 +2772,26 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "insert.task",
-        title: "插入任务（写入 org.xmind.ui.task 扩展，默认 status=todo、progress=0.0）",
+        title: "插入任务（任务面板：主题关联、开始/截止、优先级、进度、负责人、创建者；start/due/duration 互补算，缺省时长 1 天）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
             opt("progress", ParamKind::Number, "初始进度百分比 0–100"),
             opt("priority", ParamKind::Index, "初始优先级 0–9"),
+            opt("start", ParamKind::Index, "开始时间戳（毫秒）"),
+            opt("due", ParamKind::Index, "截止时间戳（毫秒）"),
+            opt("duration", ParamKind::Index, "时长（毫秒），缺省 1 天"),
+            opt("creator", ParamKind::Text, "创建者名称"),
+            opt(
+                "assignees",
+                ParamKind::Json,
+                "负责人数组：字符串或对象 {name, role?, status?}",
+            ),
+            opt(
+                "panel",
+                ParamKind::Bool,
+                "true 时返回值附带子任务汇总进度 rollupProgress",
+            ),
         ],
         run: task::insert_task,
     },
@@ -2812,9 +2852,29 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[
             TOPIC,
-            opt("assignees", ParamKind::Json, "完整负责人字符串数组（替换）"),
-            opt("add", ParamKind::Text, "追加单个负责人"),
+            opt(
+                "assignees",
+                ParamKind::Json,
+                "完整负责人数组（替换）：字符串或对象 {name, role?, status?}",
+            ),
+            opt(
+                "add",
+                ParamKind::Text,
+                "追加单个负责人（可搭配 role/status 创建对象条目）",
+            ),
             opt("remove", ParamKind::Text, "移除单个负责人"),
+            opt(
+                "role",
+                ParamKind::Text,
+                "负责人职责，如 owner/assignee（搭配 add）",
+            ),
+            opt(
+                "status",
+                ParamKind::Text,
+                "协作邀请状态 invited/accepted/declined/completed（搭配 add）",
+            ),
+            opt("setStatus", ParamKind::Text, "邀请状态流转（需搭配 name）"),
+            opt("name", ParamKind::Text, "setStatus 的目标负责人"),
         ],
         run: task::task_assignee,
     },
@@ -2832,8 +2892,8 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "task.highlight",
-        title: "按完成状态突出画布上的任务或待办（done/todo/all）",
-        effect: Effect::Query,
+        title: "按完成状态突出画布上的任务或待办：匹配集合写入 org.xmind.ui.task.highlight 扩展，布局与导出输出高亮标记（取消是独立第三态，done/todo 不命中）",
+        effect: Effect::Edit,
         params: &[
             SHEET,
             opt(
@@ -2841,8 +2901,9 @@ static REGISTRY: &[CommandSpec] = &[
                 ParamKind::Text,
                 "done（已完成，默认）、todo（未完成）或 all",
             ),
+            opt("clear", ParamKind::Bool, "true 时清除画布上的任务高亮标记"),
         ],
-        run: task::task_highlight,
+        run: task_ext::task_highlight,
     },
     CommandSpec {
         id: "zone.create",
@@ -3917,10 +3978,10 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "task.displayInTopic",
-        title: "切换画布上是否在主题中显示任务信息",
+        title: "切换画布上是否在主题中显示任务信息（写原版 topicTasksDisplay，布局输出任务信息行）",
         effect: Effect::Edit,
         params: &[SHEET, ENABLED],
-        run: map_format::task_display_in_topic,
+        run: task_ext::task_display_in_topic,
     },
     CommandSpec {
         id: "task.globalSettings",
@@ -3932,7 +3993,7 @@ static REGISTRY: &[CommandSpec] = &[
             opt("hideCreator", ParamKind::Bool, "是否隐藏任务创建者"),
             opt("calendar", ParamKind::Text, "项目日历名称，空串清除"),
         ],
-        run: map_format::task_global_settings,
+        run: task_ext::task_global_settings,
     },
     CommandSpec {
         id: "task.workingDays",
@@ -3951,8 +4012,14 @@ static REGISTRY: &[CommandSpec] = &[
                 "例外规则对象数组 [{date, working, repeat?}]",
             ),
             opt("name", ParamKind::Text, "日历名称，空串清除"),
+            opt("importIcs", ParamKind::Text, "从 .ics 文件导入非工作日事件"),
+            opt(
+                "exportIcs",
+                ParamKind::Text,
+                "把非工作日例外保存为 .ics 文件",
+            ),
         ],
-        run: map_format::task_working_days,
+        run: task_ext::task_working_days,
     },
     CommandSpec {
         id: "map.watermark",
@@ -6135,7 +6202,7 @@ static REGISTRY: &[CommandSpec] = &[
         title: "显示画布上所有笔记",
         effect: Effect::Edit,
         params: &[SHEET, ENABLED],
-        run: sheet_fields::notes_display_all,
+        run: notes_ext::notes_display_all,
     },
     CommandSpec {
         id: "doc.stats",
