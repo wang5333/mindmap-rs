@@ -240,6 +240,9 @@ fn percent_decode(text: &str) -> String {
 
 /// 文件对话框。测试里换成不弹窗的实现。
 pub trait Dialogs {
+    fn reveal(&mut self, _path: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("无法显示文件位置"))
+    }
     fn open(&mut self) -> Option<PathBuf>;
     fn save(&mut self, suggested: &str, extension: &str) -> Option<PathBuf>;
 }
@@ -248,6 +251,39 @@ pub trait Dialogs {
 pub struct SystemDialogs;
 
 impl Dialogs for SystemDialogs {
+    fn reveal(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            let status = std::process::Command::new("/usr/bin/open")
+                .arg("-R")
+                .arg(path)
+                .status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("无法在访达中显示文件"))
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let root = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .ok_or_else(|| std::io::Error::other("无法确定系统目录"))?;
+            let parent = path.parent().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "路径无父目录")
+            })?;
+            std::process::Command::new(root.join("explorer.exe"))
+                .arg(parent)
+                .spawn()
+                .map(|_| ())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let _ = path;
+            Err(std::io::Error::other("当前系统不支持"))
+        }
+    }
     fn open(&mut self) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .add_filter("导图文件", &["xmind"])
@@ -658,6 +694,15 @@ impl App {
             self.layout_stamp = None;
             self.center_root = true;
             self.view.pan = egui::Vec2::ZERO;
+            return Ok(result);
+        }
+        if id == "home.openFolder" {
+            let result = self.session.run(id, args)?;
+            let path = result["path"]
+                .as_str()
+                .ok_or_else(|| mm_session::CommandError::BadArgs("返回缺少 path 字段".into()))?;
+            self.dialogs.reveal(std::path::Path::new(path))?;
+            self.show_recent = false;
             return Ok(result);
         }
         if id == "home.search" {
@@ -2990,13 +3035,23 @@ impl App {
                                     .file_name()
                                     .and_then(|n| n.to_str())
                                     .unwrap_or(path);
-                                let resp = ui.push_id(path.as_str(), |ui| {
-                                    ui.add_sized([150.0, 56.0], egui::Button::new(name).truncate())
-                                        .on_hover_text(path)
+                                ui.push_id(path.as_str(), |ui| {
+                                    ui.vertical(|ui| {
+                                        if ui
+                                            .add_sized(
+                                                [150.0, 56.0],
+                                                egui::Button::new(name).truncate(),
+                                            )
+                                            .on_hover_text(path)
+                                            .clicked()
+                                        {
+                                            selected = Some(path.clone());
+                                        }
+                                        if ui.button("显示位置").clicked() {
+                                            self.run("home.openFolder", json!({"path":path}));
+                                        }
+                                    });
                                 });
-                                if resp.inner.clicked() {
-                                    selected = Some(path.clone());
-                                }
                                 if i % 2 == 1 {
                                     ui.end_row();
                                 }
@@ -3004,9 +3059,21 @@ impl App {
                         });
                     } else {
                         for path in &paths {
-                            if ui.button(path).clicked() {
-                                selected = Some(path.clone());
-                            }
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_sized(
+                                        [330., 24.],
+                                        egui::Button::new(path.as_str()).truncate(),
+                                    )
+                                    .on_hover_text(path)
+                                    .clicked()
+                                {
+                                    selected = Some(path.clone());
+                                }
+                                if ui.button("显示位置").clicked() {
+                                    self.run("home.openFolder", json!({"path": path}));
+                                }
+                            });
                         }
                     }
                 });

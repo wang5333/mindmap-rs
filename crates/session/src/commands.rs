@@ -1046,6 +1046,37 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "home.openFolder",
+        title: "最近文件位置，无窗口时仅返回绝对 path 与 folder，桌面显示位置",
+        effect: Effect::View,
+        params: &[req("path", ParamKind::Path, "本窗口最近文件原路径")],
+        run: |s, args| {
+            let raw = text(args, "path").unwrap_or_default();
+            let matched = s
+                .recent
+                .iter()
+                .find(|r| r.as_str() == raw)
+                .ok_or_else(|| CommandError::BadArgs(format!("路径不在最近记录中，{raw}")))?;
+            let abs = std::path::absolute(matched)?;
+            if !abs.is_file() {
+                return Err(CommandError::BadArgs(format!(
+                    "不是文件，{}",
+                    abs.display()
+                )));
+            }
+            let folder = abs
+                .parent()
+                .ok_or_else(|| CommandError::BadArgs(format!("无父目录，{}", abs.display())))?;
+            let folder_str = folder.to_str().ok_or_else(|| {
+                CommandError::BadArgs(format!("父路径非 UTF-8，{}", folder.display()))
+            })?;
+            let absolute = abs
+                .to_str()
+                .ok_or_else(|| CommandError::BadArgs("文件路径无法显示".into()))?;
+            Ok(json!({"path": absolute, "folder": folder_str}))
+        },
+    },
+    CommandSpec {
         id: "file.openRecent",
         title: "最近打开文件列表（仅本窗口本次运行，最新优先，路径交 file.open 打开）",
         effect: Effect::Query,

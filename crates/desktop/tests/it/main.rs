@@ -4921,3 +4921,67 @@ fn desktop_legacy_warning_banner() {
     h.run();
     h.get_by_label(full_warning);
 }
+
+struct Reveal(std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>);
+
+impl Dialogs for Reveal {
+    fn reveal(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        self.0.lock().unwrap().push(path.to_path_buf());
+        Ok(())
+    }
+    fn open(&mut self) -> Option<PathBuf> {
+        None
+    }
+    fn save(&mut self, _: &str, _: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[test]
+fn test_desktop_reveal() {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut h = harness_with(App::new(
+        Session::open(&p).unwrap(),
+        Box::new(Reveal(log.clone())),
+    ));
+    h.state_mut().perform(Action::OpenRecent);
+    h.run();
+    h.get_by_label("显示位置").click();
+    h.run();
+    assert_eq!(*log.lock().unwrap(), vec![std::path::absolute(&p).unwrap()]);
+    assert_eq!(h.state().session().path(), Some(p.as_path()));
+}
+
+#[test]
+fn reveal_boundary_and_recent() {
+    let log = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    let mut h = harness_with(App::new(
+        Session::open(&p).unwrap(),
+        Box::new(Reveal(log.clone())),
+    ));
+    // 不在最近记录中的路径不能触发系统调用。
+    assert!(
+        h.state_mut()
+            .run_for_agent(
+                "home.openFolder",
+                serde_json::json!({"path":"../其他.xmind"})
+                    .as_object()
+                    .unwrap()
+            )
+            .is_err()
+    );
+    assert!(log.lock().unwrap().is_empty());
+    // 切换到栅格后仍使用完整路径。
+    h.state_mut().perform(Action::OpenRecent);
+    h.run();
+    h.get_by_label("栅格").click();
+    h.run();
+    h.get_by_label("显示位置").click();
+    h.run();
+    let expected = std::path::absolute(&p).unwrap();
+    assert_eq!(log.lock().unwrap().as_slice(), &[expected]);
+}

@@ -3365,3 +3365,26 @@ fn legacy_warning_encrypted_boundary() {
     assert!(matches!(s.access(), Access::ReadOnly(_)));
     assert_eq!(v, json!({"legacy":false,"warning":null}));
 }
+
+#[test]
+fn test_home_open_folder() {
+    let p = fixture("unknown-fields.xmind");
+    let mut s = Session::open(&p).unwrap();
+
+    // 正常路径：在最近记录中
+    let val = ok(&mut s, "home.openFolder", json!({"path": p}));
+    let abs = std::path::absolute(&p).unwrap();
+    assert_eq!(val["path"].as_str().unwrap(), abs.to_str().unwrap());
+    assert_eq!(
+        val["folder"].as_str().unwrap(),
+        abs.parent().unwrap().to_str().unwrap(),
+    );
+
+    // 不在最近记录
+    let p2 = fixture("plan-7-sheets.xmind");
+    assert!(run(&mut s, "home.openFolder", json!({"path": p2})).is_err());
+    ok(&mut s, "file.clearRecent", json!({}));
+    assert!(run(&mut s, "home.openFolder", json!({"path": p})).is_err());
+    assert_eq!(s.path(), Some(p.as_path()));
+    assert!(!s.is_dirty());
+}
