@@ -106,3 +106,19 @@
 ### 批次验证
 - `cargo test -p mm-session --test it --locked`：**537/537** 全部通过（含全部既有测试无回归）；
 - `cargo clippy -p mm-session -p mm-layout -p mm-export --all-targets --locked -- -D warnings`：0 错误。
+
+## 完善批（commit 101ad08e）：#228 取消标记渲染闭环
+
+- **改后补充**：取消态任务在布局中注入 `mm-task-cancelled` 伪标记（灰底白叉，自创 id），出现在主题标记队列中并随 SVG 导出 `class="task-cancelled-icon"`，让「取消」不依赖任务行文本也直接可见；未取消主题不带该标记（隔离性断言）。
+- **验证证据**：`p1_todo_cancel_is_independent_third_state` 增强断言（标记存在/隔离、SVG 画法 class、删除线文本装饰），最终全量 `cargo test -p mm-session --test it --locked` **537/537** 通过，layout+export 26/26，`cargo clippy --all-targets --locked -- -D warnings` 0 错误，`cargo fmt --all --check` 干净。
+- **合规自查**：新增非测试代码零 unwrap/expect/panic/#[allow]；循环检测与排期拓扑均为显式栈/队列迭代；零新第三方依赖、Cargo.lock 未动；map_format.rs 仅 append-only 追加兼容包装函数。
+
+## 设计决策与受限项汇总（如实汇报）
+
+1. `task.highlight` 由 `Effect::Query` 改为 `Effect::Edit`：原实现只返回集合不产生任何效果，违反真实性原则；改为把匹配集合写入原版扩展 `org.xmind.ui.task.highlight`（docs §13 有出处），可撤销、随文件往返、驱动布局/导出。既有测试 `task_highlight_filters_done_todo_and_all` 断言的返回值形态保持兼容，无修改通过。
+2. `status: "cancelled"` 字符串：corpus 无任何任务状态样本，docs §13.1 标注 unconfirmed；本实现沿用该值并在代码注释如实标注。
+3. 排期对齐语义（落点顺推工作日 00:00、due 为最后计入工作日当日结束时刻、时长按天粒度）：docs 未定义，为本软件语义，代码注释如实标注「未经原版确认」。
+4. 重排只向后推迟不向前收紧（约束满足时不动任务）——与常见项目管理软件一致；测试据此设计。
+5. rollup 汇总进度为直接子任务进度平均（docs「推断」），仅 `panel: true` 时返回，不回写父任务字段。
+6. 跨画布依赖：数据层允许写入（保留原样），排期联动仅在同画布内进行（布局器单画布架构决定），如实标注。
+7. 工作日输入编号：沿用旧版自定义 0–6（0=周日）以保持既有测试语义，内部统一存 ISO 1–7 对齐原版 defaultWorkingDays。
