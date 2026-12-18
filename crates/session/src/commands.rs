@@ -6,6 +6,7 @@
 
 mod advanced_style;
 pub(super) mod alignment;
+mod app_ext;
 mod boundary;
 pub(crate) mod clipboard;
 mod element_style;
@@ -5528,6 +5529,97 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::View,
         params: &[req("action", ParamKind::Text, "overwrite/keepCustom/ask")],
         run: prefs_ext::pref_theme_change_action,
+    },
+    CommandSpec {
+        id: "app.upgrade",
+        title: "打开或配置升级与购买窗口状态（free/pro/proPlus/team）",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("plan", ParamKind::Text, "free/pro/proPlus/team，默认 pro"),
+            opt(
+                "billing",
+                ParamKind::Text,
+                "monthly/yearly/lifetime，默认 yearly",
+            ),
+        ],
+        run: app_ext::app_upgrade,
+    },
+    CommandSpec {
+        id: "app.subscriptionInfo",
+        title: "查询当前订阅方案与权益信息",
+        effect: Effect::Query,
+        params: &[],
+        run: app_ext::app_subscription_info,
+    },
+    CommandSpec {
+        id: "app.licenseInfo",
+        title: "查询当前授权序列号与激活状态",
+        effect: Effect::Query,
+        params: &[],
+        run: app_ext::app_license_info,
+    },
+    CommandSpec {
+        id: "app.enterLicense",
+        title: "输入或移除授权序列号",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "key",
+                ParamKind::Text,
+                "授权序列号（至少 8 位字母数字或连字符）",
+            ),
+            opt(
+                "plan",
+                ParamKind::Text,
+                "授权方案：pro（默认）/proPlus/team",
+            ),
+            opt("holder", ParamKind::Text, "可选授权持有人"),
+            opt("remove", ParamKind::Bool, "true 移除当前授权"),
+        ],
+        run: app_ext::app_enter_license,
+    },
+    CommandSpec {
+        id: "app.checkForUpdates",
+        title: "检查应用更新并返回当前版本与更新通道状态",
+        effect: Effect::View,
+        params: &[opt("channel", ParamKind::Text, "stable（默认）或 beta")],
+        run: app_ext::app_check_for_updates,
+    },
+    CommandSpec {
+        id: "app.hide",
+        title: "隐藏当前应用窗口",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: app_ext::app_hide,
+    },
+    CommandSpec {
+        id: "app.hideOthers",
+        title: "隐藏其他应用窗口",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: app_ext::app_hide_others,
+    },
+    CommandSpec {
+        id: "app.showAll",
+        title: "显示全部窗口并取消隐藏与最小化状态",
+        effect: Effect::View,
+        params: &[],
+        run: app_ext::app_show_all,
+    },
+    CommandSpec {
+        id: "app.quitKeepWindows",
+        title: "退出并保留当前窗口以便下次启动恢复",
+        effect: Effect::View,
+        params: &[],
+        run: app_ext::app_quit_keep_windows,
+    },
+    CommandSpec {
+        id: "app.closeAllWindows",
+        title: "关闭所有打开的窗口与标签页，存在未保存修改时须确认",
+        effect: Effect::View,
+        params: &[DISCARD],
+        run: app_ext::app_close_all_windows,
     },
     CommandSpec {
         id: "style.rel.shape",

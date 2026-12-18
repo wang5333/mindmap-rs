@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 mod advanced_style;
 mod alignment;
+mod app_ext;
 mod boundary;
 mod clipboard;
 mod element_style;
