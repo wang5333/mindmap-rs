@@ -110,6 +110,106 @@ fn collect_gantt_rows(session: &Session, sheet_idx: usize) -> Vec<Value> {
     rows
 }
 
+/// 甘特视图模型：时间轴刻度、行、任务条几何与依赖连线 JSON。
+/// 几何与 `gantt.exportImage`/`gantt.exportPdf` 的渲染器共享 `resolve_gantt_scale`，
+/// 保证引擎回报的数据模型和导出画面完全一致。
+fn gantt_view_model(session: &Session, sheet_idx: usize) -> Value {
+    const TABLE_W: f64 = 340.0;
+    const ROW_H: f64 = 36.0;
+    const HEADER_H: f64 = 78.0;
+    let tasks = super::tools_ext::collect_gantt_tasks(session, sheet_idx);
+    let scale = mm_export::resolve_gantt_scale(&tasks);
+    let origin_ms = scale.min_day * 86_400_000;
+    let ms_to_x =
+        |ms: i64| -> f64 { TABLE_W + ((ms - origin_ms) as f64 / 86_400_000.0) * scale.day_px };
+
+    // 刻度：每个 tick 一天，给出日期与 x 坐标。
+    let mut ticks = Vec::new();
+    let mut day = scale.min_day;
+    while day <= scale.max_day {
+        let (y, m, d) = mm_export::gantt_civil_from_days(day);
+        ticks.push(json!({
+            "date": format!("{y:04}-{m:02}-{d:02}"),
+            "x": (TABLE_W + (day - scale.min_day) as f64 * scale.day_px * 10.0).round() / 10.0,
+        }));
+        day += scale.tick_step;
+    }
+
+    // 行与条：每任务一行，条的真实 x/宽按毫秒映射。
+    let mut bars = Vec::with_capacity(tasks.len());
+    let mut rows = Vec::with_capacity(tasks.len());
+    let mut bar_x: std::collections::HashMap<&str, (f64, f64, f64)> =
+        std::collections::HashMap::new();
+    for (i, (task, &(start_ms, due_ms))) in tasks.iter().zip(scale.resolved.iter()).enumerate() {
+        let row_y = HEADER_H + i as f64 * ROW_H;
+        let x1 = ms_to_x(start_ms).max(TABLE_W + 2.0);
+        let x2 = ms_to_x(due_ms).max(x1 + 10.0);
+        let mid_y = row_y + 9.0 + 9.0;
+        bar_x.insert(task.id.as_str(), (x1, x2, mid_y));
+        bars.push(json!({
+            "id": task.id,
+            "row": i,
+            "x": (x1 * 10.0).round() / 10.0,
+            "width": ((x2 - x1).max(10.0) * 10.0).round() / 10.0,
+            "startMs": start_ms,
+            "dueMs": due_ms,
+            "progress": task.progress,
+            "status": task.status,
+            "summary": task.summary,
+        }));
+        rows.push(json!({
+            "topic": task.id,
+            "title": task.title,
+            "depth": task.depth,
+            "row": i,
+            "y": (row_y * 10.0).round() / 10.0,
+        }));
+    }
+
+    // 依赖连线：前置任务条 → 后继任务条的端点几何（FS 端到起，SS 起到起等）。
+    let mut links = Vec::new();
+    for task in &tasks {
+        let Some(&(tx1, tx2, ty)) = bar_x.get(task.id.as_str()) else {
+            continue;
+        };
+        for (pred_id, dep_type) in &task.dependencies {
+            let Some(&(px1, px2, py)) = bar_x.get(pred_id.as_str()) else {
+                continue;
+            };
+            let (from_x, to_x) = match dep_type.as_str() {
+                "SS" => (px1, tx1),
+                "FF" => (px2, tx2),
+                "SF" => (px1, tx2),
+                _ => (px2, tx1), // FS 默认
+            };
+            links.push(json!({
+                "from": pred_id,
+                "to": task.id,
+                "type": dep_type,
+                "fromX": (from_x * 10.0).round() / 10.0,
+                "fromY": (py * 10.0).round() / 10.0,
+                "toX": (to_x * 10.0).round() / 10.0,
+                "toY": (ty * 10.0).round() / 10.0,
+            }));
+        }
+    }
+
+    json!({
+        "scale": {
+            "minDay": scale.min_day,
+            "maxDay": scale.max_day,
+            "dayPx": (scale.day_px * 100.0).round() / 100.0,
+            "tickStep": scale.tick_step,
+            "tableWidth": TABLE_W,
+            "rowHeight": ROW_H,
+        },
+        "ticks": ticks,
+        "rows": rows,
+        "bars": bars,
+        "dependencies": links,
+    })
+}
+
 fn apply_task_common_fields(
     map: &mut Map<String, Value>,
     args: &Args,
@@ -174,6 +274,7 @@ pub(super) fn open(session: &mut Session, args: &Args) -> Result<Value, CommandE
         "sheetIndex": sheet_idx,
         "columns": session.view.gantt_columns,
         "rows": rows,
+        "view": gantt_view_model(session, sheet_idx),
     }))
 }
 
@@ -325,10 +426,12 @@ pub(super) fn edit(session: &mut Session, args: &Args) -> Result<Value, CommandE
         )?;
     }
 
+    let sheet_idx = session.doc().sheet_of(key).unwrap_or(0);
     Ok(json!({
         "topic": id_of(session, key),
         "changed": changed,
         "task": Value::Object(map),
+        "view": gantt_view_model(session, sheet_idx),
     }))
 }
 
@@ -551,10 +654,12 @@ pub(super) fn edit_by_panel(session: &mut Session, args: &Args) -> Result<Value,
         )?;
     }
 
+    let sheet_idx = session.doc().sheet_of(key).unwrap_or(0);
     Ok(json!({
         "topic": id_of(session, key),
         "changed": changed,
         "task": Value::Object(map),
+        "view": gantt_view_model(session, sheet_idx),
     }))
 }
 

@@ -11,7 +11,9 @@ mod raster;
 mod video;
 pub use adorn::{Adornments, adorn_sheet};
 pub use bg_remove::{ImageInfo, decode_image_info, remove_image_background};
-pub use gantt::{GanttTask, render_gantt_svg};
+pub use gantt::{
+    GanttScale, GanttTask, gantt_civil_from_days, render_gantt_svg, resolve_gantt_scale,
+};
 pub use raster::{
     RasterFormat, RasterOptions, rasterize, rasterize_full, rasterize_zone, svg_to_raster,
 };

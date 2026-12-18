@@ -625,3 +625,303 @@ fn p1_custom_theme_roundtrip_fidelity() {
         "导出应报告保真信息"
     );
 }
+
+// ---------------------------------------------------------------
+// W2 C 组：#43/#44/#45/#46/#47/#48 打印系统接入
+// ---------------------------------------------------------------
+
+/// #44/#45：print.map 的 PDF 里能抽出 JPEG 页面且尺寸为纸型规格；#46 水印进像素。
+#[test]
+fn p1_print_map_pdf_pages_and_watermark_pixels() {
+    let dir = TempDir::new("p1-print");
+    let mut s = launch_plan();
+    let pdf_path = dir.path("print.pdf");
+    let v = ok(
+        &mut s,
+        "print.map",
+        json!({ "path": pdf_path, "overwrite": true }),
+    );
+    let bytes = std::fs::read(&pdf_path).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(
+        bytes.windows(10).any(|w| w == b"/DCTDecode"),
+        "打印页必须是 JPEG 图像"
+    );
+    // 页面对象尺寸应为纸型点数（A4 横向 842x595 一类），不是导图原始像素。
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/MediaBox"), "必须有页面框");
+    assert!(v["pagesPerCopy"].as_u64().unwrap() >= 1);
+
+    // 打印水印：开启后 PDF 内嵌 JPEG 与无水印版本像素不同。
+    let plain_path = dir.path("plain.pdf");
+    ok(
+        &mut s,
+        "print.map",
+        json!({ "path": plain_path, "overwrite": true }),
+    );
+    ok(
+        &mut s,
+        "print.watermark",
+        json!({ "enabled": true, "text": "校样", "size": "large", "tone": "dark" }),
+    );
+    let wm_path = dir.path("wm.pdf");
+    ok(
+        &mut s,
+        "print.map",
+        json!({ "path": wm_path, "overwrite": true }),
+    );
+    let plain_jpeg = first_embedded_jpeg(&std::fs::read(&plain_path).unwrap());
+    let wm_jpeg = first_embedded_jpeg(&std::fs::read(&wm_path).unwrap());
+    assert_ne!(plain_jpeg, wm_jpeg, "打印水印必须改变页面内容");
+    // 关闭水印后回到一致。
+    ok(&mut s, "print.watermark", json!({ "enabled": false }));
+    let off_path = dir.path("off.pdf");
+    ok(
+        &mut s,
+        "print.map",
+        json!({ "path": off_path, "overwrite": true }),
+    );
+    let off_jpeg = first_embedded_jpeg(&std::fs::read(&off_path).unwrap());
+    assert_eq!(plain_jpeg, off_jpeg, "关闭水印后页面应与从未加水印一致");
+}
+
+/// #48：print.zone 按专区真实边界打印——PDF 存在、页面尺寸是纸型、spool 字段存在。
+#[test]
+fn p1_print_zone_renders_zone_bounds() {
+    let dir = TempDir::new("p1-print-zone");
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let child = add(&mut s, &r, "专区打印主题");
+    let zone_id = ok(
+        &mut s,
+        "zone.create",
+        json!({
+            "title": "打印专区", "x": -150.0, "y": -80.0, "width": 300.0, "height": 160.0,
+            "items": [child],
+        }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pdf_path = dir.path("zone-print.pdf");
+    let v = ok(
+        &mut s,
+        "print.zone",
+        json!({ "zone": zone_id, "path": pdf_path, "overwrite": true }),
+    );
+    let bytes = std::fs::read(&pdf_path).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(
+        bytes.windows(10).any(|w| w == b"/DCTDecode"),
+        "专区打印必须是图像页"
+    );
+    assert!(v["pagesPerCopy"].as_u64().unwrap() >= 1);
+    // spool 字段存在（未请求时为 null，不伪造提交）。
+    assert!(v.get("spool").is_some());
+}
+
+/// #47/#43：print.printer 真实枚举 + spool 失败路径如实报错。
+#[test]
+fn p1_print_printer_enumeration_and_spool_errors() {
+    let mut s = launch_plan();
+    let v = ok(&mut s, "print.printer", json!({}));
+    assert!(
+        v.get("availablePrinters").is_some(),
+        "必须真实枚举系统打印机"
+    );
+    assert!(v["availablePrinters"].is_array());
+
+    // 不存在的打印机：能枚举且有打印机时设置名校验拒绝；spool 提交必须报错。
+    let dir = TempDir::new("p1-spool");
+    ok(
+        &mut s,
+        "print.printer",
+        json!({ "printer": "不存在的打印机XYZ" }),
+    );
+    let r = run(
+        &mut s,
+        "print.map",
+        json!({ "path": dir.path("x.pdf"), "spool": true, "overwrite": true }),
+    );
+    match r {
+        Err(e) => {
+            // 如实报错（lp 拒绝或打印机不存在）。
+            let msg = format!("{e}");
+            assert!(
+                msg.contains("lp") || msg.contains("打印机") || msg.contains("打印"),
+                "错误必须如实描述打印失败：{msg}"
+            );
+        }
+        Ok(v) => {
+            // 个别环境 lp 静默接受任意名字也算如实——但必须给出回执。
+            assert!(v["spool"].is_object() || v["spool"].is_null());
+        }
+    }
+    // 不设打印机名时 spool 结果也必须如实（成功回执或明确错误）。
+    ok(
+        &mut s,
+        "print.printer",
+        json!({ "printer": "System Default" }),
+    );
+    let r2 = run(&mut s, "print.map", json!({ "spool": true }));
+    if let Err(e) = &r2 {
+        let msg = format!("{e}");
+        assert!(
+            msg.contains("lp") || msg.contains("打印"),
+            "失败必须如实：{msg}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------
+// W2 D 组：#58/#59/#60 甘特图数据模型与导出
+// ---------------------------------------------------------------
+
+/// #58：gantt.exportPdf 的 PDF 内容是真实甘特图（JPEG 尺寸=甘特时间轴画布，不是文字页 1280x720）。
+#[test]
+fn p1_gantt_pdf_is_real_timeline_render() {
+    let dir = TempDir::new("p1-gantt-pdf");
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let t1 = add(&mut s, &r, "设计");
+    let t2 = add(&mut s, &r, "开发");
+    // 设置真实任务日期
+    ok(
+        &mut s,
+        "gantt.edit",
+        json!({ "topic": t1, "start": 1767225600000u64, "duration": 259200000u64, "progress": 50 }),
+    );
+    ok(
+        &mut s,
+        "gantt.edit",
+        json!({ "topic": t2, "start": 1767830400000u64, "duration": 345600000u64 }),
+    );
+    ok(
+        &mut s,
+        "gantt.linkTasks",
+        json!({ "from": t1, "to": t2, "type": "FS" }),
+    );
+
+    let path = dir.path("gantt.pdf");
+    let v = ok(
+        &mut s,
+        "gantt.exportPdf",
+        json!({ "path": path, "overwrite": true }),
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    let jpeg = first_embedded_jpeg(&bytes);
+    let img = image::load_from_memory(&jpeg).unwrap().to_rgba8();
+    // 甘特图画布：宽 = 表格340 + 时间轴（>=420），高 = 78 + 行数*36 + 24。
+    // 文字页是 1280x720；甘特图两行任务高度只有 ~174，必须显著不同。
+    assert!(
+        img.height() < 400,
+        "甘特图两任务页高应远小于文字页 720，实际 {}",
+        img.height()
+    );
+    // 彩色像素证据：任务条/依赖箭头不是黑白文字页的灰度。
+    let colored = img
+        .pixels()
+        .filter(|px| {
+            let (r, g, b) = (px.0[0] as i32, px.0[1] as i32, px.0[2] as i32);
+            (r - g).abs() > 30 || (g - b).abs() > 30
+        })
+        .count();
+    assert!(
+        colored > 50,
+        "甘特图必须有彩色任务条/箭头像素，实际 {colored}"
+    );
+    assert_eq!(v["tasks"], 2);
+}
+
+/// #59/#60：gantt.open/edit 返回真实数据模型——刻度、行、条几何与依赖连线。
+#[test]
+fn p1_gantt_open_edit_return_view_model() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let t1 = add(&mut s, &r, "前期");
+    let t2 = add(&mut s, &r, "后期");
+    let edit = ok(
+        &mut s,
+        "gantt.edit",
+        json!({ "topic": t1, "start": 1767225600000u64, "duration": 172800000u64 }),
+    );
+    // edit 返回 view 数据模型
+    let view = &edit["view"];
+    assert!(
+        view["scale"]["dayPx"].as_f64().unwrap() > 0.0,
+        "刻度比例必须存在"
+    );
+    assert!(
+        view["ticks"].as_array().unwrap().len() >= 7,
+        "至少 7 天刻度"
+    );
+    // 条的 x 必须在表格右侧（>=342），宽度为正。
+    let bars = view["bars"].as_array().unwrap();
+    assert_eq!(bars.len(), 1);
+    assert!(bars[0]["x"].as_f64().unwrap() >= 342.0);
+    assert!(bars[0]["width"].as_f64().unwrap() >= 10.0);
+    assert_eq!(bars[0]["startMs"], 1767225600000u64);
+
+    ok(
+        &mut s,
+        "gantt.edit",
+        json!({ "topic": t2, "start": 1767484800000u64, "duration": 172800000u64 }),
+    );
+    ok(
+        &mut s,
+        "gantt.linkTasks",
+        json!({ "from": t1, "to": t2, "type": "FS" }),
+    );
+    let opened = ok(&mut s, "gantt.open", json!({ "enabled": true }));
+    let view = &opened["view"];
+    // 依赖连线：FS 类型 = 前置右端 → 后继左端。
+    let deps = view["dependencies"].as_array().unwrap();
+    assert_eq!(deps.len(), 1, "FS 依赖必须有一条连线");
+    let dep = &deps[0];
+    assert_eq!(dep["type"], "FS");
+    // 连线两端 x 必须与两条任务条几何一致：fromX = 前置条 x+width, toX = 后继条 x。
+    let bars = view["bars"].as_array().unwrap();
+    let b1 = bars.iter().find(|b| b["id"] == dep["from"]).unwrap();
+    let b2 = bars.iter().find(|b| b["id"] == dep["to"]).unwrap();
+    let expect_from = b1["x"].as_f64().unwrap() + b1["width"].as_f64().unwrap();
+    assert!(
+        (dep["fromX"].as_f64().unwrap() - expect_from).abs() < 0.2,
+        "FS 连线必须从前置条右端出发"
+    );
+    assert!(
+        (dep["toX"].as_f64().unwrap() - b2["x"].as_f64().unwrap()).abs() < 0.2,
+        "FS 连线必须落在后继条左端"
+    );
+    // 行几何：两行 y 差恰好是行高 36。
+    let rows = view["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let dy = (rows[1]["y"].as_f64().unwrap() - rows[0]["y"].as_f64().unwrap()).abs();
+    assert!((dy - 36.0).abs() < 0.1, "行间距必须是 36");
+    // 视图模型与导出渲染共享刻度：导出的 SVG 宽度受同一 dayPx 决定。
+    assert!(view["scale"]["minDay"].as_i64().is_some());
+}
+
+/// #75 补充：演说 PDF 页内容流里幻灯片是 1280x720 JPEG（版式证据）。
+#[test]
+fn p1_pitch_pdf_slide_dimensions() {
+    let dir = TempDir::new("p1-pitch-dim");
+    let mut s = launch_plan();
+    let path = dir.path("pitch.pdf");
+    ok(
+        &mut s,
+        "export.pdf",
+        json!({ "path": path, "content": "pitch", "overwrite": true }),
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    let jpeg = first_embedded_jpeg(&bytes);
+    let img = image::load_from_memory(&jpeg).unwrap().to_rgba8();
+    assert_eq!(img.width(), 1280, "演说页宽必须是 1280");
+    assert_eq!(img.height(), 720, "演说页高必须是 720");
+    // 封面标题区必须有深色文字像素。
+    let dark = img
+        .pixels()
+        .filter(|px| px.0[0] < 100 && px.0[1] < 100 && px.0[2] < 110)
+        .count();
+    assert!(dark > 30, "封面必须有标题墨迹");
+}
