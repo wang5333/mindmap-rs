@@ -64,3 +64,14 @@ fn image_frame_from_toolbar() {
     assert_eq!(h.state().session().view().raster.margin, 16);
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn image_background_from_toolbar() {
+    let mut h = harness();
+    h.get_by_label("图片导出").click();
+    h.run();
+    h.get_by_label("白色背景").click();
+    h.run();
+    assert_eq!(h.state().session().view().raster.background, Some([255; 3]));
+    assert!(!h.state().session().is_dirty());
+}

@@ -1412,6 +1412,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::frame,
     },
     CommandSpec {
+        id: "export.image.background",
+        title: "设置当前文档图片导出的背景色",
+        effect: Effect::View,
+        params: &[req(
+            "background",
+            ParamKind::Text,
+            "使用 #RRGGBB 指定颜色或 auto 跟随画布，默认 auto",
+        )],
+        run: raster::background,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,

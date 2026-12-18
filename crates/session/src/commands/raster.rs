@@ -97,3 +97,17 @@ pub(super) fn frame(s: &mut Session, args: &Args) -> Result<Value, CommandError>
     s.view.raster.margin = margin;
     Ok(json!({ "frame":text(args,"frame"),"margin": margin }))
 }
+
+pub(super) fn background(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let bg = match text(args, "background") {
+        Some("auto") => None,
+        Some(hex) if hex.len() == 7 => {
+            let c = mm_style::Color::parse(hex)
+                .ok_or_else(|| CommandError::BadArgs(format!("非法颜色 {hex}")))?;
+            Some([c.r, c.g, c.b])
+        }
+        _ => return Err(CommandError::BadArgs("背景色请用 #RRGGBB 或 auto".into())),
+    };
+    s.view.raster.background = bg;
+    Ok(json!({"background": text(args,"background")}))
+}

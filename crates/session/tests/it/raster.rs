@@ -279,3 +279,48 @@ fn test_frame_margin() {
     let err = run(&mut s, "export.image.frame", json!({"frame": "huge"}));
     assert!(err.is_err());
 }
+
+#[test]
+fn test_export_image_background() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("bg");
+    let path = dir.path("a.png");
+
+    ok(
+        &mut s,
+        "export.image.background",
+        json!({"background": "#1234ab"}),
+    );
+    assert_eq!(s.view().raster.background, Some([0x12, 0x34, 0xab]));
+
+    ok(&mut s, "export.png", json!({"path": path}));
+    let corner = *image::open(&path).unwrap().to_rgba8().get_pixel(0, 0);
+    assert_eq!((corner[0], corner[1], corner[2]), (0x12, 0x34, 0xab));
+
+    // 非法颜色返回 BadArgs
+    let r = run(
+        &mut s,
+        "export.image.background",
+        json!({"background": "xyz"}),
+    );
+    assert!(r.is_err());
+
+    for invalid in ["#123", "#12345678", "#12345z", "#红色"] {
+        assert!(
+            run(
+                &mut s,
+                "export.image.background",
+                json!({"background":invalid})
+            )
+            .is_err()
+        );
+        assert_eq!(s.view().raster.background, Some([0x12, 0x34, 0xab]));
+    }
+    // auto 清空
+    ok(
+        &mut s,
+        "export.image.background",
+        json!({"background": "auto"}),
+    );
+    assert_eq!(s.view().raster.background, None);
+}

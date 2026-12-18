@@ -36,6 +36,28 @@ impl App {
                     }
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label("背景");
+                if ui
+                    .selectable_label(self.session.view().raster.background.is_none(), "跟随画布")
+                    .clicked()
+                {
+                    self.run("export.image.background", json!({"background": "auto"}));
+                }
+                if ui.button("白色背景").clicked() {
+                    self.run("export.image.background", json!({"background": "#ffffff"}));
+                }
+                let mut rgb = self
+                    .session
+                    .view()
+                    .raster
+                    .background
+                    .unwrap_or([255, 255, 255]);
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    self.run("export.image.background",
+            json!({"background": format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])}));
+                }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 for (label, action) in [
