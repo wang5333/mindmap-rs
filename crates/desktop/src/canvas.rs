@@ -814,13 +814,14 @@ impl App {
         let selected = self.selected_key();
         let editing = self.editing.as_ref().and_then(|edit| doc.find(&edit.topic));
 
-        painter.rect_filled(area, 0.0, color32(layout.background));
+        let zen = self.zen_colors();
+        painter.rect_filled(area, 0.0, zen.map_or(color32(layout.background), |p| p[0]));
         let to_pos = |p: (f32, f32)| point(p.0, p.1);
 
         for link in &layout.links {
             let stroke = Stroke::new(
                 (link.width * view.zoom).clamp(0.6, 12.0),
-                color32(link.color),
+                zen.map_or(color32(link.color), |p| p[3]),
             );
             match &link.shape {
                 mm_layout::Connector::Curve(points) => {
@@ -884,12 +885,15 @@ impl App {
                 painter
             };
             let style = &node.style;
-            let color = color32(style.line_color);
-            let fill = style.fill.map_or(Color32::TRANSPARENT, color32);
+            let color = zen.map_or(color32(style.line_color), |p| p[3]);
+            let fill = zen.map_or_else(
+                || style.fill.map_or(Color32::TRANSPARENT, color32),
+                |p| p[1],
+            );
             let border = match style.border_color {
                 Some(border) if style.border_width > 0.0 => Stroke::new(
                     (style.border_width * view.zoom).clamp(0.6, 12.0),
-                    color32(border),
+                    zen.map_or(color32(border), |p| p[3]),
                 ),
                 _ => Stroke::NONE,
             };
@@ -922,7 +926,7 @@ impl App {
                     );
                 }
             }
-            let text_color = color32(style.text_color);
+            let text_color = zen.map_or(color32(style.text_color), |p| p[2]);
 
             let font = node.font_size * view.zoom;
             if font >= 3.0
@@ -1071,7 +1075,10 @@ impl App {
             .desired_rows(1)
             .desired_width(width)
             .margin(Vec2::new(node.pad_x, node.pad_y) * view.zoom)
-            .text_color(color32(node.style.text_color))
+            .text_color(self.zen_colors().map_or_else(
+                || color32(node.style.text_color),
+                |_| ui.visuals().text_color(),
+            ))
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
             .lock_focus(true);
         let place = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));

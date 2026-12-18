@@ -2422,10 +2422,19 @@ impl App {
 
     /// 根据 session 外观设置同步 egui 主题
     fn apply_appearance(&self, ctx: &egui::Context) {
-        let pref = match self.session.appearance() {
-            "dark" => egui::ThemePreference::Dark,
-            "default" => egui::ThemePreference::Light,
-            _ => egui::ThemePreference::System,
+        let pref = match self
+            .session
+            .view()
+            .zen
+            .map(|_| self.session.view().zen_style)
+        {
+            Some("dark" | "black") => egui::ThemePreference::Dark,
+            Some("light" | "white") => egui::ThemePreference::Light,
+            _ => match self.session.appearance() {
+                "dark" => egui::ThemePreference::Dark,
+                "default" => egui::ThemePreference::Light,
+                _ => egui::ThemePreference::System,
+            },
         };
         let current = ctx.options(|o| o.theme_preference);
         if current != pref {

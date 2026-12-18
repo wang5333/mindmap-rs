@@ -5011,3 +5011,33 @@ fn zen_toggle_desktop() {
     // 选择恢复
     assert_eq!(h.state().selected(), sel_before.as_deref());
 }
+
+#[test]
+fn test_zen_appearance_desktop() {
+    let mut h = harness();
+    h.input_mut().system_theme = Some(egui::Theme::Light);
+    h.run();
+    assert_eq!(h.ctx.theme(), egui::Theme::Light);
+
+    // 通过 Action 进入专注模式
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+
+    // 点击外观菜单中的"极简黑"按钮
+    h.get_by_label("外观").click();
+    h.run();
+    h.get_by_label("极简黑").click();
+    h.run();
+
+    // 验证外观已切换为极简黑
+    assert_eq!(
+        h.state().session().view().zen_style,
+        "black",
+        "桌面端选择极简黑后 zen_style 应为 black"
+    );
+    assert_eq!(h.ctx.theme(), egui::Theme::Dark);
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+    assert_eq!(h.ctx.theme(), egui::Theme::Light);
+    assert!(!h.state().session().is_dirty());
+}

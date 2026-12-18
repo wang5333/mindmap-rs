@@ -1,4 +1,5 @@
 use super::{Action, App, egui};
+use serde_json::json;
 impl App {
     pub(super) fn zen_bar(&mut self, ui: &mut egui::Ui) {
         if self.session.view().zen.is_some() {
@@ -6,10 +7,70 @@ impl App {
                 if ui.button("退出专注").clicked() {
                     self.perform(Action::ToggleZen);
                 }
+                self.zen_appearance(ui);
                 if let Some(message) = &self.status {
                     ui.label(message);
                 }
             });
         }
+    }
+}
+
+fn colors(style: &str) -> Option<[egui::Color32; 4]> {
+    match style {
+        // 浅色：暖白背景、柔和蓝填充、深灰文字、中灰线条
+        "light" => Some([
+            egui::Color32::from_rgb(255, 252, 245), // 背景
+            egui::Color32::from_rgb(200, 225, 245), // 主题填充
+            egui::Color32::from_rgb(40, 40, 40),    // 文字
+            egui::Color32::from_rgb(115, 115, 115), // 线条
+        ]),
+        // 深色：深蓝黑背景、深青填充、浅灰文字、暗灰线条
+        "dark" => Some([
+            egui::Color32::from_rgb(18, 18, 30),    // 背景
+            egui::Color32::from_rgb(25, 67, 76),    // 主题填充
+            egui::Color32::from_rgb(210, 210, 210), // 文字
+            egui::Color32::from_rgb(132, 161, 175), // 线条
+        ]),
+        // 极简白：纯白背景、极淡灰填充、纯黑文字、浅灰线条
+        "white" => Some([
+            egui::Color32::from_rgb(255, 255, 255), // 背景
+            egui::Color32::from_rgb(230, 230, 230), // 主题填充
+            egui::Color32::from_rgb(0, 0, 0),       // 文字
+            egui::Color32::from_rgb(140, 140, 140), // 线条
+        ]),
+        // 极简黑：纯黑背景、暗灰填充、纯白文字、深灰线条
+        "black" => Some([
+            egui::Color32::from_rgb(0, 0, 0),       // 背景
+            egui::Color32::from_rgb(40, 40, 40),    // 主题填充
+            egui::Color32::from_rgb(255, 255, 255), // 文字
+            egui::Color32::from_rgb(140, 140, 140), // 线条
+        ]),
+        _ => None,
+    }
+}
+
+impl App {
+    fn zen_appearance(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("外观", |ui| {
+            let styles: &[(&str, &str)] = &[
+                ("original", "原始"),
+                ("light", "浅色"),
+                ("dark", "深色"),
+                ("white", "极简白"),
+                ("black", "极简黑"),
+            ];
+            for &(key, label) in styles {
+                let selected = self.session.view().zen_style == key;
+                if ui.selectable_label(selected, label).clicked() {
+                    self.run("zen.appearance", json!({"style": key}));
+                    ui.close();
+                }
+            }
+        });
+    }
+    pub(super) fn zen_colors(&self) -> Option<[egui::Color32; 4]> {
+        let v = self.session.view();
+        v.zen.and_then(|_| colors(v.zen_style))
     }
 }

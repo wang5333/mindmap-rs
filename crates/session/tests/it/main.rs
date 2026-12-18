@@ -3421,3 +3421,31 @@ fn zen_toggle_session() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn test_zen_appearance_session() {
+    let mut s = Session::blank();
+
+    // 未进入专注模式时调用应拒绝
+    let r = run(&mut s, "zen.appearance", json!({"style": "dark"}));
+    assert!(r.is_err(), "未进入专注模式时应返回错误");
+
+    // 进入专注模式
+    ok(&mut s, "zen.toggle", json!({}));
+    assert!(s.view().zen.is_some(), "toggle 后 zen 应为 Some");
+
+    // 非法风格应拒绝
+    let r = run(&mut s, "zen.appearance", json!({"style": "neon"}));
+    assert!(r.is_err(), "非法风格应返回错误");
+
+    // 逐一测试全部有效风格
+    for style in &["original", "light", "dark", "white", "black"] {
+        let v = ok(&mut s, "zen.appearance", json!({"style": style}));
+        assert_eq!(v["style"].as_str(), Some(*style));
+        assert_eq!(s.view().zen_style, *style);
+    }
+
+    // 操作后不应弄脏会话、不应产生撤销记录
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

@@ -840,6 +840,38 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "zen.appearance",
+        title: "专注外观",
+        effect: Effect::View,
+        params: &[ParamSpec {
+            name: "style",
+            kind: ParamKind::Text,
+            required: true,
+            doc: "专注模式外观风格：original / light / dark / white / black",
+        }],
+        run: |s, args| {
+            let style = match text(args, "style") {
+                Some(v) => v,
+                None => return Err(CommandError::BadArgs(String::from("缺少 style 参数"))),
+            };
+            let matched: &'static str = match style {
+                "original" => "original",
+                "light" => "light",
+                "dark" => "dark",
+                "white" => "white",
+                "black" => "black",
+                _ => return Err(CommandError::BadArgs(format!("未知外观风格: {}", style))),
+            };
+            match s.view.zen {
+                Some(_) => {
+                    s.view.zen_style = matched;
+                    Ok(json!({"style": matched}))
+                }
+                None => Err(CommandError::BadArgs(String::from("未进入专注模式"))),
+            }
+        },
+    },
+    CommandSpec {
         id: "view.fullScreen",
         title: "全屏视图：无窗口时仅记录目标状态",
         effect: Effect::View,
