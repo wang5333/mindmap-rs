@@ -19,7 +19,16 @@ use mm_model::Document;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Family {
     /// 分支分列左右。只用在中心主题上。
-    Map { unbalanced: bool, symmetric: bool },
+    /// `clockwise` 为真时前段分支在右侧从上往下、后段在左侧从下往上（右上→右下→左下→左上）；
+    /// 为假（逆时针）时镜像：前段在左、后段在右（左上→左下→右下→右上）。
+    /// 原版核心对逆时针没有单独分支，这里是按「顺时针的左右镜像」做的延伸实现，
+    /// 目的是让设置顺逆时针在画面上确实可区分；右侧主分支数（right-number）
+    /// 在两种方向下都表示「画面右侧的分支个数」。
+    Map {
+        unbalanced: bool,
+        symmetric: bool,
+        clockwise: bool,
+    },
     /// 子主题在右侧排成一列。
     Logic,
     /// 和逻辑图一样排，连线是一个大括号。
@@ -96,6 +105,7 @@ impl Family {
                 Family::Map {
                     unbalanced: true,
                     symmetric: true,
+                    clockwise: true,
                 },
                 false,
                 false,
@@ -171,9 +181,10 @@ fn parse(class: &str) -> Option<(Structure, Family, bool, bool)> {
 
 fn parse_basic(class: &str) -> Option<(Structure, Family, bool)> {
     let name = class.strip_prefix("org.xmind.ui.")?;
-    let balanced = Family::Map {
+    let balanced = |clockwise: bool| Family::Map {
         unbalanced: false,
         symmetric: false,
+        clockwise,
     };
     let tree = |up, aligned| Family::Tree {
         up,
@@ -181,18 +192,21 @@ fn parse_basic(class: &str) -> Option<(Structure, Family, bool)> {
         reverse: false,
     };
     Some(match name {
-        // 逆时针在原版的布局里没有单独的排法；floating 系列没有注册，按普通导图排。
-        "map"
-        | "map.clockwise"
-        | "map.anticlockwise"
-        | "map.floating"
-        | "map.floating.clockwise"
-        | "map.floating.anticlockwise" => (Structure::MindMap, balanced, false),
+        // 逆时针在原版核心里没有单独的排法；本软件把它实现为顺时针的左右镜像，
+        // 让两个方向在画面上确实不同（详见 Family::Map 的注释）。
+        // floating 系列原版核心没有注册，按普通导图排。
+        "map" | "map.clockwise" | "map.floating" | "map.floating.clockwise" => {
+            (Structure::MindMap, balanced(true), false)
+        }
+        "map.anticlockwise" | "map.floating.anticlockwise" => {
+            (Structure::MindMap, balanced(false), false)
+        }
         "map.unbalanced" => (
             Structure::MindMapUnbalanced,
             Family::Map {
                 unbalanced: true,
                 symmetric: false,
+                clockwise: true,
             },
             false,
         ),
@@ -201,6 +215,7 @@ fn parse_basic(class: &str) -> Option<(Structure, Family, bool)> {
             Family::Map {
                 unbalanced: true,
                 symmetric: true,
+                clockwise: true,
             },
             false,
         ),
@@ -616,6 +631,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     Family::Map {
                         unbalanced: false,
                         symmetric: false,
+                        clockwise: true,
                     },
                     false,
                     false,
@@ -675,6 +691,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
             Family::Map {
                 unbalanced,
                 symmetric,
+                clockwise,
             } => {
                 let heights: Vec<f32> = kids.iter().map(|&k| bounds[k].b - bounds[k].t).collect();
                 let fixed = if unbalanced {
@@ -686,17 +703,39 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     .topic(node.topic)
                     .map(|t| group_cuts(&t.extra, kids.len()))
                     .unwrap_or_else(|| vec![false; kids.len() + 1]);
+                // k 是前段分支的个数。顺时针时前段在右、后段在左；逆时针互为镜像，
+                // 平衡模式直接取两侧互换（前 n−k 个在左）。right-number（文件里的
+                // 右侧主分支数）在两种方向下都表示画面右侧的分支个数：逆时针时
+                // 右侧是后段，所以前段个数 = 总数 − right-number。
                 let k = if let Some(fixed) = fixed {
-                    (fixed..=kids.len())
+                    let m = (fixed..=kids.len())
                         .find(|&i| !cuts[i])
-                        .unwrap_or(fixed.min(kids.len()))
+                        .unwrap_or(fixed.min(kids.len()));
+                    if clockwise {
+                        m
+                    } else {
+                        kids.len().saturating_sub(m)
+                    }
                 } else {
-                    right_count(&heights, minor, &cuts)
+                    let balanced = right_count(&heights, minor, &cuts);
+                    if clockwise {
+                        balanced
+                    } else {
+                        kids.len() - balanced
+                    }
                 };
-                for (part, side, secondary) in [
-                    (&kids[..k], Side::Right, Side::Down),
-                    (&kids[k..], Side::Left, Side::Up),
-                ] {
+                let (first_side, second_side) = if clockwise {
+                    (Side::Right, Side::Left)
+                } else {
+                    (Side::Left, Side::Right)
+                };
+                // 绕向：右上→右下→左下→左上为顺时针。镜像后同侧分支的堆叠方向翻转。
+                for (part, side) in [(&kids[..k], first_side), (&kids[k..], second_side)] {
+                    let secondary = if (side == Side::Right) == clockwise {
+                        Side::Down
+                    } else {
+                        Side::Up
+                    };
                     let left = side == Side::Left;
                     let items: Vec<Kid> = part.iter().map(|&c| kid(c, left, flop[c])).collect();
                     let spots = column(
