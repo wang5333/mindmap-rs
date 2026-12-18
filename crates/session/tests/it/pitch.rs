@@ -130,3 +130,100 @@ fn test_pitch_session_navigation() {
     assert_eq!(r["index"], json!(7));
     assert_eq!(r["title"], json!("确认"));
 }
+
+#[test]
+fn test_session_pitch() {
+    let mut s = launch_plan();
+
+    // 未开始演说时 pitch.next 应报错
+    assert!(run(&mut s, "pitch.next", json!({})).is_err());
+    assert!(run(&mut s, "pitch.prev", json!({})).is_err());
+
+    // 启动演说
+    let v = ok(&mut s, "pitch.present", json!({}));
+    assert_eq!(v["index"], json!(0));
+    assert_eq!(v["title"], json!("发布会"));
+    assert_eq!(v["total"], json!(8));
+
+    // 先序下标 0→1→2→3→4→5→6→7
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], json!(1));
+    assert_eq!(v["title"], json!("内容"));
+
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], json!(2));
+    assert_eq!(v["title"], json!("讲稿"));
+
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], json!(3));
+    assert_eq!(v["title"], json!("第二版"));
+
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], json!(4));
+    assert_eq!(v["title"], json!("演示"));
+
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], json!(5));
+    assert_eq!(v["title"], json!("场地"));
+
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], json!(6));
+    assert_eq!(v["title"], json!("投影"));
+
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], json!(7));
+    assert_eq!(v["title"], json!("确认"));
+
+    // 回退两次：7→6→5
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(6));
+    assert_eq!(v["title"], json!("投影"));
+
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(5));
+    assert_eq!(v["title"], json!("场地"));
+
+    // 首页再退，saturating_sub 停留
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(4));
+
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(3));
+
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(2));
+
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(1));
+
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(0));
+    assert_eq!(v["title"], json!("发布会"));
+
+    // 首页再退仍停留
+    let v = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v["index"], json!(0));
+    assert_eq!(v["title"], json!("发布会"));
+}
+
+#[test]
+fn pitch_single_page_boundary() {
+    let mut s = Session::blank();
+    let start_topic = ok(&mut s, "pitch.presentWindowed", json!({}))["topic"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let v1 = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v1["topic"].as_str().unwrap_or_default(), start_topic);
+    assert_eq!(v1["index"].as_i64(), Some(0));
+    assert_eq!(v1["total"].as_i64(), Some(1));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+
+    let v2 = ok(&mut s, "pitch.prev", json!({}));
+    assert_eq!(v2["topic"].as_str().unwrap_or_default(), start_topic);
+    assert_eq!(v2["index"].as_i64(), Some(0));
+    assert_eq!(v2["total"].as_i64(), Some(1));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

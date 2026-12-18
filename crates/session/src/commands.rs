@@ -854,6 +854,21 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pitch.prev",
+        title: "演说后退一页，首页停留",
+        effect: Effect::View,
+        params: &[],
+        run: |s: &mut Session, _| {
+            let pitch = s
+                .view
+                .pitch
+                .as_mut()
+                .ok_or_else(|| CommandError::BadArgs("请先开始演说".into()))?;
+            pitch.index = pitch.index.saturating_sub(1);
+            Ok(pitch.status())
+        },
+    },
+    CommandSpec {
         id: "zen.toggle",
         title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
         effect: Effect::View,

@@ -70,3 +70,30 @@ fn test_pitch_desktop_navigation() {
     press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
     assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 3);
 }
+
+#[test]
+fn test_desktop_pitch() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+
+    // 启动演说，先序根/A/A1/B，下标 0
+    h.state_mut().perform(Action::PitchPresent);
+    h.run();
+
+    // 右键两次：0→1→2
+    press(&mut h, egui::Key::ArrowRight);
+    press(&mut h, egui::Key::ArrowRight);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 2);
+
+    // 左方向键一次（pitch.prev）：2→1
+    press(&mut h, egui::Key::ArrowLeft);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 1);
+
+    // ArrowUp 一次（pitch.prev）：1→0
+    press(&mut h, egui::Key::ArrowUp);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 0);
+
+    // ArrowLeft 一次（pitch.prev）：首页停留 0
+    press(&mut h, egui::Key::ArrowLeft);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 0);
+}

@@ -20,6 +20,7 @@ fn pitch_key(ctx: &egui::Context) -> Option<&'static str> {
                 (egui::Key::Space | egui::Key::ArrowRight | egui::Key::ArrowDown, false) => {
                     Some("pitch.next")
                 }
+                (egui::Key::ArrowLeft | egui::Key::ArrowUp, false) => Some("pitch.prev"),
                 _ => None,
             };
             action = action.or(command);
@@ -65,6 +66,9 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 if ui.button("下一步").clicked() {
                                     action = Some("pitch.next");
+                                }
+                                if ui.button("上一步").clicked() {
+                                    action = Some("pitch.prev");
                                 }
                                 end |= ui.button("退出演说").clicked();
                             });
