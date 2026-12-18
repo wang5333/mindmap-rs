@@ -43,25 +43,24 @@ fn ai_illustration_and_remove_background_with_undo_redo() {
 #[test]
 fn ai_credits_map_refine_and_reorganize() {
     let mut s = Session::blank();
+    // 审计依据：原版点数体系不适用于开放模型——本地余额不得自行增加；
+    // 未配置用量查询端点时如实报告未知，purchase/consume 一律明确拒绝。
     let st = ok(&mut s, "ai.credits", json!({}));
-    assert_eq!(st["balance"], 100);
-    let bought = ok(
-        &mut s,
-        "ai.credits",
-        json!({ "action": "purchase", "amount": 500 }),
-    );
-    assert_eq!(bought["balance"], 600);
-    let used = ok(
-        &mut s,
-        "ai.credits",
-        json!({ "action": "consume", "amount": 50 }),
-    );
-    assert_eq!(used["balance"], 550);
+    assert!(st["balance"].is_null(), "不得虚构本地余额");
+    assert_eq!(st["usageConfigured"], false);
     assert!(
         run(
             &mut s,
             "ai.credits",
-            json!({ "action": "consume", "amount": 9999 })
+            json!({ "action": "purchase", "amount": 500 })
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "ai.credits",
+            json!({ "action": "consume", "amount": 50 })
         )
         .is_err()
     );
@@ -71,7 +70,7 @@ fn ai_credits_map_refine_and_reorganize() {
     add(&mut s, &r, "Alpha");
     add(&mut s, &r, "Beta");
 
-    let ref_res = ok(&mut s, "ai.mapRefine", json!({}));
+    let ref_res = ok(&mut s, "ai.mapRefine", json!({ "strategy": "whitespace" }));
     assert_eq!(ref_res["refinedCount"], 1);
 
     let reorg = ok(
@@ -119,8 +118,23 @@ fn ai_thinking_mcp_cli_and_account_signin_signout() {
     assert_eq!(mcp["transport"], "sse");
     assert!(run(&mut s, "ai.mcp", json!({ "port": 80 })).is_err());
 
-    let cli = ok(&mut s, "ai.cli", json!({ "action": "install" }));
+    // 审计依据：安装动作只改布尔值是模拟；真实安装需要来源文件并真实复制验证。
+    assert!(run(&mut s, "ai.cli", json!({ "action": "install" })).is_err());
+    let dir = TempDir::new("legacy-cli");
+    let fake = dir.path("mm-src");
+    std::fs::write(&fake, "#!/bin/sh\necho 'mm mindmap tool'\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cli = ok(
+        &mut s,
+        "ai.cli",
+        json!({ "action": "install", "binaryPath": fake, "targetDir": dir.path("bin") }),
+    );
     assert_eq!(cli["installed"], true);
+    assert_eq!(cli["verified"], true);
     let cli_off = ok(&mut s, "ai.cli", json!({ "action": "uninstall" }));
     assert_eq!(cli_off["installed"], false);
 

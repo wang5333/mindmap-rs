@@ -1,28 +1,65 @@
 use super::*;
 
+/// 配置本地进程适配器：真实进程管线（cat 吞请求，printf 输出固定 JSON），
+/// 供需要真实模型结果的命令测试使用。
+fn configure_local_model(s: &mut Session, output_json: &str) {
+    let script = format!("cat >/dev/null; printf '%s' '{output_json}'");
+    ok(
+        s,
+        "ai.provider",
+        json!({
+            "action": "configure",
+            "protocol": "command",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "timeoutMs": 4000
+        }),
+    );
+}
+
 #[test]
 fn ai_agent_attachments_limit_and_ops() {
+    // 附件必须真实存在且可读：add 真实读取授权文件内容
+    let dir = TempDir::new("legacy-att");
     let mut s = Session::blank();
+    let mut first_id = String::new();
     for i in 1..=5 {
+        let path = dir.path(&format!("doc-{i}.md"));
+        std::fs::write(&path, format!("文档{i}正文")).unwrap();
         let res = ok(
             &mut s,
             "ai.agent.attachments",
-            json!({ "action": "add", "name": format!("doc-{i}.md") }),
+            json!({ "action": "add", "path": path, "name": format!("doc-{i}.md") }),
         );
         assert_eq!(res["count"], i);
+        if i == 1 {
+            first_id = res["attachment"]["id"].as_str().unwrap().to_string();
+        }
     }
+    // 不存在的文件明确拒绝
     assert!(
         run(
             &mut s,
             "ai.agent.attachments",
-            json!({ "action": "add", "name": "doc-6.md" })
+            json!({ "action": "add", "path": dir.path("missing.md") })
+        )
+        .is_err()
+    );
+    // 超上限明确拒绝
+    let extra = dir.path("doc-6.md");
+    std::fs::write(&extra, "x").unwrap();
+    assert!(
+        run(
+            &mut s,
+            "ai.agent.attachments",
+            json!({ "action": "add", "path": extra })
         )
         .is_err()
     );
     let rm = ok(
         &mut s,
         "ai.agent.attachments",
-        json!({ "action": "remove", "id": "att-1" }),
+        json!({ "action": "remove", "id": first_id }),
     );
     assert_eq!(rm["count"], 4);
     let clr = ok(&mut s, "ai.agent.attachments", json!({ "action": "clear" }));
@@ -57,19 +94,20 @@ fn ai_agent_sessions_and_connectors_and_review() {
     let conn = ok(
         &mut s,
         "ai.agent.connectors",
-        json!({ "connector": "notion", "enabled": true }),
+        json!({ "action": "configure", "connector": "notion", "enabled": true }),
     );
     assert_eq!(conn["enabled"], true);
     assert!(
         run(
             &mut s,
             "ai.agent.connectors",
-            json!({ "connector": "unknown" })
+            json!({ "action": "configure", "connector": "unknown" })
         )
         .is_err()
     );
 
     let r = root(&mut s, 0);
+    configure_local_model(&mut s, r#"{"items":["候选甲","候选乙"]}"#);
     ok(&mut s, "ai.growIdeas", json!({ "topic": r, "count": 2 }));
     let rev = ok(&mut s, "ai.agent.review", json!({ "action": "revert" }));
     assert_eq!(rev["undone"], true);
@@ -106,6 +144,7 @@ fn ai_agent_review_protects_manual_edits_and_tracks_transactions() {
             .len()
     };
     let r = root(&mut s, 0);
+    configure_local_model(&mut s, r#"{"items":["候选甲","候选乙"]}"#);
     ok(&mut s, "ai.growIdeas", json!({ "topic": r, "count": 2 }));
     assert_eq!(root_children_len(&s), 2);
 
@@ -195,6 +234,7 @@ fn ai_agent_review_protects_manual_edits_and_tracks_transactions() {
 #[test]
 fn ai_create_with_ai_and_undo_redo() {
     let mut s = Session::blank();
+    configure_local_model(&mut s, r#"{"items":["需求分析","架构设计","测试上线"]}"#);
     let before_sheets = s.doc().sheets().len();
     let res = ok(
         &mut s,
@@ -219,6 +259,7 @@ fn ai_create_with_ai_and_undo_redo() {
 #[test]
 fn ai_work_breakdown_grow_ideas_todo_explain_generate() {
     let mut s = Session::blank();
+    configure_local_model(&mut s, r#"{"items":["阶段甲","阶段乙","阶段丙"]}"#);
     let r = root(&mut s, 0);
 
     let wb = ok(
@@ -239,7 +280,7 @@ fn ai_work_breakdown_grow_ideas_todo_explain_generate() {
     let todos = ok(
         &mut s,
         "ai.todo",
-        json!({ "topic": first_id, "prompt": "写文档、跑测试", "count": 2 }),
+        json!({ "topic": first_id, "prompt": "写文档、跑测试", "count": 2, "confirm": true }),
     );
     assert_eq!(todos["createdCount"], 2);
     let todo_id = todos["todoIds"][0].as_str().unwrap().to_string();
@@ -247,12 +288,20 @@ fn ai_work_breakdown_grow_ideas_todo_explain_generate() {
     assert_eq!(exts[0]["provider"], "org.xmind.ui.task");
     assert_eq!(exts[0]["content"]["status"], "todo");
 
-    let exp = ok(
+    // 默认预览不落笔；确认后真实写入笔记
+    let preview = ok(
         &mut s,
         "ai.explain",
         json!({ "topic": first_id, "style": "eli5", "destination": "note" }),
     );
-    assert!(exp["explanation"].as_str().unwrap().contains("通俗解释"));
+    assert_eq!(preview["mode"], "preview");
+    assert!(field(&s, &first_id, "notes").is_none());
+    let exp = ok(
+        &mut s,
+        "ai.explain",
+        json!({ "topic": first_id, "style": "eli5", "destination": "note", "confirm": true }),
+    );
+    assert!(exp["explanation"].as_str().unwrap().contains("阶段"));
     assert!(field(&s, &first_id, "notes").is_some());
 
     let gen_note = ok(
@@ -260,11 +309,12 @@ fn ai_work_breakdown_grow_ideas_todo_explain_generate() {
         "ai.generateContent",
         json!({ "topic": r, "prompt": "核心亮点总结", "mode": "note" }),
     );
+    // 审计依据：内容必须是真实模型产出而非把提示语模板拼接回去
+    assert_eq!(gen_note["modelUsed"], true);
     assert!(
+        gen_note["content"].as_str().unwrap().contains("阶段甲"),
+        "内容须来自真实模型产出：{}",
         gen_note["content"]
-            .as_str()
-            .unwrap()
-            .contains("核心亮点总结")
     );
 
     ok(&mut s, "edit.undo", json!({}));

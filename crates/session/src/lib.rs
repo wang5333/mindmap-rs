@@ -472,6 +472,11 @@ impl Session {
         if spec.effect != Effect::Edit {
             return (spec.run)(self, args);
         }
+        // 智能体讨论模式（仅对话）在执行层硬拒绝一切 AI 发起的写入，
+        // 覆盖 `ai.*` 命令与外部 Agent 桥接（run_as_agent / agent_origin）两条路径。
+        if caller_origin == TxnOrigin::Ai || self.agent_origin || spec.id.starts_with("ai.") {
+            commands::cloud_ai_ext::reject_if_discussion_mode(self)?;
+        }
         if let Access::ReadOnly(reason) = self.package.access() {
             return Err(CommandError::ReadOnly(reason.clone()));
         }
