@@ -201,9 +201,26 @@ fn cloud_sync_status_and_ai_agent_modes() {
     let on = ok(&mut s, "cloud.syncStatus", json!({ "action": "reconnect" }));
     assert_eq!(on["online"], true);
 
+    // 审计依据：模板拼接冒充回答是模拟结果；未配置 provider 必须明确报错。
+    let err = run(&mut s, "ai.agent", json!({ "prompt": "总结当前结构" })).unwrap_err();
+    assert!(err.to_string().contains("ai.provider") || err.to_string().contains("提供方"));
+    // 配置真实进程适配器后对话真实往返
+    let script = "cat >/dev/null; printf '%s' '{\"text\":\"真实模型回答\"}'";
+    ok(
+        &mut s,
+        "ai.provider",
+        json!({
+            "action": "configure",
+            "protocol": "command",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "timeoutMs": 4000
+        }),
+    );
     let ag = ok(&mut s, "ai.agent", json!({ "prompt": "总结当前结构" }));
     assert_eq!(ag["open"], true);
-    assert!(ag["reply"].as_str().unwrap().contains("总结当前结构"));
+    assert_eq!(ag["reply"], "真实模型回答");
+    assert_eq!(ag["modelUsed"], true);
 
     let disc = ok(&mut s, "ai.agent.discussion", json!({ "enabled": true }));
     assert_eq!(disc["discussionMode"], true);
