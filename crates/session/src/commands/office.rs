@@ -97,15 +97,20 @@ fn export_powerpoint_with(
 ) -> Result<Value, CommandError> {
     let (path_str, path, overwrite) = destination(args, "pptx")?;
     let index = sheet(session, args)?;
-    let root = root_of(session, index)?;
-    let (bytes, stats) = mm_export::pptx(session.doc(), root).map_err(CommandError::BadArgs)?;
+    // 演说页序列：与 export.pdf content=pitch 同一套 pitch_pages（先序、每主题一页）。
+    let pages = mm_export::pitch_pages(session.doc(), index);
+    if pages.is_empty() {
+        return Err(CommandError::BadArgs("没有可导出的演说页面".into()));
+    }
+    let (layout, _) = super::export_helpers::layout_with_adornments(session, index)?;
+    let bytes = mm_export::pptx_pitch(&pages, &layout.background.to_hex())
+        .map_err(CommandError::BadArgs)?;
     before_write();
     write_export(path, &bytes, overwrite)?;
     Ok(json!({
         "path": path_str,
-        "topics": stats.topics,
-        "skippedTopics": stats.skipped_topics,
-        "skippedRichNotes": stats.skipped_rich_notes,
+        "slides": pages.len(),
+        "topics": pages.len(),
         "unconfirmed": OFFICE_NOTE,
     }))
 }

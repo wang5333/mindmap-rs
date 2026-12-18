@@ -118,8 +118,7 @@ fn map_page(
     scale: u32,
     background: bool,
 ) -> Result<PdfImagePage, CommandError> {
-    let layout = layout_sheet(session.doc(), index, &EstimateMeasurer, &Metrics::default())
-        .ok_or_else(|| CommandError::BadArgs("无法计算布局".into()))?;
+    let (layout, adornments) = super::export_helpers::layout_with_adornments(session, index)?;
     let image =
         |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
     let mut options = RasterOptions {
@@ -129,13 +128,16 @@ fn map_page(
     if !background {
         options.background = Some([255, 255, 255]);
     }
-    let (jpeg, width, height, _) = mm_export::rasterize(
+    let overlays = super::export_helpers::export_overlays(session, index, false);
+    let (jpeg, width, height, _) = mm_export::rasterize_full(
         &options,
         None,
         RasterFormat::Jpeg,
         session.doc(),
         &layout,
         &image,
+        Some(&adornments),
+        &overlays,
     )
     .map_err(CommandError::BadArgs)?;
     Ok(PdfImagePage {
@@ -169,27 +171,35 @@ fn outline_page(session: &Session, index: usize) -> Result<PdfImagePage, Command
     text_image_page(&title, &lines).map_err(CommandError::BadArgs)
 }
 
-/// 演说内容的页面：和演说模式一样，每个普通子主题算一页，按先序遍历。
+/// 演说版式页面：先序遍历、每主题一页，套用统一幻灯片版式（标题/面包屑/列表/缩略图）。
+/// 与 `export.powerpoint` 共用 `mm_export::pitch_pages` 序列。
 fn pitch_pages(session: &Session, index: usize) -> Result<Vec<PdfImagePage>, CommandError> {
-    let doc = session.doc();
-    let sheet = doc
-        .sheets()
-        .get(index)
-        .ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))?;
-    let mut pages = Vec::new();
-    let mut stack = vec![sheet.root];
-    while let Some(key) = stack.pop() {
-        let Some(t) = doc.topic(key) else { continue };
-        let bullets: Vec<(usize, String)> = t
-            .children()
-            .iter()
-            .filter_map(|&k| doc.topic(k))
-            .map(|c| (0, c.title_str().to_string()))
-            .collect();
-        pages.push(text_image_page(t.title_str(), &bullets).map_err(CommandError::BadArgs)?);
-        for &child in t.children().iter().rev() {
-            stack.push(child);
-        }
+    let slides = mm_export::pitch_pages(session.doc(), index);
+    if slides.is_empty() {
+        return Err(CommandError::BadArgs("找不到这张画布".into()));
+    }
+    // 导图缩略：全图 SVG（含附加物），缩放后嵌进幻灯片右侧。
+    let (layout, adornments) = super::export_helpers::layout_with_adornments(session, index)?;
+    let image =
+        |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
+    let thumb = mm_export::svg_full(
+        session.doc(),
+        &layout,
+        &image,
+        Some(&adornments),
+        &mm_export::Overlays::default(),
+    );
+    let background = layout.background.to_hex();
+    let mut pages = Vec::with_capacity(slides.len());
+    for slide in &slides {
+        let svg = mm_export::pitch_page_svg(slide, &background, Some(&thumb));
+        let (jpeg, width, height) =
+            mm_export::svg_to_raster(&svg, RasterFormat::Jpeg).map_err(CommandError::BadArgs)?;
+        pages.push(PdfImagePage {
+            jpeg,
+            width,
+            height,
+        });
     }
     Ok(pages)
 }

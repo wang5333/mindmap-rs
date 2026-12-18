@@ -1,11 +1,62 @@
 use super::*;
 use mm_export::RasterFormat;
+use std::path::PathBuf;
 pub(super) fn export_png(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     export(session, args, RasterFormat::Png)
 }
 pub(super) fn export_jpeg(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     export(session, args, RasterFormat::Jpeg)
 }
+
+/// 一张画布的渲染结果（含附加物与叠加层）。
+fn render_one(
+    session: &Session,
+    sheet_idx: usize,
+    branch: Option<TopicKey>,
+    format: RasterFormat,
+) -> Result<
+    (
+        Vec<u8>,
+        u32,
+        u32,
+        usize,
+        mm_export::Adornments,
+        mm_layout::SheetLayout,
+    ),
+    CommandError,
+> {
+    let (layout, adornments) = match branch {
+        Some(key) => export_helpers::branch_layout_adornments(session, sheet_idx, key)?,
+        None => export_helpers::layout_with_adornments(session, sheet_idx)?,
+    };
+    let image =
+        |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
+    let stamp = export_date(session.view().raster.date)?;
+    let overlays = export_helpers::export_overlays(session, sheet_idx, true);
+    let (bytes, width, height, skipped) = mm_export::rasterize_full(
+        &session.view().raster,
+        stamp.as_deref(),
+        format,
+        session.doc(),
+        &layout,
+        &image,
+        Some(&adornments),
+        &overlays,
+    )
+    .map_err(CommandError::BadArgs)?;
+    Ok((bytes, width, height, skipped, adornments, layout))
+}
+
+/// 多画布导出时的文件名：`<stem>-<序号>.<ext>`。只有一个文件时仍用原名。
+fn sheet_path(path: &Path, idx: usize, count: usize) -> PathBuf {
+    if count <= 1 {
+        return path.to_path_buf();
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sheet");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
+    path.with_file_name(format!("{stem}-{}.{ext}", idx + 1))
+}
+
 fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Value, CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
@@ -23,52 +74,113 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
         return Err(CommandError::BadArgs("不能用图片覆盖当前文件".into()));
     }
     let index = sheet(session, args)?;
-    let layout = layout_sheet(session.doc(), index, &EstimateMeasurer, &Metrics::default())
-        .ok_or_else(|| CommandError::BadArgs("无法计算布局".into()))?;
-
-    let image =
-        |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
-
-    let stamp = export_date(session.view().raster.date)?;
-    let (bytes, width, height, skipped) = mm_export::rasterize(
-        &session.view().raster,
-        stamp.as_deref(),
-        format,
-        session.doc(),
-        &layout,
-        &image,
-    )
-    .map_err(CommandError::BadArgs)?;
-
-    if overwrite {
-        store::write_atomic(path, &bytes)?;
-    } else {
-        // 「不覆盖」由写入本身原子地保证：先 exists 再写有竞态，另一个进程可能在
-        // 检查通过之后、写入之前创建同名文件。write_new 用临时文件加硬链接落盘，
-        // 目标已存在（含并发创建）时返回 AlreadyExists，绝不替换。
-        match store::write_new(path, &bytes) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+    let content = export_helpers::image_content_mode(session);
+    let branch = match content.as_str() {
+        "branch" => {
+            // branch 范围：优先显式 topic 参数，其次会话当前分支，最后整张画布。
+            match topic(session, args, "topic")? {
+                Some(key) => Some(key),
+                None => session.branch_root(index),
+            }
+        }
+        _ => {
+            if topic(session, args, "topic")?.is_some() {
                 return Err(CommandError::BadArgs(
-                    "文件已存在，需要 overwrite=true".into(),
+                    "topic 参数只在 export.image.content 为 branch 时生效".into(),
                 ));
             }
-            Err(e) => return Err(e.into()),
+            None
         }
-    }
+    };
 
-    let (skipped_rel, skipped_rel_titles) = skipped_relationships(session, index);
+    let targets: Vec<usize> = if content == "allSheets" {
+        (0..session.doc().sheets().len()).collect()
+    } else {
+        vec![index]
+    };
+
+    let write_bytes = |target: &Path, bytes: &[u8]| -> Result<(), CommandError> {
+        if overwrite {
+            store::write_atomic(target, bytes)?;
+        } else {
+            // 「不覆盖」由写入本身原子地保证：先 exists 再写有竞态，另一个进程可能在
+            // 检查通过之后、写入之前创建同名文件。write_new 用临时文件加硬链接落盘，
+            // 目标已存在（含并发创建）时返回 AlreadyExists，绝不替换。
+            match store::write_new(target, bytes) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Err(CommandError::BadArgs(
+                        "文件已存在，需要 overwrite=true".into(),
+                    ));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    };
+
+    let stamp = export_date(session.view().raster.date)?;
+    let mut files = Vec::new();
+    let mut first: Option<(
+        u32,
+        u32,
+        usize,
+        mm_export::Adornments,
+        mm_layout::SheetLayout,
+    )> = None;
+    for (n, &sheet_idx) in targets.iter().enumerate() {
+        let (bytes, width, height, skipped, adornments, layout) =
+            render_one(session, sheet_idx, branch, format)?;
+        let target = sheet_path(path, n, targets.len());
+        if target == path
+            && let Some(source) = session.path()
+            && target.try_exists()?
+            && source.canonicalize()? == target.canonicalize()?
+        {
+            return Err(CommandError::BadArgs("不能用图片覆盖当前文件".into()));
+        }
+        write_bytes(&target, &bytes)?;
+        if n == 0 {
+            first = Some((width, height, skipped, adornments.clone(), layout.clone()));
+        }
+        files.push(json!({
+            "path": target.display().to_string(),
+            "sheetIndex": sheet_idx,
+            "width": width,
+            "height": height,
+            "topics": layout.nodes.len(),
+            "renderedRelationships": adornments.rendered_relationships,
+        }));
+    }
+    let (width, height, skipped, adornments, layout) =
+        first.ok_or_else(|| CommandError::BadArgs("没有可导出的画布".into()))?;
+    // 一致性自检：文件里的关系线总数必须等于画出+跳过的条数。
+    let (total_rel, _) = skipped_relationships(session, index);
+    debug_assert_eq!(
+        total_rel,
+        adornments.rendered_relationships + adornments.skipped_relationships,
+        "关系线统计必须守恒"
+    );
     Ok(json!({
-        "path": path_str,"date":stamp,
+        "path": if targets.len() > 1 { Value::Null } else { json!(path_str) },
+        "files": files,
+        "content": content,
+        "branch": branch.map(|k| id_of(session, k)),
+        "date": stamp,
         "topics": layout.nodes.len(),
         "width": width,
         "skippedImages": skipped,
         "height": height,
         "unsupportedStructure": layout.unsupported_structure,
         "skippedTopics": layout.skipped_aux,
-        // 图片导出还没有实现联系线渲染：条数与带标题的条数如实报告。
-        "skippedRelationships": skipped_rel,
-        "skippedRelationshipTitles": skipped_rel_titles,
+        "renderedRelationships": adornments.rendered_relationships,
+        "renderedRelationshipTitles": adornments.rendered_relationship_titles,
+        "skippedRelationships": adornments.skipped_relationships,
+        "skippedRelationshipTitles": adornments.skipped_relationship_titles,
+        "skippedSummaries": adornments.skipped_summaries,
+        "skippedCallouts": adornments.skipped_callouts,
+        "skippedBoundaries": adornments.skipped_boundaries,
+        "watermarkNote": export_helpers::watermark_image_unsupported(session, index),
     }))
 }
 
