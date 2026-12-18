@@ -10,12 +10,14 @@ mod markdown;
 mod office;
 mod opml;
 mod pdf;
+mod textbundle;
 mod tree;
 
 pub use markdown::markdown;
 pub use office::{docx, pptx, xlsx};
 pub use opml::opml;
 pub use pdf::{PdfImagePage, PdfOptions, pdf_from_jpegs, text_image_page};
+pub use textbundle::{TEXTBUNDLE_INFO, textpack};
 pub use tree::TextExport;
 
 use mm_layout::{Connector, Outline, Placed, Prim, Seg, SheetLayout, marker_art, outline};

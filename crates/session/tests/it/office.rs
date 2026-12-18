@@ -80,3 +80,37 @@ fn export_powerpoint_writes_a_pptx_package() {
         .is_err()
     );
 }
+
+#[test]
+fn export_textbundle_writes_directory_and_textpack() {
+    let dir = TempDir::new("textbundle-export");
+    let bundle = dir.path("out.textbundle");
+    let mut s = launch_plan();
+    let v = ok(&mut s, "export.textBundle", json!({"path": bundle}));
+    assert_eq!(v["topics"], 8);
+    let info = std::fs::read_to_string(format!("{bundle}/info.json")).unwrap();
+    assert!(info.contains("net.daringfireball.markdown"));
+    let text = std::fs::read_to_string(format!("{bundle}/text.md")).unwrap();
+    assert!(text.contains("发布会"));
+    assert!(run(&mut s, "export.textBundle", json!({"path": bundle})).is_err());
+    ok(
+        &mut s,
+        "export.textBundle",
+        json!({"path": bundle, "overwrite": true}),
+    );
+
+    let pack = dir.path("out.textpack");
+    ok(&mut s, "export.textBundle", json!({"path": pack}));
+    let bytes = std::fs::read(&pack).unwrap();
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+    let names = zip_names(&bytes);
+    assert!(names.contains("text.md") && names.contains("info.json"));
+    assert!(
+        run(
+            &mut s,
+            "export.textBundle",
+            json!({"path": dir.path("x.md")})
+        )
+        .is_err()
+    );
+}

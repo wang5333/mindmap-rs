@@ -1561,6 +1561,21 @@ static REGISTRY: &[CommandSpec] = &[
         run: transfer::export_opml,
     },
     CommandSpec {
+        id: "export.textBundle",
+        title: "导出为 TextBundle（.textbundle 目录或 .textpack 压缩包）：text.md 为 Markdown 导出文本",
+        effect: Effect::File,
+        params: &[
+            req(
+                "path",
+                ParamKind::Path,
+                "输出 .textbundle 目录或 .textpack 文件",
+            ),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: transfer::export_textbundle,
+    },
+    CommandSpec {
         id: "import.markdown",
         title: "导入 Markdown",
         effect: Effect::Edit,
