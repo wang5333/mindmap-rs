@@ -1052,3 +1052,117 @@ fn p1_allsheets_naming_and_distinct_content() {
         json!({ "content": "currentSheet" }),
     );
 }
+
+// ---------------------------------------------------------------
+// W2 补口：export.svg 命令注册 + zone 文档格式
+// ---------------------------------------------------------------
+
+/// #52 补口：export.svg 命令已注册并按范围输出，allSheets 多文件。
+#[test]
+fn p1_export_svg_command_registered_with_scope() {
+    let dir = TempDir::new("p1-exportsvg");
+    let mut s = launch_plan();
+    let path = dir.path("out.svg");
+    let v = ok(&mut s, "export.svg", json!({ "path": path }));
+    let svg = std::fs::read_to_string(&path).unwrap();
+    assert!(svg.contains("<svg"), "必须是 SVG 文档");
+    assert!(svg.contains("发布会"), "内容必须是当前画布");
+    assert_eq!(v["content"], "currentSheet");
+
+    // allSheets：两个文件且内容不同。
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "allSheets" }),
+    );
+    let path2 = dir.path("book.svg");
+    let v2 = ok(&mut s, "export.svg", json!({ "path": path2 }));
+    let files = v2["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files[0]["path"].as_str().unwrap().contains("book-1.svg"));
+    assert!(files[1]["path"].as_str().unwrap().contains("book-2.svg"));
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "currentSheet" }),
+    );
+
+    // 错误输入：非 .svg 后缀明确报错。
+    assert!(run(&mut s, "export.svg", json!({ "path": dir.path("x.png") })).is_err());
+}
+
+/// #78 补口：专区文档格式——PDF 为专区视口图、docx 含 item 标题、markdown 含层级。
+#[test]
+fn p1_zone_document_formats() {
+    let dir = TempDir::new("p1-zone-docs");
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let child = add(&mut s, &r, "专区甲");
+    add(&mut s, &child, "甲之子");
+    let zone_id = ok(
+        &mut s,
+        "zone.create",
+        json!({
+            "title": "文档专区", "x": -100.0, "y": -60.0, "width": 200.0, "height": 120.0,
+            "items": [child],
+        }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // PDF：一页、图像内容。
+    let pdf_path = dir.path("z.pdf");
+    let v = ok(
+        &mut s,
+        "export.zone",
+        json!({ "zone": zone_id, "path": pdf_path }),
+    );
+    assert_eq!(v["format"], "pdf");
+    let bytes = std::fs::read(&pdf_path).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert_eq!(count_pdf_pages(&bytes), 1);
+
+    // DOCX：解包含 item 标题。
+    let docx_path = dir.path("z.docx");
+    ok(
+        &mut s,
+        "export.zone",
+        json!({ "zone": zone_id, "path": docx_path }),
+    );
+    let xml = zip_entry_text(&std::fs::read(&docx_path).unwrap(), "word/document.xml");
+    assert!(xml.contains("专区甲"), "DOCX 必须含专区 item 标题");
+    assert!(xml.contains("甲之子"), "item 子树必须进文档");
+
+    // PPTX：演说序列。
+    let pptx_path = dir.path("z.pptx");
+    let pv = ok(
+        &mut s,
+        "export.zone",
+        json!({ "zone": zone_id, "path": pptx_path }),
+    );
+    assert_eq!(pv["format"], "pptx");
+    let slide1 = zip_entry_text(&std::fs::read(&pptx_path).unwrap(), "ppt/slides/slide1.xml");
+    assert!(slide1.contains("专区甲"));
+
+    // Markdown：层级文本。
+    let md_path = dir.path("z.md");
+    ok(
+        &mut s,
+        "export.zone",
+        json!({ "zone": zone_id, "path": md_path }),
+    );
+    let md = std::fs::read_to_string(&md_path).unwrap();
+    assert!(md.contains("文档专区"), "md 标题必须是专区名");
+    assert!(md.contains("专区甲"));
+
+    // 错误输入：不支持的格式明确报错。
+    assert!(
+        run(
+            &mut s,
+            "export.zone",
+            json!({ "zone": zone_id, "path": dir.path("z.xyz"), "format": "xyz" })
+        )
+        .is_err()
+    );
+}

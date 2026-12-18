@@ -4768,7 +4768,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "export.zone",
-        title: "将指定专区导出为 png/jpeg/svg 图片",
+        title: "将指定专区按边界裁切导出为 png/jpeg/svg 图片或 pdf/docx/xlsx/pptx/markdown 文档",
         effect: Effect::File,
         params: &[
             SHEET,
@@ -4778,6 +4778,26 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: export_edit_ext::export_zone,
+    },
+    CommandSpec {
+        id: "export.svg",
+        title: "按 export.image.content 范围导出 SVG（当前画布/全部画布/分支），关系线、外框、概要、标注、编号与画布水印一并渲染",
+        effect: Effect::File,
+        params: &[
+            req(
+                "path",
+                ParamKind::Path,
+                "输出 .svg 路径；全部画布导出时以此为命名模板",
+            ),
+            SHEET,
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "branch 范围下要导出的分支主题（缺省导出整张当前画布）",
+            ),
+            OVERWRITE,
+        ],
+        run: export_edit_ext::export_svg,
     },
     CommandSpec {
         id: "export.copyAsImage",

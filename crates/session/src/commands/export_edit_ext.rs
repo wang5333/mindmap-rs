@@ -469,7 +469,7 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
     }
     let path = Path::new(path_str);
     let overwrite = flag(args, "overwrite") == Some(true);
-    let format = detect_image_format(text(args, "format"), path)?;
+    let format = detect_zone_format(text(args, "format"), path)?;
 
     let zone = session.doc().sheets()[sheet_idx]
         .extra
@@ -520,6 +520,25 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
     let image =
         |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
     let overlays = super::export_helpers::export_overlays(session, sheet_idx, true);
+
+    // 文档格式：PDF 用专区视口渲染图装单页；Office/Markdown 按 items 列表导出文档结构。
+    if matches!(format, "pdf" | "docx" | "xlsx" | "pptx" | "markdown") {
+        return export_zone_document(
+            session,
+            sheet_idx,
+            zone_id,
+            &title,
+            &zone,
+            format,
+            path,
+            overwrite,
+            &layout,
+            &adornments,
+            &overlays,
+            zone_rect,
+        );
+    }
+
     let (width, height) = match format {
         "svg" => {
             // 真正按专区视口裁切：SVG 画布正好是专区范围，区外内容被视口裁掉。
@@ -572,6 +591,215 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
         "items": item_count,
         "width": width,
         "height": height,
+    }))
+}
+
+// ---- 6b. export.svg ----
+
+/// 专区文档格式导出：PDF 用专区视口渲染；Office/Markdown 按专区 items
+/// 主题层级输出文档结构（items 之外的区级上下文不进文档，如实只含 items）。
+#[allow(clippy::too_many_arguments)]
+fn export_zone_document(
+    session: &Session,
+    sheet_idx: usize,
+    zone_id: &str,
+    title: &str,
+    zone: &Value,
+    format: &str,
+    path: &Path,
+    overwrite: bool,
+    layout: &mm_layout::SheetLayout,
+    adornments: &mm_export::Adornments,
+    overlays: &mm_export::Overlays,
+    zone_rect: mm_layout::Rect,
+) -> Result<Value, CommandError> {
+    let item_count = zone
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if format == "pdf" {
+        let svg = mm_export::svg_zone(
+            session.doc(),
+            layout,
+            &|name| session.package().entry_bytes(name).ok().flatten(),
+            Some(adornments),
+            overlays,
+            zone_rect,
+        );
+        let (jpeg, width, height) =
+            mm_export::svg_to_raster(&svg, RasterFormat::Jpeg).map_err(CommandError::BadArgs)?;
+        let page = mm_export::PdfImagePage {
+            jpeg,
+            width,
+            height,
+        };
+        let bytes = mm_export::pdf_from_jpegs(&[page])
+            .ok_or_else(|| CommandError::BadArgs("无法生成专区 PDF".into()))?;
+        write_export(path, &bytes, overwrite)?;
+        return Ok(json!({
+            "zone": zone_id,
+            "title": title,
+            "sheetIndex": sheet_idx,
+            "format": "pdf",
+            "path": path.display().to_string(),
+            "items": item_count,
+            "width": width,
+            "height": height,
+            "bytes": bytes.len(),
+        }));
+    }
+
+    // Office/Markdown：按 items 顺序收集主题（含各自子树）。多 item 时 Office
+    // 生成器以第一棵为输入，其余如实报告 truncatedItems——不虚构层级。
+    let item_keys: Vec<TopicKey> = zone
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter_map(|id| session.doc().find(id))
+                .collect()
+        })
+        .unwrap_or_default();
+    if item_keys.is_empty() {
+        return Err(CommandError::BadArgs(format!(
+            "专区 {zone_id} 没有有效主题，无法导出文档"
+        )));
+    }
+    if format == "markdown" {
+        let mut md = format!("# {title}\n\n");
+        let mut total = 0usize;
+        for &key in &item_keys {
+            let result = mm_export::markdown(session.doc(), key);
+            total += result.topics;
+            md.push_str(&result.text);
+            md.push_str("\n");
+        }
+        write_export(path, md.as_bytes(), overwrite)?;
+        return Ok(json!({
+            "zone": zone_id,
+            "title": title,
+            "sheetIndex": sheet_idx,
+            "format": "markdown",
+            "path": path.display().to_string(),
+            "items": item_count,
+            "topics": total,
+        }));
+    }
+
+    let root = item_keys[0];
+    let truncated = item_keys.len().saturating_sub(1);
+    match format {
+        "docx" | "xlsx" => {
+            let (bytes, stats) = match format {
+                "docx" => mm_export::docx(session.doc(), root),
+                _ => mm_export::xlsx(session.doc(), root),
+            }
+            .map_err(CommandError::BadArgs)?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "zone": zone_id,
+                "title": title,
+                "sheetIndex": sheet_idx,
+                "format": format,
+                "path": path.display().to_string(),
+                "items": item_count,
+                "topics": stats.topics,
+                "truncatedItems": truncated,
+            }))
+        }
+        "pptx" => {
+            let pages = mm_export::pitch_pages_from(session.doc(), root, root);
+            if pages.is_empty() {
+                return Err(CommandError::BadArgs("专区主题没有可导出的演说页面".into()));
+            }
+            let bytes = mm_export::pptx_pitch(&pages, &layout.background.to_hex())
+                .map_err(CommandError::BadArgs)?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "zone": zone_id,
+                "title": title,
+                "sheetIndex": sheet_idx,
+                "format": "pptx",
+                "path": path.display().to_string(),
+                "items": item_count,
+                "slides": pages.len(),
+                "truncatedItems": truncated,
+            }))
+        }
+        other => Err(CommandError::BadArgs(format!(
+            "不支持的专区文档格式 {other}"
+        ))),
+    }
+}
+
+/// `export.svg`：按 export.image.content 范围导出 SVG（当前画布/分支）。
+/// allSheets 范围导出多文件 `<stem>-N.svg` 并返回 files 数组。
+pub(super) fn export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let path_str =
+        text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
+    let path = Path::new(path_str);
+    if !path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        return Err(CommandError::BadArgs(
+            "export.svg 的路径要以 .svg 结尾".into(),
+        ));
+    }
+    let overwrite = flag(args, "overwrite") == Some(true);
+    let content = session
+        .preference(IMAGE_CONTENT_KEY)
+        .and_then(Value::as_str)
+        .unwrap_or("currentSheet")
+        .to_string();
+    let sheet_idx = sheet(session, args)?;
+    let branch = if content == "branch" {
+        topic(session, args, "topic")?.or_else(|| session.branch_root(sheet_idx))
+    } else {
+        None
+    };
+
+    let targets: Vec<usize> = if content == "allSheets" {
+        (0..session.doc().sheets().len()).collect()
+    } else {
+        vec![sheet_idx]
+    };
+    let mut files = Vec::new();
+    for (n, &idx) in targets.iter().enumerate() {
+        let (layout, adornments) = match branch {
+            Some(k) if idx == sheet_idx => {
+                super::export_helpers::branch_layout_adornments(session, idx, k)?
+            }
+            _ => super::export_helpers::layout_with_adornments(session, idx)?,
+        };
+        let image =
+            |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
+        let overlays = super::export_helpers::export_overlays(session, idx, false);
+        let svg = mm_export::svg_full(session.doc(), &layout, &image, Some(&adornments), &overlays);
+        let target = if targets.len() > 1 {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sheet");
+            path.with_file_name(format!("{stem}-{}.svg", n + 1))
+        } else {
+            path.to_path_buf()
+        };
+        write_export(&target, svg.as_bytes(), overwrite)?;
+        files.push(json!({
+            "path": target.display().to_string(),
+            "sheetIndex": idx,
+            "width": layout.bounds.w,
+            "height": layout.bounds.h,
+            "topics": layout.nodes.len(),
+            "renderedRelationships": adornments.rendered_relationships,
+            "skippedRelationships": adornments.skipped_relationships,
+        }));
+    }
+    Ok(json!({
+        "path": if targets.len() > 1 { Value::Null } else { json!(path_str) },
+        "files": files,
+        "content": content,
+        "branch": branch.map(|k| id_of(session, k)),
     }))
 }
 
@@ -1230,6 +1458,38 @@ fn detect_image_format<'a>(
     match ext.as_str() {
         "svg" => Ok("svg"),
         "jpg" | "jpeg" => Ok("jpeg"),
+        _ => Ok("png"),
+    }
+}
+
+/// 专区导出格式检测：图片格式之外补 PDF 与 Office 文档（docx/xlsx/pptx）。
+fn detect_zone_format<'a>(explicit: Option<&'a str>, path: &Path) -> Result<&'a str, CommandError> {
+    if let Some(fmt) = explicit {
+        return match fmt {
+            "png" | "jpeg" | "jpg" | "svg" | "pdf" | "docx" | "xlsx" | "pptx" | "markdown"
+            | "md" => Ok(match fmt {
+                "jpg" => "jpeg",
+                "md" => "markdown",
+                other => other,
+            }),
+            other => Err(CommandError::BadArgs(format!(
+                "不支持的专区导出格式 {other}"
+            ))),
+        };
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "svg" => Ok("svg"),
+        "jpg" | "jpeg" => Ok("jpeg"),
+        "pdf" => Ok("pdf"),
+        "docx" => Ok("docx"),
+        "xlsx" => Ok("xlsx"),
+        "pptx" => Ok("pptx"),
+        "md" | "markdown" => Ok("markdown"),
         _ => Ok("png"),
     }
 }
