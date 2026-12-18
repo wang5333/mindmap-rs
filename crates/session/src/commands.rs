@@ -1401,6 +1401,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::aspect,
     },
     CommandSpec {
+        id: "export.image.frame",
+        title: "设置当前文档图片导出的画框边距",
+        effect: Effect::View,
+        params: &[req(
+            "frame",
+            ParamKind::Text,
+            "none、small、medium、large 对应每边 0、16、32、64 像素（缩放前），默认 medium",
+        )],
+        run: raster::frame,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,

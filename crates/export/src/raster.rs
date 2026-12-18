@@ -54,12 +54,14 @@ impl RasterFormat {
 pub struct RasterOptions {
     pub scale: u32,
     pub aspect: &'static str,
+    pub margin: u32,
 }
 impl Default for RasterOptions {
     fn default() -> Self {
         Self {
             scale: 1,
             aspect: "auto",
+            margin: 32,
         }
     }
 }
@@ -111,7 +113,7 @@ pub fn rasterize(
         loaded.set(loaded.get() + 1);
         Some(bytes)
     };
-    let margin = super::MARGIN;
+    let margin = options.margin as f32 + ink_padding(layout);
     let size = fit_ratio(
         layout.bounds.w + margin * 2.0,
         layout.bounds.h + margin * 2.0,
@@ -181,7 +183,7 @@ fn fit_ratio(width: f32, height: f32, aspect: &str) -> Result<(f32, f32), String
         return Err(format!("非法尺寸 {width}x{height}"));
     }
     let (rw, rh): (f32, f32) = match aspect {
-        "auto" => return Ok((width, height)),
+        "auto" => return Ok((width.ceil(), height.ceil())),
         "1:1" => (1.0, 1.0),
         "4:3" => (4.0, 3.0),
         "16:9" => (16.0, 9.0),
@@ -191,4 +193,31 @@ fn fit_ratio(width: f32, height: f32, aspect: &str) -> Result<(f32, f32), String
     };
     let units = (width / rw).max(height / rh).ceil();
     Ok((units * rw, units * rh))
+}
+
+fn ink_padding(layout: &SheetLayout) -> f32 {
+    let mut max_pad: f32 = 0.0;
+    for node in &layout.nodes {
+        let bw = node.style.border_width / 2.0;
+        let lw = node.style.line_width / 2.0;
+        if bw > max_pad {
+            max_pad = bw;
+        }
+        if lw > max_pad {
+            max_pad = lw;
+        }
+        if node.hidden > 0 {
+            let (cx, cy) = node.badge_center(12.0);
+            let r = 10.0;
+            let b = &layout.bounds;
+            let overflow = (b.x + r - cx)
+                .max(cx + r - b.x - b.w)
+                .max(b.y + r - cy)
+                .max(cy + r - b.y - b.h);
+            if overflow > max_pad {
+                max_pad = overflow;
+            }
+        }
+    }
+    max_pad.ceil()
 }

@@ -85,3 +85,15 @@ pub(super) fn aspect(s: &mut Session, args: &Args) -> Result<Value, CommandError
         ))),
     }
 }
+
+pub(super) fn frame(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let margin = match text(args, "frame") {
+        Some("none") => 0u32,
+        Some("small") => 16u32,
+        Some("medium") => 32u32,
+        Some("large") => 64u32,
+        other => return Err(CommandError::BadArgs(format!("无效边距 {other:?}"))),
+    };
+    s.view.raster.margin = margin;
+    Ok(json!({ "frame":text(args,"frame"),"margin": margin }))
+}

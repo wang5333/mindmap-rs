@@ -53,3 +53,14 @@ fn image_aspect_from_toolbar() {
     assert_eq!(h.state().session().view().raster.aspect, "16:9");
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn image_frame_from_toolbar() {
+    let mut h = harness();
+    h.get_by_label("图片导出").click();
+    h.run();
+    h.get_by_label("小边距").click();
+    h.run();
+    assert_eq!(h.state().session().view().raster.margin, 16);
+    assert!(!h.state().session().is_dirty());
+}

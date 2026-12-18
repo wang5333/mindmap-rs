@@ -22,6 +22,20 @@ impl App {
                     }
                 }
             });
+            ui.horizontal(|ui| {
+                let options = [
+                    ("none", "无边距", 0),
+                    ("small", "小边距", 16),
+                    ("medium", "中边距", 32),
+                    ("large", "大边距", 64),
+                ];
+                for (key, label, margin) in options {
+                    let active = self.session.view().raster.margin == margin;
+                    if ui.selectable_label(active, label).clicked() {
+                        let _ = self.run("export.image.frame", json!({"frame": key}));
+                    }
+                }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 for (label, action) in [

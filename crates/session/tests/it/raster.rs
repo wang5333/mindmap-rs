@@ -255,3 +255,27 @@ fn test_aspect_ratio() {
     );
     assert!(r.is_err());
 }
+
+#[test]
+fn test_frame_margin() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("frame");
+    ok(&mut s, "export.image.frame", json!({"frame": "none"}));
+    let v0 = ok(&mut s, "export.png", json!({"path": dir.path("a.png")}));
+    ok(&mut s, "export.image.frame", json!({"frame": "small"}));
+    let v1 = ok(&mut s, "export.png", json!({"path": dir.path("b.png")}));
+    ok(&mut s, "export.image.frame", json!({"frame": "medium"}));
+    let v2 = ok(&mut s, "export.png", json!({"path": dir.path("c.png")}));
+    ok(&mut s, "export.image.frame", json!({"frame": "large"}));
+    let v3 = ok(&mut s, "export.png", json!({"path": dir.path("d.png")}));
+    let w0 = v0["width"].as_u64().unwrap();
+    let h0 = v0["height"].as_u64().unwrap();
+    assert_eq!(v1["width"].as_u64().unwrap(), w0 + 32);
+    assert_eq!(v1["height"].as_u64().unwrap(), h0 + 32);
+    assert_eq!(v2["width"].as_u64().unwrap(), w0 + 64);
+    assert_eq!(v2["height"].as_u64().unwrap(), h0 + 64);
+    assert_eq!(v3["width"].as_u64().unwrap(), w0 + 128);
+    assert_eq!(v3["height"].as_u64().unwrap(), h0 + 128);
+    let err = run(&mut s, "export.image.frame", json!({"frame": "huge"}));
+    assert!(err.is_err());
+}
