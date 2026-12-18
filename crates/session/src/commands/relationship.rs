@@ -76,3 +76,63 @@ pub(super) fn add(session: &mut Session, args: &Args) -> Result<Value, CommandEr
     }
     Ok(json!({ "id": id }))
 }
+
+const MAX_COORD: f64 = 10_000_000.0;
+
+/// 拖动联系控制点：设置 controlPoints["0"] 或 controlPoints["1"] 为 {x, y}，保留另一端控制点。
+pub(super) fn drag_control_point(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    let sheet = super::sheet(session, args)?;
+    let id = super::text(args, "relationship")
+        .ok_or_else(|| CommandError::BadArgs("缺少联系 ID".into()))?;
+    let point = match super::text(args, "point") {
+        Some(p @ ("0" | "1")) => p,
+        _ => {
+            return Err(CommandError::BadArgs(
+                "point 只能是 \"0\"（起点端）或 \"1\"（终点端）".into(),
+            ));
+        }
+    };
+    let coord = |name: &str| -> Result<f64, CommandError> {
+        let v = args
+            .get(name)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| CommandError::BadArgs(format!("缺少数字参数 {name}")))?;
+        if !v.is_finite() || v.abs() > MAX_COORD {
+            return Err(CommandError::BadArgs(format!(
+                "{name} 须为有限数且绝对值不超过 10000000"
+            )));
+        }
+        Ok(v)
+    };
+    let x = coord("x")?;
+    let y = coord("y")?;
+
+    let obj = super::relationship(session, sheet, id)?;
+    let old = obj.get("controlPoints").cloned();
+    let mut pts = match &old {
+        None => serde_json::Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        Some(_) => {
+            return Err(CommandError::BadArgs(
+                "现有 controlPoints 格式无法识别".into(),
+            ));
+        }
+    };
+    pts.insert(point.to_string(), json!({ "x": x, "y": y }));
+    let next = Value::Object(pts);
+
+    if old.as_ref() == Some(&next) {
+        return Ok(json!({ "changed": false, "controlPoints": next }));
+    }
+
+    session.apply(Op::SetRelationshipPoints {
+        sheet,
+        id: id.into(),
+        value: Some(next.clone()),
+        position: None,
+    })?;
+    Ok(json!({ "changed": true, "controlPoints": next }))
+}

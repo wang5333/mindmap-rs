@@ -1916,6 +1916,31 @@ static REGISTRY: &[CommandSpec] = &[
         run: reset_relationship_points,
     },
     CommandSpec {
+        id: "rel.dragControlPoint",
+        title: "拖动联系控制点：设置控制点 0 或 1 的相对坐标 {x, y}，保留另一端控制点，拒绝破坏未核实格式",
+        effect: Effect::Edit,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，窗口默认当前画布，无窗口默认第一张",
+            ),
+            req(
+                "relationship",
+                ParamKind::Text,
+                "select.relationships 返回的联系 ID",
+            ),
+            req(
+                "point",
+                ParamKind::Text,
+                "控制点编号：\"0\"（起点端）或 \"1\"（终点端）",
+            ),
+            req("x", ParamKind::Number, "相对该端锚点的横坐标偏移"),
+            req("y", ParamKind::Number, "相对该端锚点的纵坐标偏移"),
+        ],
+        run: relationship::drag_control_point,
+    },
+    CommandSpec {
         id: "rel.editTitle",
         title: "修改单条联系的纯文本标题，保留端点和控制点，拒绝覆盖富文本",
         effect: Effect::Edit,
