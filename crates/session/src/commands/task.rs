@@ -1132,15 +1132,14 @@ pub(super) fn task_dependency(session: &mut Session, args: &Args) -> Result<Valu
     }))
 }
 
-/// 14. `task.highlight`：按完成状态筛选并突出画布上的任务/待办主题。
-pub(super) fn task_highlight(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let sheet_idx = super::sheet(session, args)?;
-    let filter = super::text(args, "filter").unwrap_or("done");
-    if !matches!(filter, "done" | "todo" | "all") {
-        return Err(CommandError::BadArgs(format!(
-            "filter 仅支持 done、todo 或 all，收到 {filter}"
-        )));
-    }
+/// 扫描画布上命中过滤器的任务主题（供 task_highlight 查询/写入两处共用）。
+///
+/// 取消是独立于完成/未完成的第三态：done 与 todo 过滤器都不命中它。
+pub(crate) fn highlight_matches(
+    session: &Session,
+    sheet_idx: usize,
+    filter: &str,
+) -> Result<Vec<String>, CommandError> {
     let root = session.doc().sheets()[sheet_idx].root;
     let mut matched = Vec::new();
     for key in session.doc().walk(root) {
@@ -1158,7 +1157,6 @@ pub(super) fn task_highlight(session: &mut Session, args: &Args) -> Result<Value
                     .get("progress")
                     .and_then(Value::as_f64)
                     .is_some_and(|p| p >= 1.0));
-        // 取消是独立于完成/未完成的第三态：done 与 todo 过滤器都不命中它。
         let include = match filter {
             "done" => is_done,
             "todo" => !is_done && !cancelled,
@@ -1168,9 +1166,5 @@ pub(super) fn task_highlight(session: &mut Session, args: &Args) -> Result<Value
             matched.push(id_of(session, key));
         }
     }
-    Ok(json!({
-        "sheetIndex": sheet_idx,
-        "filter": filter,
-        "topics": matched,
-    }))
+    Ok(matched)
 }

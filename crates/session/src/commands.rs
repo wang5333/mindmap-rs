@@ -16,6 +16,11 @@ pub use elements::marker_groups;
 // elements/sheet_fields 中的原实现保留导出作为迁移期的兼容引用，避免误删。
 pub use elements::{edit_note as legacy_edit_note, insert_note as legacy_insert_note};
 pub use sheet_fields::notes_display_all as legacy_notes_display_all;
+// task.displayInTopic/globalSettings/workingDays 已由 task_ext 模块的原版字段实现接管注册；
+// map_format 中的接管前实现保留为兼容引用，供审计与迁移比对。
+pub use map_format::{
+    legacy_task_display_in_topic, legacy_task_global_settings, legacy_task_working_days,
+};
 mod export_edit_ext;
 mod fields;
 pub(crate) mod file_ops;
@@ -53,6 +58,7 @@ mod structure_ext;
 mod style;
 mod task;
 mod task_calc;
+mod task_ext;
 mod theme_ext;
 mod tools_ext;
 mod topic_edit;
@@ -2886,8 +2892,8 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "task.highlight",
-        title: "按完成状态突出画布上的任务或待办（done/todo/all）",
-        effect: Effect::Query,
+        title: "按完成状态突出画布上的任务或待办：匹配集合写入 org.xmind.ui.task.highlight 扩展，布局与导出输出高亮标记（取消是独立第三态，done/todo 不命中）",
+        effect: Effect::Edit,
         params: &[
             SHEET,
             opt(
@@ -2895,8 +2901,9 @@ static REGISTRY: &[CommandSpec] = &[
                 ParamKind::Text,
                 "done（已完成，默认）、todo（未完成）或 all",
             ),
+            opt("clear", ParamKind::Bool, "true 时清除画布上的任务高亮标记"),
         ],
-        run: task::task_highlight,
+        run: task_ext::task_highlight,
     },
     CommandSpec {
         id: "zone.create",
@@ -3971,10 +3978,10 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "task.displayInTopic",
-        title: "切换画布上是否在主题中显示任务信息",
+        title: "切换画布上是否在主题中显示任务信息（写原版 topicTasksDisplay，布局输出任务信息行）",
         effect: Effect::Edit,
         params: &[SHEET, ENABLED],
-        run: map_format::task_display_in_topic,
+        run: task_ext::task_display_in_topic,
     },
     CommandSpec {
         id: "task.globalSettings",
@@ -3986,7 +3993,7 @@ static REGISTRY: &[CommandSpec] = &[
             opt("hideCreator", ParamKind::Bool, "是否隐藏任务创建者"),
             opt("calendar", ParamKind::Text, "项目日历名称，空串清除"),
         ],
-        run: map_format::task_global_settings,
+        run: task_ext::task_global_settings,
     },
     CommandSpec {
         id: "task.workingDays",
@@ -4005,8 +4012,14 @@ static REGISTRY: &[CommandSpec] = &[
                 "例外规则对象数组 [{date, working, repeat?}]",
             ),
             opt("name", ParamKind::Text, "日历名称，空串清除"),
+            opt("importIcs", ParamKind::Text, "从 .ics 文件导入非工作日事件"),
+            opt(
+                "exportIcs",
+                ParamKind::Text,
+                "把非工作日例外保存为 .ics 文件",
+            ),
         ],
-        run: map_format::task_working_days,
+        run: task_ext::task_working_days,
     },
     CommandSpec {
         id: "map.watermark",
