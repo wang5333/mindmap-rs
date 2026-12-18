@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 mm-model.workspace = true
 mm-layout.workspace = true
+zip.workspace = true
 
 resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

@@ -3650,6 +3650,7 @@ fn test_zen_popover_session() {
 
 mod pitch;
 
+mod office;
 mod pdf;
 mod raster;
 
