@@ -1289,6 +1289,29 @@ pub(super) fn drag_folder(session: &mut Session, args: &Args) -> Result<Value, C
     let parent_key = required_topic(session, args, "parent")?;
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
+    // 拖放的是真实目录：不存在或非目录的路径明确拒绝，不产出悬空链接。
+    let fs_path = Path::new(path_str.strip_prefix("file://").unwrap_or(path_str));
+    match fs_path.try_exists() {
+        Ok(true) if fs_path.is_dir() => {}
+        Ok(true) => {
+            return Err(CommandError::BadArgs(format!(
+                "{} 是文件不是文件夹；普通文件请用 import.dragFile",
+                fs_path.display()
+            )));
+        }
+        Ok(false) => {
+            return Err(CommandError::BadArgs(format!(
+                "文件夹 {} 不存在",
+                fs_path.display()
+            )));
+        }
+        Err(e) => {
+            return Err(CommandError::BadArgs(format!(
+                "无法确认文件夹 {}：{e}",
+                fs_path.display()
+            )));
+        }
+    }
     let uri = normalize_file_uri(path_str, true)?;
     let default_title = Path::new(path_str)
         .file_name()

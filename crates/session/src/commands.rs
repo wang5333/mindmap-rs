@@ -2176,6 +2176,21 @@ static REGISTRY: &[CommandSpec] = &[
                 ParamKind::Index,
                 "取走该主题之后、在新父主题下的位置",
             ),
+            opt(
+                "floating",
+                ParamKind::Bool,
+                "true 时把普通子主题拖出为画布直属自由主题，必须同时给 x/y 落点坐标；不能与 parent/before/after/index/dx/dy 混用",
+            ),
+            opt(
+                "x",
+                ParamKind::Number,
+                "floating=true 时的水平落点坐标，文档坐标，绝对值不超过一千万",
+            ),
+            opt(
+                "y",
+                ParamKind::Number,
+                "floating=true 时的垂直落点坐标，文档坐标，绝对值不超过一千万",
+            ),
         ],
         run: topic_move,
     },
@@ -7476,6 +7491,80 @@ fn topic_delete(session: &mut Session, args: &Args) -> Result<Value, CommandErro
 }
 
 fn topic_move(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    // 普通主题拖出画布变自由主题（topic.dragMove 缺口）：floating 需要 x/y 落点坐标，
+    // 不能与 parent/before/after/index/dx/dy 混用。整棵子树随迁，一步撤销还原。
+    if flag(args, "floating") == Some(true) {
+        let has_exclusive = ["parent", "before", "after", "index", "dx", "dy"]
+            .iter()
+            .any(|k| args.contains_key(*k));
+        if has_exclusive {
+            return Err(CommandError::BadArgs(
+                "拖出为自由主题不能与 parent/before/after/index/dx/dy 混用".into(),
+            ));
+        }
+        let coord = |name: &str| -> Result<f64, CommandError> {
+            let v = args
+                .get(name)
+                .and_then(Value::as_f64)
+                .ok_or_else(|| CommandError::BadArgs(format!("拖出为自由主题需要 {name} 坐标")))?;
+            if !v.is_finite() || v.abs() > 1e7 {
+                return Err(CommandError::BadArgs(format!(
+                    "{name} 须为有限数且绝对值不超过一千万"
+                )));
+            }
+            Ok(v)
+        };
+        let x = coord("x")?;
+        let y = coord("y")?;
+        let key = required_topic(session, args, "topic")?;
+        let node = session
+            .doc()
+            .topic(key)
+            .ok_or(mm_model::ModelError::NoSuchTopic)?;
+        if node.parent().is_none() {
+            return Err(CommandError::BadArgs("中心主题不能拖出为自由主题".into()));
+        }
+        if node.slot() != &mm_model::Slot::Attached {
+            return Err(CommandError::BadArgs(
+                "只有普通子主题能拖出为自由主题；已有自由主题请用 dx/dy 位移".into(),
+            ));
+        }
+        let page = session
+            .doc()
+            .sheet_of(key)
+            .ok_or(mm_model::ModelError::NoSuchSheet)?;
+        let root = session.doc().sheets()[page].root;
+        let root_topic = session
+            .doc()
+            .topic(root)
+            .ok_or(mm_model::ModelError::NoSuchTopic)?;
+        if root_topic.order_locked {
+            return Err(mm_model::ModelError::OrderLocked(root_topic.id.clone()).into());
+        }
+        let aux = root_topic.aux();
+        let (group, index) = match aux.iter().position(|g| g.kind == "detached") {
+            Some(gi) => (gi, aux[gi].items.len()),
+            None => (aux.len(), 0),
+        };
+        // 先落位坐标，再摘下原位置，最后挂到画布根的 detached 组。
+        session.apply(Op::SetTopicField {
+            topic: key,
+            key: "position".into(),
+            value: Some(json!({ "x": x, "y": y })),
+            position: None,
+        })?;
+        session.apply(Op::Detach { topic: key })?;
+        session.apply(Op::AttachFloating {
+            topic: key,
+            parent: root,
+            group,
+            index,
+        })?;
+        return Ok(json!({ "floating": true, "position": { "x": x, "y": y } }));
+    }
+    if args.contains_key("floating") {
+        return Err(CommandError::BadArgs("floating 只接受 true".into()));
+    }
     if args.contains_key("dx") || args.contains_key("dy") {
         let has_dx = args.contains_key("dx");
         let has_dy = args.contains_key("dy");

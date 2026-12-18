@@ -292,3 +292,165 @@ fn p1_352_sheet_duplicate_handles_protected_references_and_complex_ranges() {
     assert_ne!(v2["id"], v["id"]);
     assert_eq!(s.doc().sheets().len(), 3);
 }
+
+// ---------- #174 topic.dragMove 普通主题拖出变自由主题 ----------
+
+#[test]
+fn p1_174_drag_move_converts_attached_topic_to_floating() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[
+        {"id":"a","title":"甲","children":{"attached":[{"id":"a1","title":"甲一"}]}},
+        {"id":"b","title":"乙"}
+    ]}}"#,
+    );
+    // 整棵子树随拖出转换为画布直属自由主题，坐标真实落位
+    let v = ok(
+        &mut s,
+        "topic.move",
+        json!({"topic": "a", "floating": true, "x": 120.0, "y": -80.0}),
+    );
+    assert_eq!(v["floating"], true);
+    let doc = s.doc();
+    let root_key = doc.find("r").unwrap();
+    let a_key = doc.find("a").unwrap();
+    let a = doc.topic(a_key).unwrap();
+    assert!(matches!(a.slot(), mm_model::Slot::Aux(kind) if kind == "detached"));
+    assert_eq!(a.parent(), Some(root_key));
+    assert_eq!(a.extra["position"], json!({"x": 120.0, "y": -80.0}));
+    // 子树完整随迁
+    let a1_key = doc.find("a1").unwrap();
+    assert_eq!(doc.topic(a1_key).unwrap().parent(), Some(a_key));
+    // 原兄弟顺位的乙仍在 attached
+    let root = doc.topic(root_key).unwrap();
+    assert_eq!(root.children().len(), 1);
+    // 撤销一步恢复原父子结构且 position 字段消失
+    ok(&mut s, "edit.undo", json!({}));
+    let doc = s.doc();
+    let a = doc.topic(doc.find("a").unwrap()).unwrap();
+    assert_eq!(a.slot(), &mm_model::Slot::Attached);
+    assert!(a.extra.get("position").is_none());
+    // 重做复原自由状态
+    ok(&mut s, "edit.redo", json!({}));
+    let a = s.doc().topic(s.doc().find("a").unwrap()).unwrap();
+    assert!(matches!(a.slot(), mm_model::Slot::Aux(kind) if kind == "detached"));
+}
+
+#[test]
+fn p1_174_drag_move_to_floating_rejects_invalid_cases() {
+    let mut s = from_root(
+        r#"{"id":"r","children":{"attached":[
+        {"id":"pinned","title":"被引用"},
+        {"id":"ref","href":"xmind:#pinned"},
+        {"id":"locked","boundaries":[{"id":"bd","range":"(0,0)"}],"children":{"attached":[{"id":"lk"}]}}
+    ]}}"#,
+    );
+    // 被引用保护的主题不能拖出（Detach 拒绝 pinned）
+    assert!(
+        run(
+            &mut s,
+            "topic.move",
+            json!({"topic":"pinned","floating":true,"x":1.0,"y":1.0})
+        )
+        .is_err()
+    );
+    // 外框锁住的父主题下子主题不能拖出（范围错位）
+    assert!(
+        run(
+            &mut s,
+            "topic.move",
+            json!({"topic":"lk","floating":true,"x":1.0,"y":1.0})
+        )
+        .is_err()
+    );
+    // 中心主题不能拖出
+    assert!(
+        run(
+            &mut s,
+            "topic.move",
+            json!({"topic":"r","floating":true,"x":1.0,"y":1.0})
+        )
+        .is_err()
+    );
+    // 缺坐标或与 parent/dx/dy 混用都是参数错误
+    assert!(
+        run(
+            &mut s,
+            "topic.move",
+            json!({"topic":"ref","floating":true,"x":1.0})
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "topic.move",
+            json!({"topic":"ref","floating":true,"x":1.0,"y":1.0,"dx":1.0})
+        )
+        .is_err()
+    );
+    assert!(!s.is_dirty() && !s.can_undo());
+}
+
+// ---------- #354 sheet.move 引擎验证（桌面标签拖动接线另注） ----------
+
+#[test]
+fn p1_354_sheet_move_reorders_and_undo() {
+    let mut s = Session::blank();
+    ok(&mut s, "sheet.add", json!({"title": "二"}));
+    ok(&mut s, "sheet.add", json!({"title": "三"}));
+    // 末尾画布拖到最前（与标签拖动落点 index=0 一致）
+    let v = ok(&mut s, "sheet.move", json!({"sheet": 2, "index": 0}));
+    assert_eq!(v["moved"], true);
+    let titles: Vec<&str> = s
+        .doc()
+        .sheets()
+        .iter()
+        .map(|sh| sh.title.as_deref().unwrap_or(""))
+        .collect();
+    assert_eq!(titles, ["三", "画布 1", "二"]);
+    ok(&mut s, "edit.undo", json!({}));
+    let titles: Vec<&str> = s
+        .doc()
+        .sheets()
+        .iter()
+        .map(|sh| sh.title.as_deref().unwrap_or(""))
+        .collect();
+    assert_eq!(titles, ["画布 1", "二", "三"]);
+}
+
+// ---------- #48 import.dragFolder 引擎验证 ----------
+
+#[test]
+fn p1_48_drag_folder_builds_real_folder_link() {
+    let dir = TempDir::new("p1-48-folder");
+    std::fs::write(dir.path("inside.txt"), b"x").unwrap();
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let v = ok(
+        &mut s,
+        "import.dragFolder",
+        json!({"parent": r, "path": dir.path("")}),
+    );
+    let child_id = v["id"].as_str().unwrap().to_string();
+    let href = field(&s, &child_id, "href").expect("文件夹链接");
+    assert!(
+        href.as_str().unwrap().starts_with("file://"),
+        "链接应为 file:// URI，实际 {href}"
+    );
+    let title = s
+        .doc()
+        .topic(s.doc().find(&child_id).unwrap())
+        .unwrap()
+        .title_str()
+        .to_string();
+    assert!(!title.is_empty());
+    // 不存在路径明确拒绝且不产生半次修改
+    let probe = run(
+        &mut s,
+        "import.dragFolder",
+        json!({"parent": r, "path": "/nonexistent/zzz"}),
+    );
+    assert!(probe.is_err(), "非存在路径应拒绝，实际结果：{probe:?}");
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().find(&child_id).is_none());
+}
