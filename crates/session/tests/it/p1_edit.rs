@@ -1,2 +1,294 @@
-//! P1 攻坚并行批次占位测试模块（p1_edit）。
-//! 各工作代理在此文件中追加真实行为测试，勿删除既有测试。
+//! P1 攻坚 · W5 剪贴板/编辑/画布/导入/文件/设置 行为测试。
+//! 每个测试先断言真实产物（包内字节、重映射引用、持久化文件），再断言撤销/重做与拒绝路径。
+use super::*;
+
+// ---------- #123 edit.paste 跨文档资源迁移与选区外引用 ----------
+
+#[test]
+fn p1_123_paste_migrates_resource_bytes_into_target_package() {
+    let content = r#"[{"id":"s","rootTopic":{"id":"r","children":{"attached":[
+        {"id":"a","href":"xap:resources/data.bin","title":"带资源"},
+        {"id":"b","title":"普通"}
+    ]}}}]"#;
+    let mut s = Session::from_bytes(stored_zip(&[
+        ("content.json", content.as_bytes()),
+        ("metadata.json", b"{}"),
+        (
+            "manifest.json",
+            br#"{"file-entries":{"content.json":{},"metadata.json":{},"resources/data.bin":{}}}"#,
+        ),
+        ("resources/data.bin", b"\x01\x02payload-bytes"),
+    ]))
+    .unwrap();
+    ok(&mut s, "edit.copy", json!({"topic": "a"}));
+    ok(&mut s, "file.newTab", json!({}));
+    // 跨文档粘贴：含包内资源的主题必须成功，且字节真实复制进目标包
+    let dest = root(&mut s, 0);
+    let v = ok(&mut s, "edit.paste", json!({"topic": dest}));
+    let new_id = v["ids"][0].as_str().unwrap().to_string();
+    let href = field(&s, &new_id, "href").expect("粘贴后仍应有 href");
+    let entry = href
+        .as_str()
+        .unwrap()
+        .strip_prefix("xap:")
+        .expect("引用必须仍是包内资源")
+        .to_string();
+    assert_eq!(
+        s.package().entry_bytes(&entry).unwrap().as_deref(),
+        Some(&b"\x01\x02payload-bytes"[..]),
+        "资源字节必须真实进入目标包"
+    );
+    // 保存后重开，引用与字节依旧
+    let dir = TempDir::new("p1-123-migrate");
+    let path = dir.path("merged.xmind");
+    ok(&mut s, "file.saveAs", json!({"path": path}));
+    let back = Session::open(std::path::Path::new(&path)).unwrap();
+    let href2 = field(&back, &new_id, "href").unwrap();
+    let entry2 = href2.as_str().unwrap().strip_prefix("xap:").unwrap();
+    assert_eq!(
+        back.package().entry_bytes(entry2).unwrap().as_deref(),
+        Some(&b"\x01\x02payload-bytes"[..])
+    );
+    // 撤销后目标文档恢复原状，重做后资源仍在
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().find(&new_id).is_none());
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(s.doc().find(&new_id).is_some());
+}
+
+#[test]
+fn p1_123_paste_external_reference_policy_is_explicit() {
+    // a 链接到选区外的 b：拷贝 a 后同文档粘贴成功（b 存在），跨文档粘贴明确拒绝
+    let mut s = from_root(
+        r##"{"id":"r","children":{"attached":[
+        {"id":"a","title":"引用方","href":"xmind:#b"},
+        {"id":"b","title":"被引用"}
+    ]}}"##,
+    );
+    ok(&mut s, "edit.copy", json!({"topic": "a"}));
+    // 同文档粘贴成功，引用原样保留
+    let v = ok(&mut s, "edit.paste", json!({"topic": "r"}));
+    let copied = v["ids"][0].as_str().unwrap();
+    assert_eq!(field(&s, copied, "href"), Some(json!("xmind:#b")));
+    ok(&mut s, "edit.undo", json!({}));
+    // 跨文档粘贴明确报错且不产生半次修改
+    ok(&mut s, "file.newTab", json!({}));
+    let dest = root(&mut s, 0);
+    let err = run(&mut s, "edit.paste", json!({"topic": dest})).unwrap_err();
+    assert!(
+        err.to_string().contains("选区外的引用"),
+        "报错必须明确说明选区外引用策略，实际：{err}"
+    );
+    assert!(!s.is_dirty() && !s.can_undo());
+}
+
+#[test]
+fn p1_123_paste_missing_resource_is_explicit_error() {
+    // 包内缺失资源的主题：拷贝快照记录缺失，粘贴时明确报错而不是静默丢引用
+    let mut s = from_root(
+        r#"{"id":"r","children":{"attached":[
+        {"id":"a","href":"xap:resources/gone.bin","title":"缺资源"},
+        {"id":"b","title":"乙"}
+    ]}}"#,
+    );
+    ok(&mut s, "edit.copy", json!({"topic": "a"}));
+    let err = run(&mut s, "edit.paste", json!({"topic": "b"})).unwrap_err();
+    assert!(
+        err.to_string().contains("缺少包内资源"),
+        "缺失资源必须明确报错，实际：{err}"
+    );
+    assert!(!s.is_dirty() && !s.can_undo());
+}
+
+// ---------- #350/#351/#352 画布拷贝/粘贴/复制：关系线、层序、复杂范围 ----------
+
+/// 构造含关系线、外框、专区与层序的画布 JSON（end1/end2 指向主题，zone items 指向自由主题）。
+fn complex_sheet_json() -> &'static str {
+    r##"[{"id":"s","title":"复杂","arrangeableLayerOrder":["r","z1","f"],
+    "relationships":[{"id":"rel1","end1Id":"a","end2Id":"b","title":"关联"}],
+    "zones":[{"id":"z1","class":"zone","title":"专区","position":{"x":1,"y":2},"size":{"width":320,"height":200},"items":["f"],"folded":false}],
+    "rootTopic":{"id":"r","title":"根","children":{
+        "attached":[
+            {"id":"a","title":"甲","boundaries":[{"id":"bd1","range":"(0,0)"}],"children":{"attached":[{"id":"a1","title":"甲一"}]}},
+            {"id":"b","title":"乙"}
+        ],
+        "detached":[{"id":"f","title":"自由","position":{"x":9,"y":9}}]
+    }}}]"##
+}
+
+#[test]
+fn p1_350_sheet_copy_accepts_relationships_zones_layers_and_boundaries() {
+    let mut s = from_content(complex_sheet_json());
+    // 复杂范围画布现在必须能拷贝（改前被拒绝）
+    let v = ok(&mut s, "sheet.copy", json!({}));
+    assert_eq!(v["count"], 5);
+    assert!(s.has_copied_sheet());
+    assert!(!s.is_dirty() && !s.can_undo());
+}
+
+#[test]
+fn p1_350_351_sheet_copy_paste_remaps_relationships_zones_layers_and_pins() {
+    let mut s = from_content(complex_sheet_json());
+    ok(&mut s, "sheet.copy", json!({}));
+    let v = ok(&mut s, "sheet.paste", json!({}));
+    assert_eq!(v["sheetIndex"], 1);
+
+    let doc = s.doc();
+    let copy_sheet = &doc.sheets()[1];
+    // 收集新画布主题 id（标题 → id）
+    let mut ids = std::collections::HashMap::new();
+    for key in doc.walk(copy_sheet.root) {
+        let t = doc.topic(key).unwrap();
+        ids.insert(t.title_str().to_string(), t.id.clone());
+    }
+    // 关系线 end1/end2 重映射到新主题 id，关系线自身 id 换新
+    let rels = copy_sheet
+        .extra
+        .get("relationships")
+        .and_then(Value::as_array)
+        .expect("副本必须保留关系线");
+    assert_eq!(rels.len(), 1);
+    let rel = &rels[0];
+    assert_ne!(rel["id"], json!("rel1"), "关系线 id 必须换新");
+    assert_eq!(rel["end1Id"], json!(ids["甲"]));
+    assert_eq!(rel["end2Id"], json!(ids["乙"]));
+    assert_eq!(rel["title"], json!("关联"));
+    // 外框随复杂范围复制，范围与 id 换新
+    let key_a = doc.find(&ids["甲"]).unwrap();
+    let boundaries = doc.topic(key_a).unwrap().extra.get("boundaries").unwrap();
+    assert_eq!(boundaries[0]["range"], json!("(0,0)"));
+    assert_ne!(
+        boundaries[0]["id"],
+        json!("bd1"),
+        "外框 id 必须换新避免重复"
+    );
+    // 专区 items 重映射到新自由主题，专区 id 换新
+    let zones = copy_sheet
+        .extra
+        .get("zones")
+        .and_then(Value::as_array)
+        .expect("副本必须保留专区");
+    let new_zone = &zones[0];
+    assert_ne!(new_zone["id"], json!("z1"));
+    assert_eq!(new_zone["items"], json!([ids["自由"]]));
+    // 层序数组整体重映射：根、专区、自由主题全部指向新 id
+    let order = copy_sheet
+        .extra
+        .get("arrangeableLayerOrder")
+        .and_then(Value::as_array)
+        .expect("副本必须保留层序");
+    assert_eq!(
+        order,
+        &vec![json!(ids["根"]), new_zone["id"].clone(), json!(ids["自由"])]
+    );
+    // 关系端点与专区引用的主题在副本中重新获得 pinned 保护：删除被拒绝
+    let err = run(&mut s, "topic.delete", json!({"topic": ids["乙"]})).unwrap_err();
+    assert!(
+        matches!(err, CommandError::Model(_) | CommandError::BadArgs(_)),
+        "被关系线引用的新主题删除必须被拒绝，实际：{err}"
+    );
+    // 撤销整步恢复，重做复原
+    let before = 2usize;
+    assert_eq!(s.doc().sheets().len(), before);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc().sheets().len(), 1);
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(s.doc().sheets().len(), before);
+}
+
+#[test]
+fn p1_351_sheet_paste_migrates_resources_across_documents() {
+    let content = r#"[{"id":"s","title":"资源画布","rootTopic":{"id":"r","image":{"src":"xap:resources/pic.bin"},"title":"根","children":{"attached":[{"id":"a","href":"xap:resources/att.bin","title":"附件主题"}]}}}]"#;
+    let mut s = Session::from_bytes(stored_zip(&[
+        ("content.json", content.as_bytes()),
+        ("metadata.json", b"{}"),
+        (
+            "manifest.json",
+            br#"{"file-entries":{"content.json":{},"metadata.json":{},"resources/pic.bin":{},"resources/att.bin":{}}}"#,
+        ),
+        ("resources/pic.bin", b"PIC"),
+        ("resources/att.bin", b"ATT"),
+    ]))
+    .unwrap();
+    ok(&mut s, "sheet.copy", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    // 跨文档粘贴画布：资源字节必须真实迁移
+    let v = ok(&mut s, "sheet.paste", json!({}));
+    let new_root = v["rootTopic"].as_str().unwrap().to_string();
+    let src = field(&s, &new_root, "image").unwrap()["src"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let pic_entry = src.strip_prefix("xap:").unwrap().to_string();
+    assert_eq!(
+        s.package().entry_bytes(&pic_entry).unwrap().as_deref(),
+        Some(&b"PIC"[..]),
+        "图片字节必须迁移进目标包"
+    );
+    let doc = s.doc();
+    let sheet = &doc.sheets()[1];
+    let child_key = doc.topic(sheet.root).unwrap().children()[0];
+    let child = doc.topic(child_key).unwrap();
+    let att_entry = child
+        .extra
+        .get("href")
+        .and_then(Value::as_str)
+        .and_then(|h| h.strip_prefix("xap:"))
+        .expect("附件引用必须仍是包内资源")
+        .to_string();
+    assert_eq!(
+        s.package().entry_bytes(&att_entry).unwrap().as_deref(),
+        Some(&b"ATT"[..])
+    );
+    // 落盘重开后字节依旧可验证
+    let dir = TempDir::new("p1-351");
+    let path = dir.path("out.xmind");
+    ok(&mut s, "file.saveAs", json!({"path": path}));
+    let back = Session::open(std::path::Path::new(&path)).unwrap();
+    assert_eq!(
+        back.package().entry_bytes(&pic_entry).unwrap().as_deref(),
+        Some(&b"PIC"[..])
+    );
+}
+
+#[test]
+fn p1_352_sheet_duplicate_handles_protected_references_and_complex_ranges() {
+    let mut s = from_content(complex_sheet_json());
+    let before = s.doc().clone();
+    // 含关系线（受保护引用）、外框（复杂范围）的画布现在必须能一步复制
+    let v = ok(&mut s, "sheet.duplicate", json!({}));
+    assert_eq!(v["sheetIndex"], 1);
+    assert_ne!(s.doc().sheets()[1].id, "s");
+    let doc = s.doc();
+    let copy_sheet = &doc.sheets()[1];
+    // 关系线重映射
+    let rels = copy_sheet
+        .extra
+        .get("relationships")
+        .and_then(Value::as_array)
+        .expect("副本必须保留关系线");
+    let mut ids = std::collections::HashMap::new();
+    for key in doc.walk(copy_sheet.root) {
+        let t = doc.topic(key).unwrap();
+        ids.insert(t.title_str().to_string(), t.id.clone());
+    }
+    assert_eq!(rels[0]["end1Id"], json!(ids["甲"]));
+    assert_eq!(rels[0]["end2Id"], json!(ids["乙"]));
+    assert_ne!(rels[0]["id"], json!("rel1"));
+    // 副本中的端点主题获得 pinned 保护
+    let key_b = doc.find(&ids["乙"]).unwrap();
+    assert!(
+        doc.topic(key_b).unwrap().pinned,
+        "副本画布中被关系线引用的主题必须重新 pinned"
+    );
+    // 原画布主题不受复制影响且 undo 一步还原
+    assert_ne!(ids["乙"], "b");
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(s.doc().sheets().len(), 2);
+    // 副本里的副本再复制：新 id 全部唯一
+    let v2 = ok(&mut s, "sheet.duplicate", json!({"sheet": 1}));
+    assert_ne!(v2["id"], v["id"]);
+    assert_eq!(s.doc().sheets().len(), 3);
+}

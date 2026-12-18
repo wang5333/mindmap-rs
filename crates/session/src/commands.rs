@@ -3520,7 +3520,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "edit.paste",
-        title: "将窗口内拷贝的子树追加为目标的子主题，返回新根 ID 数组 ids。跨文档不支持包内资源或指向选区外的主题引用",
+        title: "将窗口内拷贝的子树追加为目标的子主题，返回新根 ID 数组 ids。跨文档粘贴时包内资源字节真实迁移进目标包并改写引用；指向选区外的主题引用跨文档明确拒绝、同文档要求目标仍存在",
         effect: Effect::Edit,
         params: &[req(
             "topic",
@@ -3584,7 +3584,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "sheet.copy",
-        title: "拷贝整张画布到窗口内独立快照，返回 id、title 和主题数 count。拒绝未建模的范围、关系、层序及缺失资源",
+        title: "拷贝整张画布到窗口内独立快照，返回 id、title 和主题数 count。关系线、专区、层序、外框与概要随快照复制并在粘贴时重映射；包内缺失资源拒绝拷贝",
         effect: Effect::View,
         params: &[opt(
             "sheet",
@@ -3595,7 +3595,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "sheet.paste",
-        title: "将窗口内的画布快照插到指定画布之后，保留原名，返回 id、sheetIndex 和 rootTopic。跨文档不支持包内资源和画布外主题引用",
+        title: "将窗口内的画布快照插到指定画布之后，保留原名，返回 id、sheetIndex 和 rootTopic。跨文档粘贴时资源字节真实迁移、关系线/专区/层序/外框引用全部重映射到新 ID；画布外主题引用跨文档明确拒绝",
         effect: Effect::Edit,
         params: &[opt(
             "sheet",
@@ -3606,7 +3606,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "sheet.duplicate",
-        title: "复制画布并插在原画布之后，返回新画布 id、sheetIndex 和 rootTopic。受保护的引用和未建模范围不支持复制",
+        title: "复制画布并插在原画布之后，返回新画布 id、sheetIndex 和 rootTopic。关系线、专区、层序、外框与概要一步重映射到新 ID，被引用主题在副本内重新获得删除保护；画布外引用仍拒绝",
         effect: Effect::Edit,
         params: &[
             opt(
