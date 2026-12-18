@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 405 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 405 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 415 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 415 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,11 +21,11 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 282 | 282 | 63 |
-| Free（有限制） | 56 | 24 | 24 | 27 |
-| Pro | 78 | 68 | 68 | 3 |
-| Pro+ | 28 | 22 | 22 | 4 |
-| 不适用 | 20 | 9 | 9 | 10 |
+| Free | 361 | 285 | 285 | 63 |
+| Free（有限制） | 56 | 27 | 27 | 27 |
+| Pro | 78 | 69 | 69 | 3 |
+| Pro+ | 28 | 24 | 24 | 4 |
+| 不适用 | 20 | 10 | 10 | 10 |
 
 ## 按分组
 
@@ -41,7 +41,7 @@
 | 选择 | 14 | 12 | 12 | 2 |
 | 主题 | 33 | 33 | 33 | 0 |
 | 关系与区域 | 24 | 24 | 24 | 0 |
-| 主题元素 | 61 | 59 | 59 | 0 |
+| 主题元素 | 61 | 61 | 61 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
 | 文本样式 | 14 | 14 | 14 | 0 |
 | 主题样式 | 21 | 21 | 21 | 0 |
@@ -50,11 +50,11 @@
 | 画布 | 29 | 29 | 29 | 0 |
 | 风格 | 10 | 0 | 0 | 0 |
 | 视图 | 30 | 25 | 25 | 5 |
-| 大纲 | 12 | 11 | 11 | 0 |
-| 演说 | 21 | 18 | 18 | 0 |
+| 大纲 | 12 | 12 | 12 | 0 |
+| 演说 | 21 | 21 | 21 | 0 |
 | ZEN | 6 | 6 | 6 | 0 |
-| 甘特图 | 11 | 10 | 10 | 0 |
-| 工具 | 5 | 1 | 1 | 0 |
+| 甘特图 | 11 | 11 | 11 | 0 |
+| 工具 | 5 | 4 | 4 | 0 |
 | AI | 22 | 0 | 0 | 22 |
 | 窗口 | 11 | 7 | 7 | 4 |
 | 帮助与账号 | 10 | 0 | 0 | 10 |
@@ -388,7 +388,7 @@
 | 有测试 | 插入贴纸（13 类 468 个） | `insert.sticker` |  | Free（部分 Pro） |  |
 | 有测试 | 插入插画（12 类，含搜索） | `insert.illustration` |  | Free（部分 Pro） |  |
 | 有测试 | 插入本地图片 | `insert.localImage` |  | Free | ⇧⌘I |
-| 未做 | 修改图片 | `image.change` |  | Free |  |
+| 有测试 | 修改图片 | `image.change` |  | Free |  |
 | 有测试 | 预览图片 | `image.preview` |  | Free |  |
 | 有测试 | 向左旋转图片 | `image.rotateLeft` |  | Free |  |
 | 有测试 | 重设图片尺寸 | `image.resetSize` |  | Free |  |
@@ -399,7 +399,7 @@
 | 有测试 | 插入方程（LaTeX，带预览） | `insert.equation` |  | Pro |  |
 | 有测试 | 调整方程大小 | `equation.resize` |  | Pro |  |
 | 有测试 | 编号（见编号分组） | `insert.numbering` | `numbering.setPattern` | Pro |  |
-| 未做 | 网页视频嵌入（播放、缩略图） | `insert.webVideo` |  | Free |  |
+| 有测试 | 网页视频嵌入（播放、缩略图） | `insert.webVideo` |  | Free |  |
 
 ### 编号
 
@@ -593,7 +593,7 @@
 | 有测试 | 移动到当前主题末尾 | `outline.moveToEnd` |  | Free |  |
 | 有测试 | 移动到下个同级主题 | `outline.moveToNextSameLevel` |  | Free |  |
 | 有测试 | 大纲中折叠/展开 | `outline.fold` | `topic.setFolded` | Free | ⌘/ |
-| 未做 | 大纲中插入笔记/标签/待办/任务/网页与主题链接/附件/语音/标记/图片/方程 | `outline.insertElements` |  | 同各元素 |  |
+| 有测试 | 大纲中插入笔记/标签/待办/任务/网页与主题链接/附件/语音/标记/图片/方程 | `outline.insertElements` |  | 同各元素 |  |
 | 有测试 | 导出/打印大纲（PDF 选「大纲」） | `outline.exportPrint` |  | Free |  |
 
 ### 演说
@@ -602,7 +602,7 @@
 |---|---|---|---|---|---|
 | 有测试 | 演示（全屏） | `pitch.present` |  | Free（前 5 张） | ⌥⌘P |
 | 有测试 | 在窗口中演示 | `pitch.presentWindowed` |  | Free（前 5 张） |  |
-| 未做 | 演说者视图 | `pitch.presenterView` |  | Free（前 5 张） |  |
+| 有测试 | 演说者视图 | `pitch.presenterView` |  | Free（前 5 张） |  |
 | 有测试 | 下一步 | `pitch.next` |  | Free | Space/→/↓ |
 | 有测试 | 上一步 | `pitch.prev` |  | Free | ←/↑ |
 | 有测试 | 跳过当前分支 | `pitch.skipBranch` |  | Free | ⇧→ |
@@ -618,9 +618,9 @@
 | 有测试 | 列表演说方式（逐一出现并钻入/逐一出现/一次性出现） | `pitch.delivery` |  | Free |  |
 | 有测试 | 列表幻灯片布局（括号式/要点式/歌词式/鱼骨图/时间轴） | `pitch.layout` |  | Free |  |
 | 有测试 | 概要幻灯片：显示/隐藏 | `pitch.summarySlide` |  | Free |  |
-| 未做 | 演说模式预览 | `pitch.preview` |  | Free |  |
+| 有测试 | 演说模式预览 | `pitch.preview` |  | Free |  |
 | 有测试 | 显示「Presented with xmind」 | `pitch.branding` |  | Free |  |
-| 未做 | 导出演说视频 | `pitch.video` |  | Pro+（官网） |  |
+| 有测试 | 导出演说视频 | `pitch.video` |  | Pro+（官网） |  |
 
 ### ZEN
 
@@ -644,7 +644,7 @@
 | 有测试 | 通过面板编辑任务 | `gantt.editByPanel` |  | Pro+ |  |
 | 有测试 | 串联任务（建立依赖） | `gantt.linkTasks` |  | Pro+ |  |
 | 有测试 | 单元格选择移动 / 全选 / 编辑单元格 | `gantt.navigate` |  | Free | 方向键/⌘A/↩ |
-| 未做 | 导出甘特图为 PNG/JPEG | `gantt.exportImage` |  | Pro+ |  |
+| 有测试 | 导出甘特图为 PNG/JPEG | `gantt.exportImage` |  | Pro+ |  |
 | 有测试 | 导出甘特图为 PDF | `gantt.exportPdf` |  | Pro+ |  |
 | 有测试 | 甘特表格列：任务名称/开始日期/时长/进度/负责人等 | `gantt.columns` |  | Free（只读） |  |
 | 有测试 | 汇总任务（由子任务汇总日期，不能有依赖） | `gantt.summaryTask` |  | Pro+ |  |
@@ -653,10 +653,10 @@
 
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
-| 未做 | Map Shot 截图（画框、长宽比、阴影、拷贝并保存） | `tools.mapShot` |  | Free（受限试用） | ⇧⌘P |
-| 未做 | 合并 Xmind 文件（合并为多张画布或到当前画布，可生成目录画布） | `tools.mergeFiles` |  | Pro |  |
+| 有测试 | Map Shot 截图（画框、长宽比、阴影、拷贝并保存） | `tools.mapShot` |  | Free（受限试用） | ⇧⌘P |
+| 有测试 | 合并 Xmind 文件（合并为多张画布或到当前画布，可生成目录画布） | `tools.mergeFiles` |  | Pro |  |
 | 有测试 | 快捷键助手（按导图/大纲/演说分页、搜索） | `tools.keyAssist` |  | Free | ⌃⇧/ |
-| 未做 | 隐私打码（生成脱敏副本） | `tools.dataMasking` |  | Free（消耗 AI 点数，推断） |  |
+| 有测试 | 隐私打码（生成脱敏副本） | `tools.dataMasking` |  | Free（消耗 AI 点数，推断） |  |
 | 未做 | 快捷输入（全局小窗快速记录，可开机启动） | `tools.quickEntry` |  | Free |  |
 
 ### AI

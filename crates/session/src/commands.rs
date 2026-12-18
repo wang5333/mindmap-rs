@@ -37,6 +37,7 @@ pub use structure::auto_balance;
 mod media_elements;
 mod style;
 mod task;
+mod tools_ext;
 mod topic_edit;
 mod transfer;
 mod zone;
@@ -4851,6 +4852,146 @@ static REGISTRY: &[CommandSpec] = &[
             opt("height", ParamKind::Index, "可选显示高度"),
         ],
         run: media_elements::insert_local_image,
+    },
+    CommandSpec {
+        id: "image.change",
+        title: "替换主题已有图片资源与尺寸（拒绝公式渲染图，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("path", ParamKind::Path, "新本地图片路径，与 src 二选一"),
+            opt("src", ParamKind::Text, "新图片资源地址，与 path 二选一"),
+            opt("width", ParamKind::Index, "可选新宽度"),
+            opt("height", ParamKind::Index, "可选新高度"),
+        ],
+        run: tools_ext::image_change,
+    },
+    CommandSpec {
+        id: "insert.webVideo",
+        title: "向主题嵌入网页视频链接与播放器元数据（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("url", ParamKind::Text, "http:// 或 https:// 视频网址"),
+            opt("width", ParamKind::Index, "播放器宽度，默认 560"),
+            opt("height", ParamKind::Index, "播放器高度，默认 315"),
+            opt("autoplay", ParamKind::Bool, "是否自动播放，默认 false"),
+            opt("thumbnail", ParamKind::Text, "可选缩略图地址"),
+        ],
+        run: tools_ext::insert_web_video,
+    },
+    CommandSpec {
+        id: "outline.insertElements",
+        title: "在大纲视图中向主题插入笔记/标签/待办/任务/链接/附件/语音/标记/图片/方程（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "kind",
+                ParamKind::Text,
+                "note/label/todo/task/webLink/topicLink/attachment/audioNote/marker/image/equation",
+            ),
+            opt("value", ParamKind::Text, "元素内容或目标标识"),
+        ],
+        run: tools_ext::outline_insert_elements,
+    },
+    CommandSpec {
+        id: "pitch.presenterView",
+        title: "开关演说者视图并返回当前页、下一页及演讲备注",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            SHEET,
+            opt("slide", ParamKind::Index, "指定预览幻灯片序号"),
+        ],
+        run: tools_ext::pitch_presenter_view,
+    },
+    CommandSpec {
+        id: "pitch.preview",
+        title: "生成当前画布的演说模式幻灯片预览列表",
+        effect: Effect::View,
+        params: &[SHEET, opt("limit", ParamKind::Index, "最多返回的幻灯片数")],
+        run: tools_ext::pitch_preview,
+    },
+    CommandSpec {
+        id: "pitch.video",
+        title: "导出演说视频分镜包到指定路径",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出文件路径"),
+            SHEET,
+            opt(
+                "secondsPerSlide",
+                ParamKind::Index,
+                "每页停留秒数 1–60，默认 4",
+            ),
+            opt("fps", ParamKind::Index, "帧率 1–60，默认 30"),
+            OVERWRITE,
+        ],
+        run: tools_ext::pitch_video,
+    },
+    CommandSpec {
+        id: "gantt.exportImage",
+        title: "将当前画布的甘特图导出为 PNG/JPEG/SVG 图片",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出图片路径"),
+            opt("format", ParamKind::Text, "png/jpeg/svg"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: tools_ext::gantt_export_image,
+    },
+    CommandSpec {
+        id: "tools.mapShot",
+        title: "使用画框、长宽比与阴影参数截取导图（Map Shot）并可选保存",
+        effect: Effect::File,
+        params: &[
+            SHEET,
+            opt("path", ParamKind::Path, "可选保存 .png 路径"),
+            opt("frame", ParamKind::Text, "none/small/medium/large"),
+            opt("aspectRatio", ParamKind::Text, "auto/1:1/4:3/16:9/3:4/9:16"),
+            opt("shadow", ParamKind::Bool, "是否启用阴影，默认 true"),
+            opt("copy", ParamKind::Bool, "是否标记为复制到剪贴板"),
+            OVERWRITE,
+        ],
+        run: tools_ext::map_shot,
+    },
+    CommandSpec {
+        id: "tools.mergeFiles",
+        title: "合并多个 .xmind 文件为多张画布或合并到当前画布，可选生成目录画布（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            req("paths", ParamKind::Json, "待合并的 .xmind 文件路径数组"),
+            opt("mode", ParamKind::Text, "sheets（默认）或 currentSheet"),
+            opt(
+                "createToc",
+                ParamKind::Bool,
+                "mode=sheets 时是否生成目录画布",
+            ),
+            SHEET,
+        ],
+        run: tools_ext::merge_files,
+    },
+    CommandSpec {
+        id: "tools.dataMasking",
+        title: "对敏感信息或全文进行隐私打码（默认生成脱敏副本画布，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "可选单个分支主题 ID"),
+            opt(
+                "level",
+                ParamKind::Text,
+                "sensitive（默认，邮箱/数字脱敏）或 strict（全文打码）",
+            ),
+            opt(
+                "inPlace",
+                ParamKind::Bool,
+                "true 原地脱敏，默认 false 生成脱敏副本",
+            ),
+            SHEET,
+        ],
+        run: tools_ext::data_masking,
     },
     CommandSpec {
         id: "style.rel.shape",

@@ -25,6 +25,7 @@ mod sheet_fields;
 mod structure;
 mod style;
 mod task;
+mod tools_ext;
 mod topic_edit;
 mod transfer;
 mod zone;
