@@ -842,6 +842,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: file_open,
     },
     CommandSpec {
+        id: "file.openRecent",
+        title: "最近打开文件列表（仅本窗口本次运行，最新优先，路径交 file.open 打开）",
+        effect: Effect::Query,
+        params: &[],
+        run: |s, _| Ok(json!({"paths": s.recent})),
+    },
+    CommandSpec {
         id: "file.save",
         title: "保存",
         effect: Effect::File,
@@ -2424,6 +2431,7 @@ fn file_open(session: &mut Session, args: &Args) -> Result<Value, CommandError> 
     }
     let path = text(args, "path").unwrap_or_default();
     session.replace_with(Session::open(Path::new(path))?);
+    session.remember_recent(Path::new(path));
     doc_stats(session, &Args::new())
 }
 

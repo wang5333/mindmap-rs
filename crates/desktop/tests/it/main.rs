@@ -4432,3 +4432,20 @@ fn test_marker_panel_cut_paste() {
     h.run();
     assert!(h.query_by_label("移除 · priority-2").is_some());
 }
+
+#[test]
+fn test_recent_desktop() {
+    let mut h = harness();
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    h.state_mut().perform(Action::OpenPath(p.clone()));
+    h.run();
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    h.state_mut().perform(Action::OpenRecent);
+    h.run();
+    h.get_by_label(p.to_str().unwrap()).click();
+    h.run();
+    assert_eq!(h.state().session().path(), Some(p.as_path()));
+    assert!(h.query_by_label("关闭列表").is_none());
+}

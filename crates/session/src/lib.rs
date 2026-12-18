@@ -76,6 +76,7 @@ pub struct Session {
     active: usize,
     // 未手动切换时，仅多页显示。显隐选择属于整个窗口。
     tab_bar: Option<bool>,
+    recent: Vec<String>,
     prefs: Preferences,
     document_token: Arc<()>,
     sheet_clipboard: Option<Arc<SheetClipboard>>,
@@ -129,6 +130,7 @@ impl Session {
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
+            recent: Vec::new(),
             prefs: Preferences::default(),
             toolbar_text: false,
             document_token: Arc::new(()),
@@ -139,8 +141,18 @@ impl Session {
         }
     }
 
+    fn remember_recent(&mut self, path: &Path) {
+        if let Some(s) = path.to_str() {
+            self.recent.retain(|p| p != s);
+            self.recent.insert(0, s.to_string());
+            if self.recent.len() > 20 {
+                self.recent.truncate(20);
+            }
+        }
+    }
     pub fn open(path: &Path) -> Result<Self, CommandError> {
         let mut session = Self::from_bytes(std::fs::read(path)?)?;
+        session.remember_recent(path);
         session.path = Some(path.to_path_buf());
         Ok(session)
     }
@@ -166,6 +178,7 @@ impl Session {
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
+            recent: Vec::new(),
             prefs: Preferences::default(),
             toolbar_text: false,
             document_token: Arc::new(()),
@@ -471,6 +484,7 @@ impl Session {
     }
 
     fn inherit_window_settings(&mut self, mut next: Session) -> Session {
+        next.recent = std::mem::take(&mut self.recent);
         next.prefs = self.prefs.clone();
         next.tab_bar = self.tab_bar;
         next.sheet_clipboard = self.sheet_clipboard.take();
@@ -567,6 +581,7 @@ impl Session {
             store::write_atomic(path, &bytes)?;
             self.package = reopened.package;
         }
+        self.remember_recent(path);
         self.path = Some(path.to_path_buf());
         self.saved_state = self.history.state();
         Ok(true)

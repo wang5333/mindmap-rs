@@ -41,6 +41,7 @@ pub enum Action {
     NextTab,
     New,
     Open,
+    OpenRecent,
     OpenPath(PathBuf),
     Save,
     SaveAs,
@@ -289,6 +290,7 @@ pub struct App {
     center_root: bool,
     preview: Option<egui::ColorImage>,
     preview_texture: Option<egui::TextureHandle>,
+    show_recent: bool,
     show_windows: bool,
     about: Option<Value>,
     status: Option<String>,
@@ -353,6 +355,7 @@ impl App {
             center_root: true,
             preview: None,
             preview_texture: None,
+            show_recent: false,
             show_windows: false,
             about: None,
             status: None,
@@ -1093,6 +1096,7 @@ impl App {
                 self.run("file.closeWindow", json!({}));
             }
             Action::New => self.guarded(Pending::New),
+            Action::OpenRecent => self.show_recent = true,
             Action::Open => self.guarded(Pending::Open(None)),
             Action::OpenPath(path) => self.guarded(Pending::Open(Some(path))),
             Action::Save => {
@@ -1824,6 +1828,7 @@ impl App {
             self.perform(Action::OpenPath(file.path().to_path_buf()));
         }
         if self.note_draft.is_none()
+            && !self.show_recent
             && !self.show_windows
             && self.about.is_none()
             && self.preview_size().is_none()
@@ -1913,6 +1918,7 @@ impl App {
             });
 
         self.show_preview(&ctx);
+        self.recent_dialog(&ctx);
         self.window_list_dialog(&ctx);
         self.about_dialog(&ctx);
         self.note_dialog(&ctx);
@@ -2533,6 +2539,49 @@ impl App {
             .or_else(|| self.preview_texture.as_ref().map(|t| t.resolution()))
     }
 
+    fn recent_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_recent {
+            return;
+        }
+        let mut selected: Option<String> = None;
+        let mut should_close = false;
+        let paths: Vec<String> = match self.session.run("file.openRecent", &Args::new()) {
+            Ok(v) => v
+                .get("paths")
+                .and_then(|a| a.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let response = egui::Modal::new(egui::Id::unique("recent")).show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(350.0)
+                .show(ui, |ui| {
+                    if paths.is_empty() {
+                        ui.label("暂无最近文件");
+                    }
+                    for path in &paths {
+                        if ui.button(path).clicked() {
+                            selected = Some(path.clone());
+                        }
+                    }
+                });
+            if ui.button("关闭列表").clicked() {
+                should_close = true;
+            }
+        });
+        if should_close || response.should_close() {
+            self.show_recent = false;
+        }
+        if let Some(path) = selected {
+            self.show_recent = false;
+            self.perform(Action::OpenPath(PathBuf::from(path)));
+        }
+    }
     fn window_list_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_windows {
             return;

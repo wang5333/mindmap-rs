@@ -2858,3 +2858,32 @@ fn test_window_list() {
     assert!(run(&mut s, "window.list", json!({"activateIndex": 99})).is_err());
     assert_eq!(s.tab_index(), 0);
 }
+
+#[test]
+fn test_file_open_recent() {
+    let p = fixture("unknown-fields.xmind");
+    let mut s = Session::open(&p).unwrap();
+
+    // 新建空白标签页
+    ok(&mut s, "file.newTab", json!({}));
+
+    // 打开最近文件，应包含当前文件路径
+    assert_eq!(
+        ok(&mut s, "file.openRecent", json!({}))["paths"],
+        json!([p])
+    );
+
+    // 重复打开同一路径，去重后历史仍只有一条
+    ok(&mut s, "file.open", json!({"path": p}));
+    assert_eq!(
+        ok(&mut s, "file.openRecent", json!({}))["paths"],
+        json!([p])
+    );
+
+    // 打开无效路径，返回错误，历史不变
+    assert!(run(&mut s, "file.open", json!({"path": ""})).is_err());
+    assert_eq!(
+        ok(&mut s, "file.openRecent", json!({}))["paths"],
+        json!([p])
+    );
+}
