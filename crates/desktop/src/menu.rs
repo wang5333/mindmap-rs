@@ -174,6 +174,7 @@ impl Action {
             Action::SelectImages => "select.images",
             Action::SelectCallouts => "select.callouts",
             Action::Find => "edit.findReplace",
+            Action::About => "app.about",
             Action::Quit => "app.quit",
             Action::SwitchSheet(_) => {
                 return None;
@@ -283,6 +284,7 @@ impl App {
                     entry("导出 SVG…", Action::ExportSvg, None, true, true),
                     entry("导出 Markdown…", Action::ExportMarkdown, None, true, true),
                     entry("导出 OPML…", Action::ExportOpml, None, true, true),
+                    entry("关于 Mindmap", Action::About, None, true, true),
                     entry("退出", Action::Quit, key(CMD, Key::Q), true, true),
                 ],
             },

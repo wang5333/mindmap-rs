@@ -12,7 +12,7 @@
 use crate::{Action, App, MenuItem as Item, Shortcut};
 use eframe::egui;
 use muda::accelerator::{Accelerator, Code, Modifiers};
-use muda::{AboutMetadata, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
@@ -114,13 +114,7 @@ impl NativeMenu {
 
         // 第一个子菜单在 macOS 上就是以应用名命名的那一个。
         let app_menu = Submenu::new("Mindmap", true);
-        let about = AboutMetadata {
-            name: Some("Mindmap".into()),
-            version: Some(env!("CARGO_PKG_VERSION").into()),
-            ..Default::default()
-        };
         app_menu.append_items(&[
-            &PredefinedMenuItem::about(Some("关于 Mindmap"), Some(about)),
             &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::services(Some("服务")),
             &PredefinedMenuItem::separator(),
@@ -157,6 +151,7 @@ impl NativeMenu {
                         // 保留系统菜单位置，动作仍由统一的命令入口处理。
                         match entry.action {
                             Action::Minimize => window.append(&native)?,
+                            Action::About => app_menu.insert(&native, 0)?,
                             Action::Quit => app_menu.append(&native)?,
                             _ => submenu.append(&native)?,
                         }

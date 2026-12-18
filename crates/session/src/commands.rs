@@ -624,6 +624,20 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "app.about",
+        title: "关于 Mindmap，返回名称、版本、操作系统和处理器架构",
+        effect: Effect::Query,
+        params: &[],
+        run: |_, _| {
+            Ok(json!({
+                "name": "Mindmap",
+                "version": env!("CARGO_PKG_VERSION"),
+                "os": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+            }))
+        },
+    },
+    CommandSpec {
         id: "app.quit",
         title: "请求退出连接的应用，有未保存的修改时由用户确认。无窗口时仅检查是否需要确认",
         effect: Effect::View,

@@ -4389,3 +4389,14 @@ fn desktop_select_images() {
     app.perform(Action::SelectImages);
     assert_eq!(app.selection_count(), 0);
 }
+
+#[test]
+fn test_about_dialog() {
+    let mut h = harness();
+    h.state_mut().perform(Action::About);
+    h.run();
+    h.get_by_label("关闭关于").click();
+    h.run();
+    assert!(h.query_by_label("关闭关于").is_none());
+    assert!(!h.state().session().is_dirty());
+}

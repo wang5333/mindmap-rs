@@ -2832,3 +2832,15 @@ fn select_images() {
     assert!(run(&mut s, "select.images", json!({"sheet": 99})).is_err());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn test_app_about() {
+    let mut s = Session::blank();
+    let r = ok(&mut s, "app.about", json!({}));
+    assert_eq!(r["name"], json!("Mindmap"));
+    assert_eq!(r["version"], json!(env!("CARGO_PKG_VERSION")));
+    assert_eq!(r["os"], json!(std::env::consts::OS));
+    assert_eq!(r["arch"], json!(std::env::consts::ARCH));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

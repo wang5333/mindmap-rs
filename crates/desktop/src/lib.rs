@@ -139,6 +139,7 @@ pub enum Action {
     TogglePanel,
     Find,
     GoToCentral,
+    About,
     Quit,
 }
 
@@ -287,6 +288,7 @@ pub struct App {
     center_root: bool,
     preview: Option<egui::ColorImage>,
     preview_texture: Option<egui::TextureHandle>,
+    about: Option<Value>,
     status: Option<String>,
     pending: Option<Pending>,
     rename: Option<Rename>,
@@ -349,6 +351,7 @@ impl App {
             center_root: true,
             preview: None,
             preview_texture: None,
+            about: None,
             status: None,
             pending: None,
             rename: None,
@@ -578,6 +581,11 @@ impl App {
                 ));
             }
             return self.change_tab(id, args);
+        }
+        if id == "app.about" {
+            let result = self.session.run(id, args)?;
+            self.about = Some(result.clone());
+            return Ok(result);
         }
         if id == "app.quit" {
             let mut value = self.session.run(id, args)?;
@@ -1400,6 +1408,9 @@ impl App {
             Action::Find => {
                 self.search.get_or_insert_default().focus = true;
             }
+            Action::About => {
+                self.run("app.about", json!({}));
+            }
             Action::Quit => {
                 self.run("app.quit", json!({}));
             }
@@ -1799,7 +1810,7 @@ impl App {
         for file in ctx.input(|i| i.raw.dropped_files.clone()) {
             self.perform(Action::OpenPath(file.path().to_path_buf()));
         }
-        if self.note_draft.is_none() && self.preview_size().is_none() {
+        if self.note_draft.is_none() && self.about.is_none() && self.preview_size().is_none() {
             self.handle_shortcuts(&ctx);
         }
 
@@ -1885,6 +1896,7 @@ impl App {
             });
 
         self.show_preview(&ctx);
+        self.about_dialog(&ctx);
         self.note_dialog(&ctx);
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
@@ -2503,6 +2515,24 @@ impl App {
             .or_else(|| self.preview_texture.as_ref().map(|t| t.resolution()))
     }
 
+    fn about_dialog(&mut self, ctx: &egui::Context) {
+        let Some(v) = &self.about else {
+            return;
+        };
+        let response = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
+            ui.heading("关于 Mindmap");
+
+            for (k, label) in [("version", "版本"), ("os", "系统"), ("arch", "架构")] {
+                if let Some(s) = v.get(k).and_then(|x| x.as_str()) {
+                    ui.label(format!("{label}  {s}"));
+                }
+            }
+            ui.button("关闭关于").clicked()
+        });
+        if response.inner || response.should_close() {
+            self.about = None;
+        }
+    }
     fn note_dialog(&mut self, ctx: &egui::Context) {
         let Some((topic, mut new_text, first_open)) = self.note_draft.take() else {
             return;
