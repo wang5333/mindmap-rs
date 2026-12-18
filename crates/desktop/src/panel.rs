@@ -598,32 +598,48 @@ fn set_value(pick: &mut Pick, id: &str, command: &'static str, value: Option<Str
 }
 
 impl App {
-    pub(super) fn zen_marker(&mut self, ctx: &egui::Context) {
-        if self.session.view().zen_popup != Some("marker") {
-            return;
-        }
+    pub(super) fn zen_popover(&mut self, ctx: &egui::Context) {
+        let (title, cmd, marker) = match self.session.view().zen_popup {
+            Some("marker") => ("专注标记", "zen.markerPopover", true),
+            Some("style") => ("专注样式", "zen.stylePopover", false),
+            _ => return,
+        };
+
         let mut open = true;
         let mut pick: Pick = None;
-        egui::Window::new("专注标记")
-            .default_width(270.0)
+
+        egui::Window::new(title)
+            .default_width(300.0)
             .collapsible(false)
             .open(&mut open)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(320.0)
+                    .max_height(360.0)
                     .show(ui, |ui| {
                         ui.add_enabled_ui(
                             matches!(self.session.access(), Access::Editable),
-                            |ui| pick = self.marker_controls(ui),
+                            |ui| {
+                                if marker {
+                                    pick = self.marker_controls(ui);
+                                } else if self.selection_count() == 1
+                                    && let Some(key) = self.selected_key()
+                                {
+                                    pick = self.topic_controls(ui, key);
+                                } else {
+                                    ui.label("请单选一个主题");
+                                }
+                            },
                         );
                     });
             });
-        if let Some((cmd, args)) = pick {
+
+        if let Some((command, args)) = pick {
             self.commit_edit();
-            self.run(cmd, args);
+            self.run(command, args);
         }
+
         if !open {
-            self.run("zen.markerPopover", json!({"enabled": false}));
+            self.run(cmd, json!({"enabled": false}));
         }
     }
 }

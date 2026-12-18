@@ -15,6 +15,12 @@ impl App {
                 {
                     self.run("zen.markerPopover", json!({}));
                 }
+                if ui
+                    .selectable_label(self.session.view().zen_popup == Some("style"), "样式")
+                    .clicked()
+                {
+                    self.run("zen.stylePopover", json!({}));
+                }
                 if ui.button("快捷键").clicked() {
                     self.run("zen.shortcuts", json!({}));
                 }

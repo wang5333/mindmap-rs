@@ -3523,3 +3523,41 @@ fn zen_marker_popover_session() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn test_zen_popover_session() {
+    let mut s = Session::blank();
+
+    // 非专注时拒绝
+    let r = run(&mut s, "zen.stylePopover", json!({}));
+    assert!(r.is_err());
+
+    // 进入专注
+    ok(&mut s, "zen.toggle", json!({}));
+    assert_eq!(s.view().zen, Some(false));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+
+    // 打开标记弹层
+    ok(&mut s, "zen.markerPopover", json!({ "enabled": true }));
+    assert_eq!(s.view().zen_popup, Some("marker"));
+
+    // 打开样式弹层，与标记互斥
+    ok(&mut s, "zen.stylePopover", json!({ "enabled": true }));
+    assert_eq!(s.view().zen_popup, Some("style"));
+
+    // 关闭非活动弹层（marker）不能误关当前活动的 style
+    ok(&mut s, "zen.markerPopover", json!({ "enabled": false }));
+    assert_eq!(s.view().zen_popup, Some("style"));
+
+    // 关闭活动弹层
+    ok(&mut s, "zen.stylePopover", json!({ "enabled": false }));
+    assert_eq!(s.view().zen_popup, None);
+
+    // 退出专注清空弹层
+    ok(&mut s, "zen.markerPopover", json!({ "enabled": true }));
+    assert_eq!(s.view().zen_popup, Some("marker"));
+    ok(&mut s, "zen.toggle", json!({}));
+    assert_eq!(s.view().zen, None);
+    assert_eq!(s.view().zen_popup, None);
+}

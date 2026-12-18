@@ -908,18 +908,14 @@ static REGISTRY: &[CommandSpec] = &[
         title: "在专注模式切换标记弹层，单选主题后可编辑标记",
         effect: Effect::View,
         params: &[ENABLED],
-        run: |s, args| {
-            if s.view.zen.is_none() {
-                return Err(CommandError::BadArgs("请先进入专注模式".into()));
-            }
-            let enabled = flag(args, "enabled").unwrap_or(s.view.zen_popup != Some("marker"));
-            if enabled {
-                s.view.zen_popup = Some("marker");
-            } else if s.view.zen_popup == Some("marker") {
-                s.view.zen_popup = None;
-            }
-            Ok(json!({"enabled": enabled}))
-        },
+        run: |s, args| zen_popup(s, args, "marker"),
+    },
+    CommandSpec {
+        id: "zen.stylePopover",
+        title: "在专注模式切换样式弹层，单选主题后可编辑格式",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s: &mut Session, args: &Args| zen_popup(s, args, "style"),
     },
     CommandSpec {
         id: "view.fullScreen",
@@ -3543,4 +3539,17 @@ pub fn zen_keys() -> Vec<(&'static str, &'static str)> {
         ("重做", redo),
         ("切换专注模式", exit),
     ]
+}
+
+fn zen_popup(s: &mut Session, args: &Args, name: &'static str) -> Result<Value, CommandError> {
+    if s.view.zen.is_none() {
+        return Err(CommandError::BadArgs("请先进入专注模式".into()));
+    }
+    let enabled = flag(args, "enabled").unwrap_or(s.view.zen_popup != Some(name));
+    if enabled {
+        s.view.zen_popup = Some(name);
+    } else if s.view.zen_popup == Some(name) {
+        s.view.zen_popup = None;
+    }
+    Ok(json!({ "enabled": enabled }))
 }

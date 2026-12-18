@@ -5096,3 +5096,64 @@ fn zen_marker_popover_desktop() {
     let topic = d.topic(d.find(&a).unwrap()).unwrap();
     assert!(topic.extra.get("markers").is_none());
 }
+
+#[test]
+fn test_zen_popover_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+
+    let original = own_style(&h, "A", "svg:fill");
+    // 进入专注
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+
+    // 打开样式弹层
+    h.get_by_label("样式").click();
+    h.run();
+
+    // 点击填充颜色
+    h.get_by_label("填充颜色 #C0392B").click();
+    h.run();
+
+    assert_eq!(own_style(&h, "A", "svg:fill").as_deref(), Some("#C0392B"),);
+
+    // 撤销恢复初值
+    h.state_mut().perform(Action::Undo);
+    h.run();
+
+    assert_eq!(
+        own_style(&h, "A", "svg:fill").as_deref(),
+        original.as_deref(),
+    );
+}
+
+#[test]
+fn zen_popovers_without_selection() {
+    let mut h = harness();
+    h.state_mut().select(None);
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+
+    // 打开标记弹层
+    h.get_by_label("标记").click();
+    h.run();
+
+    // 无选区时弹层显示提示文字
+    h.get_by_label("请单选一个主题");
+
+    assert!(h.query_by_label("priority-1").is_none());
+
+    // 再次点击标记关闭弹层
+    h.get_by_label("标记").click();
+    h.run();
+
+    assert!(h.state().session().view().zen_popup.is_none());
+    h.get_by_label("样式").click();
+    h.run();
+    h.get_by_label("请单选一个主题");
+    assert!(h.query_by_label("填充颜色 #C0392B").is_none());
+    assert!(!h.state().session().is_dirty());
+}
