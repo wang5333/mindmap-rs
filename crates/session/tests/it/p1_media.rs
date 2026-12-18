@@ -650,3 +650,491 @@ fn p1_web_display_mode_preview_caches_real_metadata() {
     );
     assert_eq!(s.doc().revision(), before, "失败必须整体回滚");
 }
+
+// ---- 批次三：audio.play / marker.custom / marker.legend ----
+
+/// 手工构造合法 WAV 字节（PCM 16bit 单声道）。
+fn make_wav(duration_ms: u32, sample_rate: u32) -> Vec<u8> {
+    let samples = sample_rate as u64 * u64::from(duration_ms) / 1000;
+    let data_len = (samples * 2) as u32;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.extend(std::iter::repeat_n(0u8, data_len as usize));
+    out
+}
+
+fn custom_groups(s: &Session, sheet: usize) -> Vec<Value> {
+    sheet_field(s, sheet, "customMarkerGroups")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+#[test]
+fn p1_audio_play_validates_real_resource_format_and_duration() {
+    let dir = TempDir::new("audio-play-validate");
+    let wav = make_wav(1500, 44100);
+    let wav_path = dir.path("voice.wav");
+    std::fs::write(&wav_path, &wav).unwrap();
+
+    let mut s = Session::blank_seeded(4301);
+    let r = root(&mut s, 0);
+    ok(
+        &mut s,
+        "insert.audioNote",
+        json!({ "topic": r, "path": wav_path }),
+    );
+
+    // 引擎层真实解析音频：格式、真实时长、资源就绪状态
+    let play = ok(
+        &mut s,
+        "audio.play",
+        json!({ "topic": r, "action": "play", "speed": 1.5 }),
+    );
+    assert_eq!(play["playing"], true);
+    assert_eq!(play["format"], "wav", "必须真实识别 WAV 格式");
+    assert_eq!(play["resourceReady"], true, "包内音频资源必须真实可读");
+    let real_ms = play["realDurationMs"].as_u64().expect("必须解析出真实时长");
+    assert!(
+        (1400..=1600).contains(&real_ms),
+        "真实时长应约 1500ms，实际 {real_ms}"
+    );
+    // 如实汇报系统层边界：引擎不做真实音频输出
+    assert_eq!(play["actualPlayback"], false, "引擎层不得谎报已真实发声");
+    assert_eq!(play["playbackHandoff"], "desktop.audio_output");
+
+    // 暂停记录位置，status 只读不改
+    ok(
+        &mut s,
+        "audio.play",
+        json!({ "topic": r, "action": "pause", "positionMs": 600 }),
+    );
+    let status = ok(
+        &mut s,
+        "audio.play",
+        json!({ "topic": r, "action": "status" }),
+    );
+    assert_eq!(status["playing"], false);
+    assert_eq!(status["positionMs"], 600);
+    assert_eq!(status["format"], "wav");
+
+    // 损坏音频：拒绝播放并如实报错
+    let dir2 = TempDir::new("audio-corrupt");
+    let bad_path = dir2.path("broken.wav");
+    std::fs::write(&bad_path, b"not a real wave file at all").unwrap();
+    let t2 = add(&mut s, &r, "坏音频");
+    ok(
+        &mut s,
+        "insert.audioNote",
+        json!({ "topic": t2, "path": bad_path, "durationMs": 5000 }),
+    );
+    let err = run(
+        &mut s,
+        "audio.play",
+        json!({ "topic": t2, "action": "play" }),
+    )
+    .expect_err("损坏音频必须拒绝播放");
+    assert!(
+        err.to_string().contains("音频") || err.to_string().contains("格式"),
+        "错误须如实说明音频无效：{err}"
+    );
+}
+
+#[test]
+fn p1_marker_custom_import_packaging_and_group_management() {
+    let dir = TempDir::new("marker-custom");
+    let png = sample_png();
+    let png_path = dir.path("vip.png");
+    std::fs::write(&png_path, &png).unwrap();
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#FFAA00"/></svg>"##;
+    let svg_path = dir.path("flag.svg");
+    std::fs::write(&svg_path, svg.as_bytes()).unwrap();
+
+    let mut s = Session::blank_seeded(4302);
+    let r = root(&mut s, 0);
+    let t1 = add(&mut s, &r, "主题一");
+    let t2 = add(&mut s, &r, "主题二");
+
+    // 导入 PNG：真实读字节、校验格式、打包进文件包
+    let imp = ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "import", "path": png_path, "name": "VIP", "group": "优先" }),
+    );
+    let marker_id = imp["markerId"].as_str().unwrap().to_string();
+    let resource = imp["resource"].as_str().expect("必须返回包内资源");
+    assert!(
+        resource.starts_with("xap:resources/"),
+        "标记资源必须打包进文件包"
+    );
+    let entry = resource.strip_prefix("xap:").unwrap();
+    assert_eq!(
+        s.package().entry_bytes(entry).unwrap().as_deref(),
+        Some(png.as_slice()),
+        "打包的标记字节必须与原图逐字节一致"
+    );
+
+    // 导入 SVG 到同组
+    let imp2 = ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "import", "path": svg_path, "name": "旗帜", "group": "优先" }),
+    );
+    let svg_marker = imp2["markerId"].as_str().unwrap().to_string();
+
+    // customMarkerGroups 真实写入画布（docs/format/02 §11.3）
+    let groups = custom_groups(&s, 0);
+    assert_eq!(groups.len(), 1, "应只有一个自定义分组");
+    assert_eq!(groups[0]["id"], "优先");
+    let ids: Vec<&str> = groups[0]["markers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(ids.contains(&marker_id.as_str()));
+    assert!(ids.contains(&svg_marker.as_str()));
+
+    // 应用到主题：引用真实写入，组内互斥
+    ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "apply", "topic": t1, "markerId": marker_id }),
+    );
+    assert!(
+        field(&s, &t1, "markers")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["markerId"] == marker_id),
+        "主题必须真实引用自定义标记"
+    );
+    ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "apply", "topic": t1, "markerId": svg_marker }),
+    );
+    let arr = field(&s, &t1, "markers")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        !arr.iter().any(|m| m["markerId"] == marker_id)
+            && arr.iter().any(|m| m["markerId"] == svg_marker),
+        "同组标记必须互斥替换"
+    );
+    // 另一主题引用第一个标记（制造「使用中」状态）
+    ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "apply", "topic": t2, "markerId": marker_id }),
+    );
+
+    // 组间移动
+    ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "createGroup", "group": "次要" }),
+    );
+    ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "move", "markerId": svg_marker, "toGroup": "次要" }),
+    );
+    let groups = custom_groups(&s, 0);
+    assert_eq!(groups.len(), 2);
+    let secondary = groups.iter().find(|g| g["id"] == "次要").unwrap();
+    assert!(
+        secondary["markers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == svg_marker),
+        "移动后标记必须在目标组"
+    );
+
+    // 删除使用中的分组被拒；force 后真实清除引用
+    assert!(
+        run(
+            &mut s,
+            "marker.custom",
+            json!({ "action": "deleteGroup", "group": "优先" })
+        )
+        .is_err(),
+        "使用中的分组必须拒绝删除"
+    );
+    ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "deleteGroup", "group": "优先", "force": true }),
+    );
+    assert!(
+        field(&s, &t2, "markers").is_none()
+            || !field(&s, &t2, "markers")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["markerId"] == marker_id),
+        "强制删除组必须清除主题上的引用"
+    );
+    // 资源字节仍保留在包内（数据不丢原则）
+    assert!(
+        s.package().entry_bytes(entry).unwrap().is_some(),
+        "删除分组不得丢失已打包资源字节"
+    );
+
+    // 保存重开往返：分组结构、资源字节、主题引用全部保持
+    let xmind = dir.path("markers.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind }));
+    let reopened = Session::open(PathBuf::from(&xmind).as_path()).unwrap();
+    let groups2 = custom_groups(&reopened, 0);
+    assert_eq!(groups2.len(), 1, "重开后只剩次要组");
+    assert_eq!(groups2[0]["id"], "次要");
+    assert_eq!(
+        reopened.package().entry_bytes(entry).unwrap().as_deref(),
+        Some(png.as_slice()),
+        "重开后标记资源字节必须逐字节一致"
+    );
+    let arr = field(&reopened, &t1, "markers")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(arr.iter().any(|m| m["markerId"] == svg_marker));
+
+    // 撤销/重做链条可用
+    let mut s2 = Session::blank_seeded(4303);
+    let rr = root(&mut s2, 0);
+    let tt = add(&mut s2, &rr, "撤销测试");
+    let imp = ok(
+        &mut s2,
+        "marker.custom",
+        json!({ "action": "import", "path": png_path, "name": "撤销标记" }),
+    );
+    let undo_mid = imp["markerId"].as_str().unwrap().to_string();
+    ok(
+        &mut s2,
+        "marker.custom",
+        json!({ "action": "apply", "topic": tt, "markerId": undo_mid }),
+    );
+    ok(&mut s2, "edit.undo", json!({}));
+    assert!(
+        field(&s2, &tt, "markers").is_none(),
+        "撤销 apply 必须清除主题标记引用"
+    );
+    ok(&mut s2, "edit.redo", json!({}));
+    assert!(field(&s2, &tt, "markers").is_some(), "重做必须恢复标记引用");
+
+    // 坏文件拒绝导入
+    let bad_path = dir.path("fake.png");
+    std::fs::write(&bad_path, b"not a png").unwrap();
+    assert!(
+        run(
+            &mut s,
+            "marker.custom",
+            json!({ "action": "import", "path": bad_path, "name": "坏图" })
+        )
+        .is_err(),
+        "损坏图片必须拒绝导入"
+    );
+}
+
+#[test]
+fn p1_marker_custom_imports_xrb_zip_and_jpeg() {
+    let dir = TempDir::new("marker-xrb");
+    // xrb 按 zip 容器处理：内含一张 png（stored 方式写入）
+    let png = sample_png();
+    let xrb_bytes = stored_zip(&[("marker.png", png.as_slice())]);
+    let xrb_path = dir.path("pack.xrb");
+    std::fs::write(&xrb_path, &xrb_bytes).unwrap();
+    // jpeg 魔数最小头
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    jpeg.extend_from_slice(&[0, 16]);
+    jpeg.extend_from_slice(b"JFIF\0");
+    jpeg.extend(std::iter::repeat_n(0u8, 32));
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    let jpg_path = dir.path("photo.jpg");
+    std::fs::write(&jpg_path, &jpeg).unwrap();
+
+    let mut s = Session::blank_seeded(4304);
+    let r = root(&mut s, 0);
+
+    let imp = ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "import", "path": xrb_path, "name": "打包标记" }),
+    );
+    assert_eq!(imp["format"], "png", "xrb 内的 png 应被真实解包识别");
+    let resource = imp["resource"].as_str().unwrap();
+    let entry = resource.strip_prefix("xap:").unwrap();
+    assert_eq!(
+        s.package().entry_bytes(entry).unwrap().as_deref(),
+        Some(png.as_slice()),
+        "xrb 解包后的字节必须与原 png 逐字节一致"
+    );
+
+    let imp2 = ok(
+        &mut s,
+        "marker.custom",
+        json!({ "action": "import", "path": jpg_path, "name": "JPEG 标记" }),
+    );
+    assert_eq!(imp2["format"], "jpg");
+    assert!(
+        imp2["resource"]
+            .as_str()
+            .unwrap()
+            .starts_with("xap:resources/")
+    );
+    let _ = r;
+}
+
+#[test]
+fn p1_marker_legacy_flow_upgraded_to_real_packaging() {
+    // 兼容旧调用形态（name+color）：升级为真实分组与程序化矢量资源，资源真实打包
+    let mut s = Session::blank_seeded(4305);
+    let r = root(&mut s, 0);
+    let cm = ok(
+        &mut s,
+        "marker.custom",
+        json!({ "topic": r, "name": "VIP", "color": "#FF0000" }),
+    );
+    assert_eq!(cm["markerId"], "custom-vip");
+    let resource = cm["resource"]
+        .as_str()
+        .expect(" legacy 形态也必须真实打包矢量资源");
+    assert!(resource.starts_with("xap:resources/"));
+    let entry = resource.strip_prefix("xap:").unwrap();
+    let bytes = s.package().entry_bytes(entry).unwrap().unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("<svg"), "生成的标记资源必须是真实 SVG 矢量");
+    assert!(text.contains("#FF0000"), "SVG 必须使用传入颜色");
+    let groups = custom_groups(&s, 0);
+    assert_eq!(groups.len(), 1);
+    assert!(
+        field(&s, &r, "markers")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["markerId"] == "custom-vip")
+    );
+}
+
+#[test]
+fn p1_marker_legend_computes_real_usage_and_positions() {
+    let mut s = Session::blank_seeded(4306);
+    let r = root(&mut s, 0);
+    let t1 = add(&mut s, &r, "甲");
+    let t2 = add(&mut s, &r, "乙");
+    let t3 = add(&mut s, &r, "丙");
+
+    // 内置标记 + 自定义标记混合使用
+    ok(
+        &mut s,
+        "insert.marker",
+        json!({ "topic": t1, "marker": "priority-1" }),
+    );
+    ok(
+        &mut s,
+        "insert.marker",
+        json!({ "topic": t2, "marker": "priority-1" }),
+    );
+    ok(
+        &mut s,
+        "insert.marker",
+        json!({ "topic": t2, "marker": "smiley-smile" }),
+    );
+    let cm = ok(
+        &mut s,
+        "marker.custom",
+        json!({ "topic": t3, "name": "客户", "color": "#00AA00" }),
+    );
+    let customer_id = cm["markerId"].as_str().unwrap().to_string();
+
+    let lg = ok(
+        &mut s,
+        "marker.legend",
+        json!({ "enabled": true, "x": 24.0, "y": 48.0 }),
+    );
+    assert_eq!(lg["enabled"], true);
+    // 图例真实统计画布使用情况：priority-1 用了 2 次，其余各 1 次
+    let entries = lg["entries"].as_array().expect("必须返回真实图例条目");
+    let p1 = entries
+        .iter()
+        .find(|e| e["markerId"] == "priority-1")
+        .expect("缺少 priority-1 条目");
+    assert_eq!(p1["count"], 2, "必须统计真实使用次数");
+    assert_eq!(p1["kind"], "builtin");
+    let custom = entries
+        .iter()
+        .find(|e| e["markerId"] == customer_id)
+        .expect("缺少自定义条目");
+    assert_eq!(custom["kind"], "custom");
+    assert_eq!(
+        custom["name"], "客户",
+        "自定义标记名称必须来自 customMarkerGroups"
+    );
+    // 未使用的内置标记不得出现在图例
+    assert!(
+        !entries.iter().any(|e| e["markerId"] == "priority-2"),
+        "未使用的标记不得进入图例"
+    );
+    // 位置真实持久化
+    let legend_field = sheet_field(&s, 0, "legend").unwrap();
+    assert_eq!(legend_field["position"]["x"], 24.0);
+    assert_eq!(legend_field["position"]["y"], 48.0);
+
+    // 描述覆盖：优先用说明文字
+    let lg2 = ok(
+        &mut s,
+        "marker.legend",
+        json!({ "enabled": true, "marker": "priority-1", "description": "最高优先级" }),
+    );
+    let entries2 = lg2["entries"].as_array().unwrap();
+    let p1b = entries2
+        .iter()
+        .find(|e| e["markerId"] == "priority-1")
+        .unwrap();
+    assert_eq!(p1b["name"], "最高优先级", "说明文字必须覆盖默认名称");
+
+    // 移动图例（改位置）与隐藏
+    let lg3 = ok(&mut s, "marker.legend", json!({ "x": 100.0, "y": 200.0 }));
+    assert_eq!(
+        sheet_field(&s, 0, "legend").unwrap()["position"]["x"],
+        100.0
+    );
+    assert_eq!(lg3["enabled"], true, "未显式关闭时保持可见");
+    let lg4 = ok(&mut s, "marker.legend", json!({ "enabled": false }));
+    assert_eq!(lg4["enabled"], false);
+    assert_eq!(
+        sheet_field(&s, 0, "legend").unwrap()["visibility"],
+        "hidden"
+    );
+
+    // 导出绘制接线边界如实汇报
+    assert_eq!(
+        lg4["renderedByExport"], false,
+        "引擎层必须如实说明图例导出绘制尚待渲染层接线"
+    );
+
+    // 撤销恢复可见性与位置
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        sheet_field(&s, 0, "legend").unwrap()["visibility"],
+        "visible"
+    );
+}

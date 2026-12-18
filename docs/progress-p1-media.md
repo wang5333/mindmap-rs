@@ -47,3 +47,22 @@
   - `p1_web_display_mode_preview_caches_real_metadata`：preview 模式真实缓存元数据、icon 移除 mode、抓取失败整体回滚。
 - **受限项（如实汇报）**：https 抓取依赖系统 curl 存在；预览图下载失败时降级保留远端 URL 并在 `degraded` 中如实说明；iframe/oEmbed 解析只覆盖 HTML 静态标签与 JSON 端点，不执行 JavaScript（与「禁止内嵌浏览器」硬约束一致）。嵌入内容的实际画面展示属 desktop 层接线。
 - **commit**：见 git log。
+
+## 批次三：#254 `audio.play`、#262 `marker.custom`、#263 `marker.legend`（3 项 P1）
+
+- **改前问题**：
+  - `audio.play` 只写播放状态偏好，从不读取音频资源本身（审计判定「模拟结果」）；
+  - `marker.custom` 只在偏好里登记 `{id,name,color}` 伪目录，无文件导入、无分组管理、无资源打包、不写 `customMarkerGroups`；
+  - `marker.legend` 只记录开关与说明文字，不统计画布真实使用、不支持移动位置、与导出无任何接线说明。
+- **改后实现**：
+  - `audio.play`：真实从文件包读取 `xap:` 音频字节，魔数识别 wav/mp3/m4a/ogg/flac，WAV 解析 fmt/data 计算真实时长、m4a 扫描 mvhd box；播放前校验资源就绪与格式可识别，损坏/缺失/未知格式明确拒绝；维护 positionMs 播放位置（pause 保持、stop 归零）；返回 `actualPlayback:false, playbackHandoff:"desktop.audio_output"` 如实汇报真实发声属系统层。
+  - `marker.custom`：完整动作集——`import`（png/jpg/svg/xrb 真实读字节、魔数/XML 校验、xrb 按 zip 容器解出第一张图片（stored 条目；压缩条目如实报错）、字节 `stage_resource` 真实打包进文件包）、`apply`（组内互斥应用）、`createGroup`/`renameGroup`/`deleteGroup`（使用中拒绝，force 清除引用、资源字节按数据不丢原则保留）/`move`/`list`，分组真实写入画布 `customMarkerGroups`（docs/format/02 §11.3）；无 action 兼容形态升级为程序化生成原创 SVG 徽标（颜色+首字符参数化）真实打包。中文等非 ASCII 名称经码位转写生成互不冲突的标记 ID。
+  - `marker.legend`：真实遍历画布统计使用次数生成 `entries`（markerId/kind/group/count/name/firstTopic，自定义名称取自 customMarkerGroups，说明文字覆盖优先）；`x`/`y` 移动位置持久化；enabled 未给时保持当前可见性；返回 `renderedByExport:false, renderHandoff:"export-and-desktop"` 如实汇报导出绘制接线边界。
+- **验证证据**（`crates/session/tests/it/p1_media.rs`）：
+  - `p1_audio_play_validates_real_resource_format_and_duration`：真实 WAV 字节往返，`format:"wav"`、`realDurationMs≈1500`、资源就绪；pause 记录 positionMs=600、status 只读；构造损坏音频拒绝播放；
+  - `p1_marker_custom_import_packaging_and_group_management`：PNG/SVG 导入字节逐字节一致、customMarkerGroups 结构、组内互斥、组间移动、使用中拒删、force 清除引用且资源字节保留、保存重开全部保持、撤销/重做链条；
+  - `p1_marker_custom_imports_xrb_zip_and_jpeg`：xrb(zip) 解包 png 字节逐字节一致、jpeg 魔数识别；
+  - `p1_marker_legacy_flow_upgraded_to_real_packaging`：兼容形态生成真实 SVG 矢量资源（含传入颜色）并打包；
+  - `p1_marker_legend_computes_real_usage_and_positions`：entries 真实计数（priority-1 ×2）、未使用标记缺席、自定义名称解析、位置持久化与移动、说明覆盖、撤销恢复可见性。
+- **受限项（如实汇报）**：xrb 压缩条目不解压（无 zip 依赖权限）；mp3/ogg/flac 只识别格式不计算时长（如实为 null）；图例在导出 SVG/画布上的实际绘制待 W2/桌面渲染层接线。
+- **commit**：见 git log。
