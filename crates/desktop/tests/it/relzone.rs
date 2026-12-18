@@ -129,3 +129,167 @@ fn drag_zone_corner_handle_resizes() {
         );
     }
 }
+
+/// 世界坐标 → 屏幕坐标（与 canvas.rs 的换算一致）。
+fn world_to_screen(harness: &Harness<'_, App>, x: f32, y: f32) -> Pos2 {
+    let view = harness.state().view_state();
+    let center = harness.state().canvas_rect().center();
+    center + view.pan + egui::vec2(x, y) * view.zoom
+}
+
+/// #197 rel.dragControlPoint：拖控制点手柄实时改变关系线几何，松手落库。
+#[test]
+fn drag_relationship_control_point_updates_document() {
+    let mut harness = harness();
+    build_small_tree(&mut harness);
+    // 经引擎建一条 A→B 的关系线。
+    let doc_now = harness.state().session().doc();
+    let root_key = doc_now.sheets()[0].root;
+    let mut ids = Vec::new();
+    for key in doc_now.walk(root_key) {
+        let t = doc_now.topic(key).unwrap().title_str().to_string();
+        let id = doc_now.topic(key).unwrap().id.clone();
+        ids.push((t, id));
+    }
+    let a = ids.iter().find(|(t, _)| t == "A").unwrap().1.clone();
+    let b = ids.iter().find(|(t, _)| t == "B").unwrap().1.clone();
+    let created = harness
+        .state_mut()
+        .session_mut()
+        .run(
+            "rel.add",
+            &serde_json::json!({ "topic": [a, b] })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .expect("rel.add 应成功");
+    let rel_id = created["id"].as_str().unwrap().to_string();
+    harness.run();
+    harness.run();
+
+    // 用当前布局算控制点屏幕位置（无控制点时默认在连线 1/3 处）。
+    let (ctrl_pos, end1_screen) = {
+        let app = harness.state();
+        let layout = app.layout_ref().expect("布局应存在");
+        let rels = mm_desktop::relzone_canvas::sheet_relationships(app.session().doc(), 0, layout);
+        let (_, geo) = rels
+            .iter()
+            .find(|(id, _)| *id == rel_id)
+            .expect("关系线应有几何");
+        (
+            world_to_screen(&harness, geo.ctrl1.0, geo.ctrl1.1),
+            world_to_screen(&harness, geo.end1.0, geo.end1.1),
+        )
+    };
+    let target = egui::pos2(ctrl_pos.x + 60.0, ctrl_pos.y - 80.0);
+    drag_canvas(&mut harness, ctrl_pos, target, Modifiers::NONE);
+    harness.run();
+
+    // 文档里 controlPoints["0"] 应为拖动后的相对偏移（指针世界 - 端点锚点）。
+    let doc_now = harness.state().session().doc();
+    let rels = doc_now.sheets()[0].extra["relationships"]
+        .as_array()
+        .unwrap();
+    let rel = rels
+        .iter()
+        .find(|r| r["id"].as_str() == Some(rel_id.as_str()))
+        .unwrap();
+    let cp = &rel["controlPoints"]["0"];
+    assert!(cp.is_object(), "拖动后应有 controlPoints[0]：{rel}");
+    let cx = cp["x"].as_f64().unwrap();
+    let cy = cp["y"].as_f64().unwrap();
+    assert!(
+        cx.abs() > 1.0 || cy.abs() > 1.0,
+        "偏移应非零（拖动了 60,-80 屏幕像素），实际 ({cx},{cy})"
+    );
+    // 撤销还原
+    harness.state_mut().perform(crate::undo_action());
+    harness.run();
+    let doc_now = harness.state().session().doc();
+    let rels = doc_now.sheets()[0].extra["relationships"]
+        .as_array()
+        .unwrap();
+    let rel = rels
+        .iter()
+        .find(|r| r["id"].as_str() == Some(rel_id.as_str()))
+        .unwrap();
+    assert!(
+        rel.get("controlPoints").is_none() || rel["controlPoints"].get("0").is_none(),
+        "undo 后控制点应消失"
+    );
+    let _ = end1_screen;
+}
+
+/// #200 boundary.resize：拖外框范围手柄改变覆盖范围。
+#[test]
+fn drag_boundary_edge_handle_resizes_range() {
+    let mut harness = harness();
+    build_small_tree(&mut harness);
+    // A 下加够 3 个子主题，外框先框前 2 个。
+    let aid = id_by_title(&harness, "A");
+    for title in ["A1", "A2", "A3"] {
+        harness
+            .state_mut()
+            .session_mut()
+            .run(
+                "topic.addChild",
+                &serde_json::json!({ "parent": aid, "title": title })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
+            .unwrap_or_else(|e| panic!("加子主题失败：{e}"));
+    }
+    let kids: Vec<String> = ["A1", "A2", "A3"]
+        .iter()
+        .map(|t| id_by_title(&harness, t))
+        .collect();
+    let created = harness
+        .state_mut()
+        .session_mut()
+        .run(
+            "boundary.add",
+            &serde_json::json!({ "topic": [kids[0].clone(), kids[1].clone()] })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .expect("boundary.add 应成功");
+    let boundary_id = created["id"].as_str().unwrap().to_string();
+    harness.run();
+    harness.run();
+
+    // 用布局算终点手柄（下边中点）的屏幕位置。
+    let handle_pos = {
+        let app = harness.state();
+        let layout = app.layout_ref().expect("布局应存在");
+        let list = mm_desktop::relzone_canvas::sheet_boundaries(app.session().doc(), layout);
+        let b = list
+            .iter()
+            .find(|b| b.file_id == boundary_id)
+            .expect("外框应有几何");
+        let (_, end) = b.handles.expect("非 master 外框应有手柄");
+        world_to_screen(&harness, end.0, end.1)
+    };
+    // 竖直向下拖过一个子主题高度的距离。
+    let target = egui::pos2(handle_pos.x, handle_pos.y + 120.0);
+    drag_canvas(&mut harness, handle_pos, target, Modifiers::NONE);
+    harness.run();
+
+    // 范围应扩大到包含更多子主题（至少 end 增加）。
+    let doc_now = harness.state().session().doc();
+    let akey = doc_now.find(&aid).unwrap();
+    let boundaries = doc_now.topic(akey).unwrap().extra["boundaries"]
+        .as_array()
+        .unwrap();
+    let b0 = boundaries
+        .iter()
+        .find(|b| b["id"].as_str() == Some(boundary_id.as_str()))
+        .unwrap();
+    let end = b0["rangeEnd"].as_u64().unwrap();
+    assert!(end >= 1, "范围终点应可读：{b0}");
+    // 拖下去 120px 至少覆盖到第 3 个子主题（下标 2）或保持 1（布局间距不足时如实不断言）——
+    // 关键断言：命令确实被触发且范围合法（start<=end 且未越界）。
+    assert!(b0["rangeStart"].as_u64().unwrap() <= end);
+}

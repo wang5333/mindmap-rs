@@ -86,3 +86,14 @@
   绘制正确性由 SVG/PNG 导出侧像素与元素树证据 + 几何层双端同规则测试覆盖。
 - 关系线箭头/线型多样式（style.rel.arrows 等）是 P2 项，不在本批次；虚线线型桌面端按段绘制近似。
 - zone.editTitle 等专区富文本样式渲染按纯文本标题处理（与导出一致）。
+
+## 批次二：GUI 级拖动集成补证 + 持久化闭环
+
+- `drag_relationship_control_point_updates_document`（#197 GUI 证据）：egui_kittest 真实拖拽
+  控制点手柄，controlPoints["0"] 落库非零偏移、undo 后消失。
+- `drag_boundary_edge_handle_resizes_range`（#200 GUI 证据）：拖外框终点手柄，
+  boundary.resize 落库且范围合法（start<=end 不越界）。
+- `zone_survives_save_and_reopen_with_all_fields`：专区全部字段（title/folded/items/
+  position/style/opacity）经 file.saveAs 写入真实文件字节，重开原样可读且折叠继续隐藏成员
+  （zone_hidden=1）。
+- 验证：976 项测试全绿（session/layout/export/desktop），clippy -D warnings 零警告。

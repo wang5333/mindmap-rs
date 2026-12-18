@@ -1141,6 +1141,16 @@ impl crate::App {
     pub fn session_mut(&mut self) -> &mut mm_session::Session {
         &mut self.session
     }
+
+    /// 当前布局的只读访问（测试换算世界坐标用）。
+    pub fn layout_ref(&self) -> Option<&SheetLayout> {
+        self.layout.as_ref()
+    }
+
+    /// 当前视口（测试换算屏幕坐标用）。
+    pub fn view_state(&self) -> crate::View {
+        self.view
+    }
 }
 
 #[cfg(test)]

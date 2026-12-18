@@ -784,3 +784,53 @@ fn zone_arrange_changes_raster_pixels_in_overlap() {
         "arrangeBackward z1 后蓝回顶层：red={red4} blue={blue4}"
     );
 }
+
+/// 专区全链路持久化：zone 字段（含 folded/items/style/未知字段）经 save_to 写入
+/// 真实文件字节，重开后原样可读。
+#[test]
+fn zone_survives_save_and_reopen_with_all_fields() {
+    let mut s = Session::blank_seeded(815);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "持久成员");
+    let zid = ok(
+        &mut s,
+        "zone.create",
+        json!({ "items": [a.clone()], "title": "持久区", "x": 12.5, "y": -30.25, "width": 320, "height": 180 }),
+    )["id"].as_str().unwrap().to_string();
+    ok(
+        &mut s,
+        "style.zone.fill",
+        json!({ "zone": zid, "color": "#112233", "opacity": "0.4" }),
+    );
+    ok(&mut s, "zone.fold", json!({ "zone": zid }));
+
+    let dir = TempDir::new("zone-persist");
+    let path = dir.path("z.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": path }));
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.len() > 100, "文件应真实写入");
+
+    let reopen = Session::open(std::path::Path::new(&path)).unwrap();
+    let zones = sheet_field(&reopen, 0, "zones").unwrap();
+    let z = zones
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|z| z["id"].as_str() == Some(zid.as_str()))
+        .expect("重开后专区应存在");
+    assert_eq!(z["title"], "持久区");
+    assert_eq!(z["folded"], true, "折叠状态应持久化");
+    assert_eq!(z["items"], json!([a.clone()]));
+    assert_eq!(z["position"], json!({ "x": 12.5, "y": -30.25 }));
+    assert_eq!(z["style"]["properties"]["svg:fill"], "#112233");
+    assert_eq!(z["style"]["properties"]["svg:opacity"], "0.4");
+
+    // 重开后折叠继续生效：成员不参与排版
+    let layout = rl_layout(&reopen);
+    assert!(
+        !layout.nodes.iter().any(|n| n.topic == rl_key(&reopen, &a)),
+        "重开后折叠专区的成员仍应隐藏"
+    );
+    assert_eq!(layout.zone_hidden, 1);
+    let _ = r;
+}
