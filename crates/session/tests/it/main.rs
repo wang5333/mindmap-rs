@@ -9,6 +9,7 @@ mod boundary;
 mod clipboard;
 mod elements;
 mod find_replace;
+mod link_image;
 mod relationship;
 mod resources;
 mod sheet_fields;

@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 285 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 285 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 295 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 295 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,9 +21,9 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 215 | 215 | 63 |
+| Free | 361 | 222 | 222 | 63 |
 | Free（有限制） | 56 | 13 | 13 | 27 |
-| Pro | 78 | 46 | 46 | 3 |
+| Pro | 78 | 49 | 49 | 3 |
 | Pro+ | 28 | 7 | 7 | 4 |
 | 不适用 | 20 | 4 | 4 | 10 |
 
@@ -41,7 +41,7 @@
 | 选择 | 14 | 12 | 12 | 2 |
 | 主题 | 33 | 33 | 33 | 0 |
 | 关系与区域 | 24 | 18 | 18 | 0 |
-| 主题元素 | 61 | 26 | 26 | 0 |
+| 主题元素 | 61 | 36 | 36 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
 | 文本样式 | 14 | 13 | 13 | 0 |
 | 主题样式 | 21 | 14 | 14 | 0 |
@@ -364,13 +364,13 @@
 | 未做 | 项目工作日日历（工作日、例外规则：每日/每周/每月/每年、导入日历、保存为日历） | `task.workingDays` |  | Pro+ |  |
 | 未做 | 突出已完成/未完成的任务或待办 | `task.highlight` |  | Pro |  |
 | 有测试 | 插入网页链接 | `insert.webLink` |  | Free | ⌘K |
-| 未做 | 网页链接显示方式（图标 / 链接预览 / 嵌入内容） | `link.webDisplayMode` |  | Free |  |
+| 有测试 | 网页链接显示方式（图标 / 链接预览 / 嵌入内容） | `link.webDisplayMode` |  | Free |  |
 | 未做 | 刷新链接内容 | `link.refresh` |  | Free |  |
-| 未做 | 重设嵌入尺寸 | `link.resetEmbedSize` |  | Free |  |
+| 有测试 | 重设嵌入尺寸 | `link.resetEmbedSize` |  | Free |  |
 | 未做 | 插入嵌入链接（视频等网页嵌入） | `insert.embedLink` |  | Free |  |
-| 未做 | 插入主题链接（可选同时为目标添加返回链接） | `insert.topicLink` |  | Pro |  |
-| 未做 | 插入本地文件链接 | `insert.fileLink` |  | Pro |  |
-| 未做 | 插入本地文件夹链接 | `insert.folderLink` |  | Pro |  |
+| 有测试 | 插入主题链接（可选同时为目标添加返回链接） | `insert.topicLink` |  | Pro |  |
+| 有测试 | 插入本地文件链接 | `insert.fileLink` |  | Pro |  |
+| 有测试 | 插入本地文件夹链接 | `insert.folderLink` |  | Pro |  |
 | 未做 | 打开 / 复制 / 编辑 / 移除链接 | `link.open` |  | Free |  |
 | 未做 | 插入附件 | `insert.attachment` |  | Pro |  |
 | 有测试 | 移除附件 | `attachment.remove` |  | Pro |  |
@@ -391,11 +391,11 @@
 | 未做 | 修改图片 | `image.change` |  | Free |  |
 | 有测试 | 预览图片 | `image.preview` |  | Free |  |
 | 未做 | 向左旋转图片 | `image.rotateLeft` |  | Free |  |
-| 未做 | 重设图片尺寸 | `image.resetSize` |  | Free |  |
-| 未做 | 图片宽 / 高 / 锁定纵横比 | `image.size` |  | Free |  |
-| 未做 | 图片边框颜色/粗细 | `image.border` |  | Free |  |
-| 未做 | 图片阴影 | `image.shadow` |  | Free |  |
-| 未做 | 图片不透明度 | `image.opacity` |  | Free |  |
+| 有测试 | 重设图片尺寸 | `image.resetSize` |  | Free |  |
+| 有测试 | 图片宽 / 高 / 锁定纵横比 | `image.size` |  | Free |  |
+| 有测试 | 图片边框颜色/粗细 | `image.border` |  | Free |  |
+| 有测试 | 图片阴影 | `image.shadow` |  | Free |  |
+| 有测试 | 图片不透明度 | `image.opacity` |  | Free |  |
 | 未做 | 插入方程（LaTeX，带预览） | `insert.equation` |  | Pro |  |
 | 未做 | 调整方程大小 | `equation.resize` |  | Pro |  |
 | 有测试 | 编号（见编号分组） | `insert.numbering` | `numbering.setPattern` | Pro |  |

@@ -11,6 +11,7 @@ mod elements;
 pub use elements::marker_groups;
 mod fields;
 mod find_replace;
+mod link_image;
 mod office;
 mod raster;
 mod relationship;
@@ -2774,6 +2775,116 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[SHEET, req("zone", ParamKind::Text, "专区 ID")],
         run: zone::clear_content,
+    },
+    CommandSpec {
+        id: "insert.topicLink",
+        title: "插入主题链接（xmind:#<topicId>），可选同时为目标添加返回链接并一步撤销",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("target", ParamKind::Topic, "目标主题 ID"),
+            opt(
+                "backlink",
+                ParamKind::Bool,
+                "true 时同时在目标主题添加返回链接",
+            ),
+        ],
+        run: link_image::insert_topic_link,
+    },
+    CommandSpec {
+        id: "insert.fileLink",
+        title: "插入本地文件链接（规范化为 file:/// URI），拒绝覆盖包内附件",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "本地文件绝对路径或 file: URI"),
+        ],
+        run: link_image::insert_file_link,
+    },
+    CommandSpec {
+        id: "insert.folderLink",
+        title: "插入本地文件夹链接（规范化为带尾部 / 的 file:/// URI），拒绝覆盖包内附件",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "本地文件夹绝对路径或 file: URI"),
+        ],
+        run: link_image::insert_folder_link,
+    },
+    CommandSpec {
+        id: "link.webDisplayMode",
+        title: "设置网页链接显示方式：icon（图标）、preview（链接预览）或 embed（嵌入内容）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("mode", ParamKind::Text, "icon、preview 或 embed"),
+            opt(
+                "embedWidth",
+                ParamKind::Number,
+                "嵌入宽度 100–1920，默认 480",
+            ),
+            opt(
+                "embedHeight",
+                ParamKind::Number,
+                "嵌入高度 100–1920，默认 271",
+            ),
+        ],
+        run: link_image::link_web_display_mode,
+    },
+    CommandSpec {
+        id: "link.resetEmbedSize",
+        title: "重设网页嵌入尺寸为默认 480×271",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: link_image::link_reset_embed_size,
+    },
+    CommandSpec {
+        id: "image.size",
+        title: "设置主题图片宽、高或锁定纵横比，拒绝修改公式渲染图",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("width", ParamKind::Number, "图片宽度（> 0）"),
+            opt("height", ParamKind::Number, "图片高度（> 0）"),
+            opt("lockRatio", ParamKind::Bool, "是否锁定纵横比"),
+        ],
+        run: link_image::image_size,
+    },
+    CommandSpec {
+        id: "image.resetSize",
+        title: "重设图片尺寸（移除 width 与 height，保留其他字段）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: link_image::image_reset_size,
+    },
+    CommandSpec {
+        id: "image.border",
+        title: "设置图片边框颜色（#RRGGBB/#RRGGBBAA）与粗细（>= 0）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "borderColor",
+                ParamKind::Text,
+                "边框颜色 #RRGGBB 或 #RRGGBBAA",
+            ),
+            opt("borderWidth", ParamKind::Number, "边框粗细（>= 0）"),
+        ],
+        run: link_image::image_border,
+    },
+    CommandSpec {
+        id: "image.shadow",
+        title: "开启或关闭图片阴影",
+        effect: Effect::Edit,
+        params: &[TOPIC, req("shadowVisible", ParamKind::Bool, "是否显示阴影")],
+        run: link_image::image_shadow,
+    },
+    CommandSpec {
+        id: "image.opacity",
+        title: "设置图片不透明度（0.0–1.0）",
+        effect: Effect::Edit,
+        params: &[TOPIC, req("opacity", ParamKind::Number, "不透明度 0.0–1.0")],
+        run: link_image::image_opacity,
     },
     CommandSpec {
         id: "numbering.setPattern",
