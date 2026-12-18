@@ -333,6 +333,8 @@ pub struct App {
     // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
     outline_range: Option<(String, String)>,
     summary_drag: Option<(TopicKey, usize, usize)>,
+    /// 画布上的概要范围拖动手柄正在拖的状态。
+    summary_edge_drag: Option<canvas::SummaryEdgeDrag>,
     relationship_draft: Option<String>,
     editing: Option<Editing>,
     toolbar_reclicked: bool,
@@ -414,6 +416,7 @@ impl App {
             canvas_focus: None,
             outline_range: None,
             summary_drag: None,
+            summary_edge_drag: None,
             relationship_draft: None,
             editing: None,
             toolbar_reclicked: false,
@@ -477,6 +480,7 @@ impl App {
     fn select_one(&mut self, id: Option<String>) {
         self.multiple.clear();
         self.summary_drag = None;
+        self.summary_edge_drag = None;
         self.relationship_draft = None;
         self.relationships.clear();
         self.canvas_focus = None;
@@ -556,6 +560,23 @@ impl App {
             .iter()
             .find(|n| n.topic == key)?;
         Some(self.view.to_screen(self.canvas_area.center(), node.rect))
+    }
+
+    /// 选中概要的两个画布拖动手柄（起点、终点）在窗口里的位置。
+    /// 不是概要主题、或它的子主题不在布局里时返回 `None`。
+    pub fn summary_handle_screen_rects(&self, id: &str) -> Option<(egui::Rect, egui::Rect)> {
+        let key = self.session.doc().find(id)?;
+        let layout = self.layout.as_ref()?;
+        let (_, _, start, end) = self.session.doc().summary_range(key).ok()?;
+        let geometry = canvas::summary_geometry(self.session.doc(), layout, key, start, end)?;
+        let center = self.canvas_area.center();
+        let to =
+            |(x, y): (f32, f32)| center + self.view.pan + egui::Vec2::new(x, y) * self.view.zoom;
+        let size = egui::Vec2::splat(canvas::SUMMARY_HANDLE_RADIUS * self.view.zoom * 2.0);
+        Some((
+            egui::Rect::from_center_size(to(geometry.start_point()), size),
+            egui::Rect::from_center_size(to(geometry.end_point()), size),
+        ))
     }
 
     /// 窗口标题：文件名，有未保存的修改时前面加圆点。
@@ -3670,6 +3691,7 @@ impl App {
         self.highlight = page.highlight;
         self.reveal = page.reveal;
         self.drag = None;
+        self.summary_edge_drag = None;
         self.layout = None;
         self.layout_stamp = None;
         self.counts = None;
