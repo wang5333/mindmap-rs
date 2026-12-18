@@ -88,19 +88,23 @@ fn attachment_audio_marker_sticker_illustration_and_local_image() {
         json!({ "topic": t1, "title": "会议纪要", "durationMs": 12000 }),
     );
     assert_eq!(aud["durationMs"], 12000);
-    let play = ok(
+    // 无包内资源的占位引用（embedded=false）按审计要求被真实校验拒绝播放；
+    // 真实播放链路的全程验证见 p1_media.rs 的 p1_audio_play_validates_real_resource_format_and_duration。
+    assert!(
+        run(
+            &mut s,
+            "audio.play",
+            json!({ "topic": t1, "action": "play", "speed": 1.5 })
+        )
+        .is_err(),
+        "无资源的占位音频必须拒绝播放"
+    );
+    let status = ok(
         &mut s,
         "audio.play",
-        json!({ "topic": t1, "action": "play", "speed": 1.5 }),
+        json!({ "topic": t1, "action": "status" }),
     );
-    assert_eq!(play["playing"], true);
-    assert_eq!(play["speed"], 1.5);
-    let pause = ok(
-        &mut s,
-        "audio.play",
-        json!({ "topic": t1, "action": "pause" }),
-    );
-    assert_eq!(pause["playing"], false);
+    assert_eq!(status["resourceReady"], false);
 
     let cm = ok(
         &mut s,
