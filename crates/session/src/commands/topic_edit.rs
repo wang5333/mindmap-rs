@@ -300,6 +300,122 @@ pub(super) fn move_to_last(session: &mut Session, args: &Args) -> Result<Value, 
     reorder(session, args, |_, last| last)
 }
 
+/// 画布的层序数组：根主题、区域和自由主题的 id（docs/format/02 §1）。
+/// 数组里缺的对象按 根 → 区域 → 自由主题 的顺序补到末尾。
+///
+/// 这里约定数组末尾是最上层。原版实测暂缺（docs/observed/README 把这一组标为暂缓），
+/// 数组哪一端算最上层未经原版确认。
+fn layer_order(session: &Session, page: usize) -> Vec<String> {
+    let doc = session.doc();
+    let Some(sheet) = doc.sheets().get(page) else {
+        return Vec::new();
+    };
+    let mut order: Vec<String> = sheet
+        .extra
+        .get("arrangeableLayerOrder")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut known = Vec::new();
+    if let Some(root) = doc.topic(sheet.root) {
+        known.push(root.id.clone());
+        for group in root.aux() {
+            if group.kind == "detached" {
+                known.extend(
+                    group
+                        .items
+                        .iter()
+                        .filter_map(|&key| doc.topic(key).map(|t| t.id.clone())),
+                );
+            }
+        }
+    }
+    if let Some(zones) = sheet.extra.get("zones").and_then(Value::as_array) {
+        known.extend(
+            zones
+                .iter()
+                .filter_map(|zone| zone.get("id").and_then(Value::as_str).map(str::to_string)),
+        );
+    }
+    for id in known {
+        if !order.contains(&id) {
+            order.push(id);
+        }
+    }
+    order
+}
+
+#[derive(Clone, Copy)]
+enum Arrange {
+    Front,
+    Back,
+    Forward,
+    Backward,
+}
+
+pub(super) fn arrange_front(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange(session, args, Arrange::Front)
+}
+
+pub(super) fn arrange_back(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange(session, args, Arrange::Back)
+}
+
+pub(super) fn arrange_forward(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange(session, args, Arrange::Forward)
+}
+
+pub(super) fn arrange_backward(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange(session, args, Arrange::Backward)
+}
+
+fn arrange(session: &mut Session, args: &Args, mode: Arrange) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let node = session
+        .doc()
+        .topic(key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    if !matches!(node.slot(), Slot::Aux(kind) if kind == "detached") {
+        return Err(CommandError::BadArgs(
+            "只能调整自由主题的层级；普通主题请用 topic.moveToFirst / topic.moveToLast".into(),
+        ));
+    }
+    let id = node.id.clone();
+    let page = session
+        .doc()
+        .sheet_of(key)
+        .ok_or(mm_model::ModelError::NoSuchSheet)?;
+    let mut order = layer_order(session, page);
+    let at = order
+        .iter()
+        .position(|item| *item == id)
+        .ok_or_else(|| CommandError::Internal("自由主题不在层序里".into()))?;
+    let last = order.len().saturating_sub(1);
+    let to = match mode {
+        Arrange::Front => last,
+        Arrange::Back => 0,
+        Arrange::Forward => (at + 1).min(last),
+        Arrange::Backward => at.saturating_sub(1),
+    };
+    if to != at {
+        let moved = order.remove(at);
+        order.insert(to, moved);
+        session.apply(Op::SetSheetField {
+            sheet: page,
+            key: "arrangeableLayerOrder".into(),
+            value: Some(Value::Array(order.into_iter().map(Value::String).collect())),
+            position: None,
+        })?;
+    }
+    Ok(json!({ "index": to, "moved": to != at }))
+}
+
 /// 缩进：成为前一个同级主题的最后一个子主题；那个主题折叠着就展开它。
 /// 按常见大纲软件的做法实现，未经原版确认。
 pub(super) fn indent(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
