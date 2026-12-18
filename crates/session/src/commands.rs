@@ -7,6 +7,7 @@
 mod advanced_style;
 pub(super) mod alignment;
 mod app_ext;
+mod art_assets;
 mod boundary;
 pub(crate) mod clipboard;
 mod element_style;

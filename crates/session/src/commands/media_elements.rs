@@ -1484,22 +1484,92 @@ pub(super) fn marker_legend(session: &mut Session, args: &Args) -> Result<Value,
 
 // ---- 8. insert.sticker ----
 
-pub(super) fn insert_sticker(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+/// 贴纸/插画统一插入：从原创矢量素材库取真实 SVG 字节，打包进文件包并写 image 对象。
+fn insert_art_asset(session: &mut Session, args: &Args, kind: &str) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
-    let sticker = text(args, "sticker")
-        .ok_or_else(|| CommandError::BadArgs("缺少 sticker 标识".into()))?
-        .trim();
-    if sticker.is_empty() {
-        return Err(CommandError::BadArgs("sticker 标识不能为空".into()));
+    let query_field = if kind == "sticker" {
+        "sticker"
+    } else {
+        "illustration"
+    };
+    let raw = text(args, query_field)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if raw.is_empty() {
+        return Err(CommandError::BadArgs(format!("缺少 {query_field} 标识")));
     }
-    let width = args.get("width").and_then(Value::as_u64).unwrap_or(64);
-    let height = args.get("height").and_then(Value::as_u64).unwrap_or(64);
-    let src = format!("xap:resources/stickers/{sticker}.svg");
+
+    // 特殊指令：category/list 与关键词搜索如实返回真实目录内容。
+    if raw == ":categories" {
+        let categories = super::art_assets::categories_json(kind);
+        return Ok(json!({
+            "changed": false,
+            "categories": categories,
+        }));
+    }
+    if let Some(q) = raw.strip_prefix(":search ") {
+        let catalog = if kind == "sticker" {
+            super::art_assets::stickers()
+        } else {
+            super::art_assets::illustrations()
+        };
+        let hits = super::art_assets::search(catalog, q, text(args, "category"));
+        return Ok(json!({
+            "changed": false,
+            "query": q,
+            "count": hits.len(),
+            "matches": hits.iter().map(|a| super::art_assets::asset_json(a)).collect::<Vec<_>>(),
+        }));
+    }
+
+    let (svg_bytes, display_name) = if kind == "sticker" {
+        super::art_assets::sticker_svg_bytes(&raw).ok_or_else(|| {
+            let catalog = super::art_assets::stickers();
+            let hint = super::art_assets::search(catalog, &raw, None);
+            let suggestion = hint
+                .first()
+                .map(|a| format!("；相近的有 {}", a.id))
+                .unwrap_or_default();
+            CommandError::BadArgs(format!(
+                "贴纸库中没有 {raw}{suggestion}；用 :categories 查看 13 类目录、:search <关键词> 检索"
+            ))
+        })?
+    } else {
+        super::art_assets::illustration_svg_bytes(&raw).ok_or_else(|| {
+            CommandError::BadArgs(format!(
+                "插画库中没有 {raw}；用 :categories 查看 12 类目录、:search <关键词> 检索"
+            ))
+        })?
+    };
+
+    let width = args
+        .get("width")
+        .and_then(Value::as_u64)
+        .unwrap_or(if kind == "sticker" { 64 } else { 160 });
+    let height = args
+        .get("height")
+        .and_then(Value::as_u64)
+        .unwrap_or(if kind == "sticker" { 64 } else { 120 });
+
+    // 真实打包 SVG 字节进文件包（数据随文件走）。
+    let file_name = format!("{kind}-{raw}.svg");
+    let (_entry, src) = session.stage_resource(svg_bytes, Some(&file_name));
+
     let mut img = Map::new();
     img.insert("src".into(), json!(src));
     img.insert("width".into(), json!(width));
     img.insert("height".into(), json!(height));
-    img.insert("stickerId".into(), json!(sticker));
+    img.insert("align".into(), json!("right"));
+    img.insert(
+        if kind == "sticker" {
+            "stickerId"
+        } else {
+            "illustrationId"
+        }
+        .into(),
+        json!(raw),
+    );
     set_field(
         session,
         Owner::Topic(key),
@@ -1509,11 +1579,17 @@ pub(super) fn insert_sticker(session: &mut Session, args: &Args) -> Result<Value
 
     Ok(json!({
         "topic": id_of(session, key),
-        "sticker": sticker,
+        query_field: raw,
+        "name": display_name,
         "src": src,
         "width": width,
         "height": height,
+        "packaged": true,
     }))
+}
+
+pub(super) fn insert_sticker(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    insert_art_asset(session, args, "sticker")
 }
 
 // ---- 9. insert.illustration ----
@@ -1522,35 +1598,7 @@ pub(super) fn insert_illustration(
     session: &mut Session,
     args: &Args,
 ) -> Result<Value, CommandError> {
-    let key = required_topic(session, args, "topic")?;
-    let illustration = text(args, "illustration")
-        .ok_or_else(|| CommandError::BadArgs("缺少 illustration 标识".into()))?
-        .trim();
-    if illustration.is_empty() {
-        return Err(CommandError::BadArgs("illustration 标识不能为空".into()));
-    }
-    let width = args.get("width").and_then(Value::as_u64).unwrap_or(160);
-    let height = args.get("height").and_then(Value::as_u64).unwrap_or(120);
-    let src = format!("xap:resources/illustrations/{illustration}.svg");
-    let mut img = Map::new();
-    img.insert("src".into(), json!(src));
-    img.insert("width".into(), json!(width));
-    img.insert("height".into(), json!(height));
-    img.insert("illustrationId".into(), json!(illustration));
-    set_field(
-        session,
-        Owner::Topic(key),
-        "image",
-        Some(Value::Object(img)),
-    )?;
-
-    Ok(json!({
-        "topic": id_of(session, key),
-        "illustration": illustration,
-        "src": src,
-        "width": width,
-        "height": height,
-    }))
+    insert_art_asset(session, args, "illustration")
 }
 
 // ---- 10. insert.localImage ----

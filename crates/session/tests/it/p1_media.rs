@@ -1138,3 +1138,188 @@ fn p1_marker_legend_computes_real_usage_and_positions() {
         "visible"
     );
 }
+
+// ---- 批次四：insert.sticker / insert.illustration ----
+
+#[test]
+fn p1_insert_sticker_real_vector_packaged_and_roundtrip() {
+    let mut s = Session::blank_seeded(4401);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "贴图");
+
+    // 目录：13 类 × 36 = 468 个原创贴纸
+    let cats = ok(
+        &mut s,
+        "insert.sticker",
+        json!({ "topic": t, "sticker": ":categories" }),
+    );
+    let arr = cats["categories"].as_array().unwrap();
+    assert_eq!(arr.len(), 13, "贴纸必须正好 13 类");
+    let total: u64 = arr.iter().map(|c| c["count"].as_u64().unwrap()).sum();
+    assert_eq!(total, 468, "贴纸总数必须为 468");
+    assert_eq!(cats["changed"], false, "目录查询不得改动文档");
+
+    // 真实插入：矢量字节真实打包进文件包
+    let v = ok(
+        &mut s,
+        "insert.sticker",
+        json!({ "topic": t, "sticker": "animals-cat-00", "width": 72, "height": 72 }),
+    );
+    assert_eq!(v["packaged"], true);
+    let src = v["src"].as_str().unwrap();
+    assert!(
+        src.starts_with("xap:resources/"),
+        "贴纸资源必须真实打包：{src}"
+    );
+    let entry = src.strip_prefix("xap:").unwrap();
+    let bytes = s
+        .package()
+        .entry_bytes(entry)
+        .unwrap()
+        .expect("包内必须有贴纸字节");
+    let svg_text = String::from_utf8_lossy(&bytes);
+    assert!(svg_text.starts_with("<svg"), "贴纸必须是真实 SVG 矢量");
+    assert!(
+        svg_text.contains("viewBox=\"0 0 64 64\""),
+        "贴纸视窗必须正确"
+    );
+    // 主题 image 对象真实引用
+    let img = field(&s, &t, "image").unwrap();
+    assert_eq!(img["src"], src);
+    assert_eq!(img["width"], 72);
+    assert_eq!(img["stickerId"], "animals-cat-00");
+
+    // 保存重开：字节逐字节一致
+    let dir = TempDir::new("sticker-roundtrip");
+    let xmind = dir.path("sticker.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind }));
+    let reopened = Session::open(PathBuf::from(&xmind).as_path()).unwrap();
+    let bytes2 = reopened
+        .package()
+        .entry_bytes(entry)
+        .unwrap()
+        .expect("重开后贴纸字节必须仍在包内");
+    assert_eq!(bytes, bytes2, "保存重开后贴纸 SVG 字节必须逐字节一致");
+    let img2 = field(&reopened, &t, "image").unwrap();
+    assert_eq!(img2["stickerId"], "animals-cat-00");
+
+    // 撤销/重做
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(field(&s, &t, "image").is_none(), "撤销必须移除贴纸");
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(field(&s, &t, "image").is_some(), "重做必须恢复贴纸");
+
+    // 未知 ID 明确报错且给出相近建议
+    let err = run(
+        &mut s,
+        "insert.sticker",
+        json!({ "topic": t, "sticker": "cat" }),
+    )
+    .expect_err("未知贴纸必须报错");
+    assert!(
+        err.to_string().contains("贴纸库中没有"),
+        "错误须如实说明：{err}"
+    );
+    assert!(
+        err.to_string().contains("animals-cat"),
+        "错误须给出相近建议：{err}"
+    );
+
+    // 搜索：中英文关键词真实命中
+    let hit = ok(
+        &mut s,
+        "insert.sticker",
+        json!({ "topic": t, "sticker": ":search cat" }),
+    );
+    assert!(hit["count"].as_u64().unwrap() > 0, "英文关键词必须命中");
+    let zh = ok(
+        &mut s,
+        "insert.sticker",
+        json!({ "topic": t, "sticker": ":search 美食" }),
+    );
+    assert!(
+        zh["count"].as_u64().unwrap() >= 30,
+        "中文类别关键词必须命中整类"
+    );
+    assert_eq!(zh["changed"], false);
+}
+
+#[test]
+fn p1_insert_illustration_real_vector_packaged_and_roundtrip() {
+    let mut s = Session::blank_seeded(4402);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "插画");
+
+    let cats = ok(
+        &mut s,
+        "insert.illustration",
+        json!({ "topic": t, "illustration": ":categories" }),
+    );
+    let arr = cats["categories"].as_array().unwrap();
+    assert_eq!(arr.len(), 12, "插画必须正好 12 类");
+    let total: u64 = arr.iter().map(|c| c["count"].as_u64().unwrap()).sum();
+    assert_eq!(total, 240, "插画总数必须为 240");
+
+    let v = ok(
+        &mut s,
+        "insert.illustration",
+        json!({ "topic": t, "illustration": "business-meeting-00" }),
+    );
+    assert_eq!(v["width"], 160);
+    assert_eq!(v["height"], 120);
+    let src = v["src"].as_str().unwrap();
+    let entry = src.strip_prefix("xap:").unwrap();
+    let bytes = s
+        .package()
+        .entry_bytes(entry)
+        .unwrap()
+        .expect("插画字节必须在包内");
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("viewBox=\"0 0 160 120\""));
+    assert!(text.contains("linearGradient"), "插画必须为分层场景构图");
+    let img = field(&s, &t, "image").unwrap();
+    assert_eq!(img["illustrationId"], "business-meeting-00");
+
+    // 往返
+    let dir = TempDir::new("illu-roundtrip");
+    let xmind = dir.path("illu.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind }));
+    let reopened = Session::open(PathBuf::from(&xmind).as_path()).unwrap();
+    let bytes2 = reopened.package().entry_bytes(entry).unwrap().unwrap();
+    assert_eq!(bytes, bytes2, "插画字节必须逐字节往返");
+
+    // 搜索
+    let hit = ok(
+        &mut s,
+        "insert.illustration",
+        json!({ "topic": t, "illustration": ":search forest" }),
+    );
+    assert!(hit["count"].as_u64().unwrap() > 0);
+    let hit_zh = ok(
+        &mut s,
+        "insert.illustration",
+        json!({ "topic": t, "illustration": ":search 科技" }),
+    );
+    assert!(hit_zh["count"].as_u64().unwrap() >= 15);
+
+    // 同一 ID 两次生成字节一致（确定性生成器）
+    let mut s2 = Session::blank_seeded(4403);
+    let r2 = root(&mut s2, 0);
+    let t2 = add(&mut s2, &r2, "确定性");
+    let v1 = ok(
+        &mut s2,
+        "insert.illustration",
+        json!({ "topic": t2, "illustration": "nature-forest-00" }),
+    );
+    ok(&mut s2, "edit.undo", json!({}));
+    let v2 = ok(
+        &mut s2,
+        "insert.illustration",
+        json!({ "topic": t2, "illustration": "nature-forest-00" }),
+    );
+    let e1 = v1["src"].as_str().unwrap().strip_prefix("xap:").unwrap();
+    let e2 = v2["src"].as_str().unwrap().strip_prefix("xap:").unwrap();
+    let b1 = s2.package().entry_bytes(e1).unwrap().unwrap();
+    let b2 = s2.package().entry_bytes(e2).unwrap().unwrap();
+    assert_eq!(b1, b2, "同一插画 ID 必须生成同一矢量字节");
+}

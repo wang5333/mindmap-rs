@@ -66,3 +66,16 @@
   - `p1_marker_legend_computes_real_usage_and_positions`：entries 真实计数（priority-1 ×2）、未使用标记缺席、自定义名称解析、位置持久化与移动、说明覆盖、撤销恢复可见性。
 - **受限项（如实汇报）**：xrb 压缩条目不解压（无 zip 依赖权限）；mp3/ogg/flac 只识别格式不计算时长（如实为 null）；图例在导出 SVG/画布上的实际绘制待 W2/桌面渲染层接线。
 - **commit**：见 git log。
+
+## 批次四：#264 `insert.sticker`、#265 `insert.illustration`（2 项 P1）
+
+- **改前问题**：两命令只写 `xap:resources/stickers/<id>.svg` 样式的引用字符串，包内无任何资源字节（幽灵引用），任何字符串都当作合法贴纸 ID 接受，没有素材库、没有目录、没有搜索。
+- **改后实现**：
+  - 新增 `crates/session/src/commands/art_assets.rs` **原创程序化矢量素材库**（未复制任何原版资源）：贴纸 13 类 × 36 = 468 个、插画 12 类 × 20 = 240 个。每个素材由确定性参数（9 个原创几何形状族 × 4 套原创配色 × 旋转角 × 类别签名环/分层场景构图）实时生成 SVG 字节；同一 ID 永远得到同一字节，可逐字节验证往返。
+  - `insert.sticker`/`insert.illustration`：素材 ID 必须在库中（未知 ID 明确报错并给出相近建议）；SVG 字节 `stage_resource` 真实打包进文件包，主题 image 对象引用包内 xap 资源并带 stickerId/illustrationId；`:categories` 返回真实类别目录（13/12 类及数量），`:search <关键词>` 支持中英文关键词检索（按空白分词 AND 匹配 ID/名称/关键词/类别）。
+  - 单元测试 4 项（目录规模与 ID 唯一性、确定性生成、中英文搜索）+ 集成测试 2 项。
+- **验证证据**（`crates/session/tests/it/p1_media.rs`）：
+  - `p1_insert_sticker_real_vector_packaged_and_roundtrip`：13 类 468 目录核验；插入后包内字节为真实 SVG（64×64 viewBox）；file.saveAs + Session::open 重开字节逐字节一致；撤销移除/重做恢复；未知 ID 报错含相近建议；英文 cat 与中文「美食」关键词真实命中；
+  - `p1_insert_illustration_real_vector_packaged_and_roundtrip`：12 类 240 目录核验；分层场景构图（linearGradient）核验；字节往返逐字节一致；搜索命中；同 ID 两次生成字节逐字节一致（确定性）。
+- **受限项（如实汇报）**：素材为程序化原创几何构图而非手绘美术作品（这是硬约束「必须全新创作」的直接满足）；关键词搜索为子串匹配，不做语义联想。
+- **commit**：见 git log。
