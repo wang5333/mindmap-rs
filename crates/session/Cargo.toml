@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+time = { version = "0.3.55", features = ["local-offset"] }
 serde_json.workspace = true
 mm-catalog.workspace = true
 mm-model.workspace = true

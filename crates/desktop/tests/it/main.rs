@@ -5056,3 +5056,16 @@ fn test_zen_shortcuts_desktop() {
     assert!(h.query_by_label("收起提示").is_none());
     assert!(!h.state().session().view().zen_keys);
 }
+
+#[test]
+fn desktop_zen_timer_button() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+    assert!(h.query_by_label("隐藏计时").is_some());
+
+    h.get_by_label("隐藏计时").click();
+    h.run();
+    assert!(h.query_by_label("显示计时").is_some());
+    assert!(!h.state().session().view().zen_timer);
+}

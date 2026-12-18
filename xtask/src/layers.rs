@@ -61,7 +61,8 @@ pub const LAYERS: &[Layer] = &[
     Layer {
         package: "mm-session",
         level: 4,
-        external: &["serde_json"],
+        // time：按系统本地日期划分专注时长，MIT OR Apache-2.0，仅调用系统时间接口。
+        external: &["serde_json", "time"],
     },
     // L5：给 AI Agent 的接口（MCP 服务、连到窗口的通道）
     // getrandom：生成连接口令，MIT OR Apache-2.0。

@@ -3476,3 +3476,24 @@ fn test_zen_shortcuts_session() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn zen_timer_toggle() {
+    let mut s = Session::blank();
+    assert!(run(&mut s, "zen.timer", json!({})).is_err());
+    ok(&mut s, "zen.toggle", json!({}));
+    assert!(s.view().zen_timer);
+    ok(&mut s, "zen.timer", json!({}));
+    assert!(!s.view().zen_timer);
+    let v = ok(&mut s, "zen.timer", json!({}));
+    assert_eq!(v["enabled"], json!(true));
+    assert!(v["seconds"].as_u64().is_some());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+
+    let v2 = ok(&mut s, "zen.timer", json!({"enabled": false}));
+    assert_eq!(v2["enabled"], json!(false));
+
+    let bad = run(&mut s, "zen.timer", json!({"enabled": "x"}));
+    assert!(bad.is_err());
+}

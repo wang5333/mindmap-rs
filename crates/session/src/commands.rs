@@ -828,11 +828,13 @@ static REGISTRY: &[CommandSpec] = &[
                 }
                 if s.view.zen.is_none() {
                     s.view.zen = Some(s.view.full_screen);
+                    s.view.focus.start();
                     s.view.full_screen = true;
                 }
             } else if let Some(prev) = s.view.zen.take() {
                 s.view.full_screen = prev;
                 s.view.zen_keys = false;
+                s.view.focus.stop();
             }
             Ok(json!({
                 "enabled": s.view.zen.is_some(),
@@ -884,6 +886,20 @@ static REGISTRY: &[CommandSpec] = &[
             let enabled = flag(args, "enabled").unwrap_or(!s.view.zen_keys);
             s.view.zen_keys = enabled;
             Ok(json!({"enabled": enabled, "items": zen_keys()}))
+        },
+    },
+    CommandSpec {
+        id: "zen.timer",
+        title: "显示或隐藏计时器，返回本窗口今日专注秒数，隐藏时继续累计",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            if s.view.zen.is_none() {
+                return Err(CommandError::BadArgs("请先进入专注模式".into()));
+            }
+            let enabled = flag(args, "enabled").unwrap_or(!s.view.zen_timer);
+            s.view.zen_timer = enabled;
+            Ok(json!({"enabled": enabled, "seconds": s.view.focus_seconds()}))
         },
     },
     CommandSpec {

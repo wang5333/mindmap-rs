@@ -6,6 +6,7 @@
 
 pub mod commands;
 mod error;
+mod focus;
 mod history;
 mod ids;
 mod preferences;
@@ -39,11 +40,18 @@ pub struct ViewState {
     pub zen: Option<bool>,
     pub zen_style: &'static str,
     pub zen_keys: bool,
+    pub zen_timer: bool,
+    focus: focus::FocusClock,
     pub status_bar: bool,
     pub beginner_mode: bool,
     pub overview: bool,
     pub smart_guideline: bool,
     pub sheet_bar: bool,
+}
+impl ViewState {
+    pub fn focus_seconds(&self) -> u64 {
+        self.focus.seconds()
+    }
 }
 impl Default for ViewState {
     fn default() -> Self {
@@ -59,6 +67,8 @@ impl Default for ViewState {
             zen: None,
             zen_style: "original",
             zen_keys: false,
+            zen_timer: true,
+            focus: focus::FocusClock::default(),
             status_bar: true,
             beginner_mode: false,
             overview: false,
@@ -521,6 +531,8 @@ impl Session {
         next.view.zen = self.view.zen.take();
         next.view.zen_style = self.view.zen_style;
         next.view.zen_keys = std::mem::take(&mut self.view.zen_keys);
+        next.view.zen_timer = self.view.zen_timer;
+        next.view.focus = std::mem::take(&mut self.view.focus);
         next.view.full_screen = self.view.full_screen;
         if next.view.zen.is_some() {
             next.view.outliner = false;

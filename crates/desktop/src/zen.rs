@@ -8,6 +8,7 @@ impl App {
                     self.perform(Action::ToggleZen);
                 }
                 self.zen_appearance(ui);
+                self.zen_timer(ui);
                 if ui.button("快捷键").clicked() {
                     self.run("zen.shortcuts", json!({}));
                 }
@@ -101,6 +102,30 @@ impl App {
             });
         if !open {
             self.run("zen.shortcuts", json!({"enabled": false}));
+        }
+    }
+}
+
+impl App {
+    fn zen_timer(&mut self, ui: &mut egui::Ui) {
+        if self.session.view().zen_timer {
+            let secs = self.session.view().focus_seconds();
+            let h = secs / 3600;
+            let m = (secs % 3600) / 60;
+            let s = secs % 60;
+            ui.label(format!("今日专注 {:02}:{:02}:{:02}", h, m, s));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        if ui
+            .button(if self.session.view().zen_timer {
+                "隐藏计时"
+            } else {
+                "显示计时"
+            })
+            .clicked()
+        {
+            self.run("zen.timer", json!({}));
         }
     }
 }
