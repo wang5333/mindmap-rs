@@ -211,3 +211,140 @@ fn zone_duplicate_clear_content_and_delete_only_keep_topics() {
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(zones_of(&s, 0).len(), 1);
 }
+
+#[test]
+fn zone_create_by_drag_normalizes_rect_and_rejects_zero_area() {
+    let mut s = Session::blank_seeded(205);
+    let created = ok(
+        &mut s,
+        "zone.createByDrag",
+        json!({ "x1": 300, "y1": 250, "x2": 100, "y2": 50, "title": "拖拽专区" }),
+    );
+    assert_eq!(created["zone"]["title"], "拖拽专区");
+    assert_eq!(
+        created["zone"]["position"],
+        json!({ "x": 100.0, "y": 50.0 })
+    );
+    assert_eq!(
+        created["zone"]["size"],
+        json!({ "width": 200.0, "height": 200.0 })
+    );
+
+    assert!(
+        run(
+            &mut s,
+            "zone.createByDrag",
+            json!({ "x1": 10, "y1": 20, "x2": 10, "y2": 80 })
+        )
+        .is_err()
+    );
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(zones_of(&s, 0).is_empty());
+}
+
+#[test]
+fn zone_resize_to_fit_tracks_member_topics_and_is_idempotent() {
+    let mut s = Session::blank_seeded(206);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "主题甲");
+    let b = add(&mut s, &r, "主题乙");
+
+    let zid = ok(
+        &mut s,
+        "zone.fromSelection",
+        json!({ "topic": [a, b], "x": 0, "y": 0, "width": 10, "height": 10 }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let fitted = ok(
+        &mut s,
+        "zone.resizeToFit",
+        json!({ "zone": zid, "padding": 20 }),
+    );
+    assert_eq!(fitted["changed"], true);
+    assert!(fitted["zone"]["size"]["width"].as_f64().unwrap() > 40.0);
+    assert!(fitted["zone"]["size"]["height"].as_f64().unwrap() > 40.0);
+
+    // 幂等
+    assert_eq!(
+        ok(
+            &mut s,
+            "zone.resizeToFit",
+            json!({ "zone": zid, "padding": 20 })
+        )["changed"],
+        false
+    );
+
+    // 非法 padding 拒绝
+    assert!(
+        run(
+            &mut s,
+            "zone.resizeToFit",
+            json!({ "zone": zid, "padding": -5 })
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn zone_arrange_layer_order_and_undo() {
+    let mut s = Session::blank_seeded(207);
+    let z1 = ok(&mut s, "zone.create", json!({ "title": "Z1" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let z2 = ok(&mut s, "zone.create", json!({ "title": "Z2" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let z3 = ok(&mut s, "zone.create", json!({ "title": "Z3" }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let ids = |s: &Session| -> Vec<String> {
+        zones_of(s, 0)
+            .into_iter()
+            .map(|z| z["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids(&s), vec![z1.clone(), z2.clone(), z3.clone()]);
+
+    // 置于顶层
+    assert_eq!(
+        ok(&mut s, "zone.arrangeFront", json!({ "zone": z1 }))["changed"],
+        true
+    );
+    assert_eq!(ids(&s), vec![z2.clone(), z3.clone(), z1.clone()]);
+    assert_eq!(
+        ok(&mut s, "zone.arrangeFront", json!({ "zone": z1 }))["changed"],
+        false
+    );
+
+    // 置于底层
+    assert_eq!(
+        ok(&mut s, "zone.arrangeBack", json!({ "zone": z1 }))["changed"],
+        true
+    );
+    assert_eq!(ids(&s), vec![z1.clone(), z2.clone(), z3.clone()]);
+
+    // 上移一层
+    assert_eq!(
+        ok(&mut s, "zone.arrangeForward", json!({ "zone": z1 }))["changed"],
+        true
+    );
+    assert_eq!(ids(&s), vec![z2.clone(), z1.clone(), z3.clone()]);
+
+    // 下移一层
+    assert_eq!(
+        ok(&mut s, "zone.arrangeBackward", json!({ "zone": z3 }))["changed"],
+        true
+    );
+    assert_eq!(ids(&s), vec![z2.clone(), z3.clone(), z1.clone()]);
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(ids(&s), vec![z2, z1, z3]);
+}

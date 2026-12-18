@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 315 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 315 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 325 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 325 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,10 +21,10 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 240 | 240 | 63 |
+| Free | 361 | 246 | 246 | 63 |
 | Free（有限制） | 56 | 14 | 14 | 27 |
-| Pro | 78 | 50 | 50 | 3 |
-| Pro+ | 28 | 7 | 7 | 4 |
+| Pro | 78 | 51 | 51 | 3 |
+| Pro+ | 28 | 10 | 10 | 4 |
 | 不适用 | 20 | 4 | 4 | 10 |
 
 ## 按分组
@@ -40,8 +40,8 @@
 | 编辑 | 28 | 24 | 24 | 0 |
 | 选择 | 14 | 12 | 12 | 2 |
 | 主题 | 33 | 33 | 33 | 0 |
-| 关系与区域 | 24 | 18 | 18 | 0 |
-| 主题元素 | 61 | 36 | 36 | 0 |
+| 关系与区域 | 24 | 24 | 24 | 0 |
+| 主题元素 | 61 | 40 | 40 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
 | 文本样式 | 14 | 13 | 13 | 0 |
 | 主题样式 | 21 | 14 | 14 | 0 |
@@ -319,21 +319,21 @@
 | 有测试 | 调整外框范围（拖动手柄） | `boundary.resize` |  | Free |  |
 | 有测试 | 调整概要范围（拖动手柄） | `summary.resize` |  | Free |  |
 | 有测试 | 创建专区 | `zone.create` |  | Free | ⌥⌘Z |
-| 未做 | 拖拽创建专区 | `zone.createByDrag` |  | Free |  |
+| 有测试 | 拖拽创建专区 | `zone.createByDrag` |  | Free |  |
 | 有测试 | 从选中主题创建专区 | `zone.fromSelection` |  | Free |  |
 | 有测试 | 编辑专区标题 | `zone.editTitle` |  | Free |  |
 | 有测试 | 调整专区大小（手柄/宽高数值/锁定比例） | `zone.resize` |  | Free |  |
-| 未做 | 调整专区至合适大小 | `zone.resizeToFit` |  | Free |  |
+| 有测试 | 调整专区至合适大小 | `zone.resizeToFit` |  | Free |  |
 | 有测试 | 自动调整专区大小 | `zone.autoFit` |  | Free |  |
 | 有测试 | 折叠专区 | `zone.fold` |  | Free |  |
 | 有测试 | 展开专区 | `zone.unfold` |  | Free |  |
 | 有测试 | 复制专区 | `zone.duplicate` |  | Free |  |
 | 有测试 | 移除专区（保留内容） | `zone.deleteOnly` |  | Free |  |
 | 有测试 | 清空专区内容 | `zone.clearContent` |  | Free |  |
-| 未做 | 专区置于顶层 | `zone.arrangeFront` |  | Free |  |
-| 未做 | 专区置于底层 | `zone.arrangeBack` |  | Free |  |
-| 未做 | 专区上移一层 | `zone.arrangeForward` |  | Free |  |
-| 未做 | 专区下移一层 | `zone.arrangeBackward` |  | Free |  |
+| 有测试 | 专区置于顶层 | `zone.arrangeFront` |  | Free |  |
+| 有测试 | 专区置于底层 | `zone.arrangeBack` |  | Free |  |
+| 有测试 | 专区上移一层 | `zone.arrangeForward` |  | Free |  |
+| 有测试 | 专区下移一层 | `zone.arrangeBackward` |  | Free |  |
 
 ### 主题元素
 
@@ -356,13 +356,13 @@
 | 有测试 | 任务进度（0–100%） | `task.progress` |  | Pro+ |  |
 | 有测试 | 任务优先级 | `task.priority` |  | Pro+ |  |
 | 有测试 | 开始日期 / 截止日期 | `task.dates` |  | Pro+ |  |
-| 未做 | 时长（固定 / 自动计算） | `task.duration` |  | Pro+ |  |
-| 未做 | 负责人（创建负责人、邀请协作） | `task.assignee` |  | Pro+ |  |
-| 未做 | 任务依赖（完成到开始/开始到开始/完成到完成/开始到完成；前置/后续） | `task.dependency` |  | Pro+ |  |
+| 有测试 | 时长（固定 / 自动计算） | `task.duration` |  | Pro+ |  |
+| 有测试 | 负责人（创建负责人、邀请协作） | `task.assignee` |  | Pro+ |  |
+| 有测试 | 任务依赖（完成到开始/开始到开始/完成到完成/开始到完成；前置/后续） | `task.dependency` |  | Pro+ |  |
 | 未做 | 在主题中显示任务信息 | `task.displayInTopic` |  | Pro+ |  |
 | 未做 | 全局任务设置（跳过非工作日、项目工作日、在导图中隐藏创建者） | `task.globalSettings` |  | Pro+ |  |
 | 未做 | 项目工作日日历（工作日、例外规则：每日/每周/每月/每年、导入日历、保存为日历） | `task.workingDays` |  | Pro+ |  |
-| 未做 | 突出已完成/未完成的任务或待办 | `task.highlight` |  | Pro |  |
+| 有测试 | 突出已完成/未完成的任务或待办 | `task.highlight` |  | Pro |  |
 | 有测试 | 插入网页链接 | `insert.webLink` |  | Free | ⌘K |
 | 有测试 | 网页链接显示方式（图标 / 链接预览 / 嵌入内容） | `link.webDisplayMode` |  | Free |  |
 | 未做 | 刷新链接内容 | `link.refresh` |  | Free |  |

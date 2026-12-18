@@ -353,3 +353,170 @@ fn invalid_task_extension_without_status_or_progress_is_rejected() {
     assert!(run(&mut s, "task.dates", json!({ "topic": "r", "start": 1000 })).is_err());
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn task_duration_fixed_and_auto_modes() {
+    let mut s = Session::blank_seeded(107);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "工期项");
+    ok(&mut s, "insert.task", json!({ "topic": t }));
+    ok(
+        &mut s,
+        "task.dates",
+        json!({ "topic": t, "start": 1_000_000, "due": 4_000_000 }),
+    );
+
+    // 设为固定时长
+    let d1 = ok(
+        &mut s,
+        "task.duration",
+        json!({ "topic": t, "duration": 172_800_000_u64, "mode": "fixed" }),
+    );
+    assert_eq!(d1["changed"], true);
+    assert_eq!(task_content(&s, &t)["duration"], 172_800_000_u64);
+    assert_eq!(task_content(&s, &t)["lockDuration"], true);
+
+    // 切回自动计算：重算为 due - start = 3_000_000
+    let d2 = ok(
+        &mut s,
+        "task.duration",
+        json!({ "topic": t, "mode": "auto" }),
+    );
+    assert_eq!(d2["changed"], true);
+    assert_eq!(task_content(&s, &t)["lockDuration"], false);
+    assert_eq!(task_content(&s, &t)["duration"], 3_000_000_u64);
+
+    assert!(
+        run(
+            &mut s,
+            "task.duration",
+            json!({ "topic": t, "mode": "weird" })
+        )
+        .is_err()
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(task_content(&s, &t)["lockDuration"], true);
+}
+
+#[test]
+fn task_assignee_set_add_remove_and_undo() {
+    let mut s = Session::blank_seeded(108);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "负责人项");
+    ok(&mut s, "insert.task", json!({ "topic": t }));
+
+    ok(
+        &mut s,
+        "task.assignee",
+        json!({ "topic": t, "assignees": ["Alice", "Bob", "Alice"] }),
+    );
+    assert_eq!(task_content(&s, &t)["assignees"], json!(["Alice", "Bob"]));
+
+    ok(
+        &mut s,
+        "task.assignee",
+        json!({ "topic": t, "add": "Carol" }),
+    );
+    assert_eq!(
+        task_content(&s, &t)["assignees"],
+        json!(["Alice", "Bob", "Carol"])
+    );
+
+    ok(
+        &mut s,
+        "task.assignee",
+        json!({ "topic": t, "remove": "Bob" }),
+    );
+    assert_eq!(task_content(&s, &t)["assignees"], json!(["Alice", "Carol"]));
+
+    // 清空后移除字段
+    ok(
+        &mut s,
+        "task.assignee",
+        json!({ "topic": t, "assignees": [] }),
+    );
+    assert!(task_content(&s, &t).get("assignees").is_none());
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(task_content(&s, &t)["assignees"], json!(["Alice", "Carol"]));
+}
+
+#[test]
+fn task_dependency_add_update_remove_and_reject_self() {
+    let mut s = Session::blank_seeded(109);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "前置任务");
+    let b = add(&mut s, &r, "后续任务");
+    ok(&mut s, "insert.task", json!({ "topic": a }));
+    ok(&mut s, "insert.task", json!({ "topic": b }));
+
+    // 禁止依赖自身
+    assert!(
+        run(
+            &mut s,
+            "task.dependency",
+            json!({ "topic": b, "target": b })
+        )
+        .is_err()
+    );
+
+    // 添加默认 FS 依赖
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": b, "target": a }),
+    );
+    assert_eq!(
+        task_content(&s, &b)["dependencies"],
+        json!([{ "type": "FS", "id": a }])
+    );
+
+    // 更新为 SS
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": b, "target": a, "type": "SS" }),
+    );
+    assert_eq!(
+        task_content(&s, &b)["dependencies"],
+        json!([{ "type": "SS", "id": a }])
+    );
+
+    // 移除依赖
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": b, "target": a, "remove": true }),
+    );
+    assert!(task_content(&s, &b).get("dependencies").is_none());
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        task_content(&s, &b)["dependencies"],
+        json!([{ "type": "SS", "id": a }])
+    );
+}
+
+#[test]
+fn task_highlight_filters_done_todo_and_all() {
+    let mut s = Session::blank_seeded(110);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "已完成");
+    let b = add(&mut s, &r, "进行中");
+    let _c = add(&mut s, &r, "普通主题");
+
+    ok(&mut s, "insert.todo", json!({ "topic": a }));
+    ok(&mut s, "todo.check", json!({ "topic": a }));
+    ok(&mut s, "insert.task", json!({ "topic": b }));
+
+    let done = ok(&mut s, "task.highlight", json!({ "filter": "done" }));
+    assert_eq!(done["topics"], json!([a]));
+
+    let todo = ok(&mut s, "task.highlight", json!({ "filter": "todo" }));
+    assert_eq!(todo["topics"], json!([b]));
+
+    let all = ok(&mut s, "task.highlight", json!({ "filter": "all" }));
+    assert_eq!(all["topics"], json!([a, b]));
+
+    assert!(run(&mut s, "task.highlight", json!({ "filter": "invalid" })).is_err());
+}

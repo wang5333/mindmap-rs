@@ -633,3 +633,184 @@ pub(super) fn clear_content(session: &mut Session, args: &Args) -> Result<Value,
     set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
     Ok(json!({ "id": zone_id, "changed": true, "zone": updated }))
 }
+
+/// 11. `zone.createByDrag`：按拖拽矩形 `(x1, y1)` 到 `(x2, y2)` 创建专区。
+pub(super) fn create_by_drag(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let x1 = validate_coord(
+        opt_f64(args, "x1")?.ok_or_else(|| CommandError::BadArgs("缺少 x1".into()))?,
+        "x1",
+    )?;
+    let y1 = validate_coord(
+        opt_f64(args, "y1")?.ok_or_else(|| CommandError::BadArgs("缺少 y1".into()))?,
+        "y1",
+    )?;
+    let x2 = validate_coord(
+        opt_f64(args, "x2")?.ok_or_else(|| CommandError::BadArgs("缺少 x2".into()))?,
+        "x2",
+    )?;
+    let y2 = validate_coord(
+        opt_f64(args, "y2")?.ok_or_else(|| CommandError::BadArgs("缺少 y2".into()))?,
+        "y2",
+    )?;
+    if (x2 - x1).abs() < f64::EPSILON || (y2 - y1).abs() < f64::EPSILON {
+        return Err(CommandError::BadArgs("拖拽矩形宽高必须大于 0".into()));
+    }
+    let x = x1.min(x2);
+    let y = y1.min(y2);
+    let width = validate_dim((x2 - x1).abs(), "width")?;
+    let height = validate_dim((y2 - y1).abs(), "height")?;
+    let title = text(args, "title").unwrap_or_default().to_string();
+    let items = parse_items_arg(args)?;
+
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let id = session.fresh_id();
+    let zone = build_zone_value(ZoneInit {
+        id: id.clone(),
+        title,
+        x,
+        y,
+        width,
+        height,
+        items,
+        folded: false,
+        lock_ratio: false,
+        auto_fit: false,
+    });
+    zones.push(zone.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": id, "sheetIndex": sheet_idx, "zone": zone }))
+}
+
+/// 12. `zone.resizeToFit`：按专区内包含的主题布局包围盒自动调整专区位置与尺寸。
+pub(super) fn resize_to_fit(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let padding = opt_f64(args, "padding")?.unwrap_or(24.0);
+    if !padding.is_finite() || !(0.0..=1000.0).contains(&padding) {
+        return Err(CommandError::BadArgs(
+            "padding 必须在 0 到 1000 之间".into(),
+        ));
+    }
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let (zone_id, item_ids, cur_pos, cur_size) = {
+        let obj = zone_obj(&zones, idx)?;
+        let id = zone_id_str(obj)?;
+        let items: Vec<String> = match obj.get("items") {
+            None => Vec::new(),
+            Some(Value::Array(arr)) => arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            Some(_) => return Err(unknown_shape("zone.items")),
+        };
+        (id, items, read_opt_pos_xy(obj)?, read_opt_size_wh(obj)?)
+    };
+
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    if !item_ids.is_empty()
+        && let Some(layout) = mm_layout::layout_sheet(
+            session.doc(),
+            sheet_idx,
+            &mm_layout::EstimateMeasurer,
+            &mm_layout::Metrics::default(),
+        )
+    {
+        for item_id in &item_ids {
+            if let Some(key) = session.doc().find(item_id)
+                && let Some(node) = layout.nodes.iter().find(|n| n.topic == key)
+            {
+                let x = f64::from(node.rect.x);
+                let y = f64::from(node.rect.y);
+                let w = f64::from(node.rect.w);
+                let h = f64::from(node.rect.h);
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x + w);
+                max_y = max_y.max(y + h);
+            }
+        }
+    }
+
+    let (nx, ny, nw, nh) = if min_x.is_finite() {
+        (
+            validate_coord(min_x - padding, "x")?,
+            validate_coord(min_y - padding, "y")?,
+            validate_dim((max_x - min_x) + padding * 2.0, "width")?,
+            validate_dim((max_y - min_y) + padding * 2.0, "height")?,
+        )
+    } else {
+        let (cx, cy) = cur_pos.unwrap_or((DEFAULT_ZONE_X, DEFAULT_ZONE_Y));
+        (cx, cy, 160.0, 80.0)
+    };
+
+    let changed = cur_pos != Some((nx, ny)) || cur_size != Some((nw, nh));
+    if !changed {
+        let zone = zones
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| CommandError::Internal("专区索引越界".into()))?;
+        return Ok(json!({ "id": zone_id, "changed": false, "zone": zone }));
+    }
+
+    let obj = zone_obj_mut(&mut zones, idx)?;
+    write_pos_xy(obj, nx, ny)?;
+    write_size_wh(obj, nw, nh)?;
+    let updated = Value::Object(obj.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": zone_id, "changed": true, "zone": updated }))
+}
+
+#[derive(Clone, Copy)]
+enum LayerMove {
+    Front,
+    Back,
+    Forward,
+    Backward,
+}
+
+fn arrange_zone(session: &mut Session, args: &Args, mv: LayerMove) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+    let zone_id = zone_id_str(zone_obj(&zones, idx)?)?;
+    let last = zones.len().saturating_sub(1);
+    let target = match mv {
+        LayerMove::Front => last,
+        LayerMove::Back => 0,
+        LayerMove::Forward => (idx + 1).min(last),
+        LayerMove::Backward => idx.saturating_sub(1),
+    };
+    if target == idx {
+        return Ok(json!({ "id": zone_id, "index": idx, "changed": false }));
+    }
+    let item = zones.remove(idx);
+    zones.insert(target, item);
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": zone_id, "index": target, "changed": true }))
+}
+
+/// 13. `zone.arrangeFront`：专区置于顶层（数组末尾）。
+pub(super) fn arrange_front(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange_zone(session, args, LayerMove::Front)
+}
+
+/// 14. `zone.arrangeBack`：专区置于底层（数组首位）。
+pub(super) fn arrange_back(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange_zone(session, args, LayerMove::Back)
+}
+
+/// 15. `zone.arrangeForward`：专区上移一层。
+pub(super) fn arrange_forward(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange_zone(session, args, LayerMove::Forward)
+}
+
+/// 16. `zone.arrangeBackward`：专区下移一层。
+pub(super) fn arrange_backward(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    arrange_zone(session, args, LayerMove::Backward)
+}

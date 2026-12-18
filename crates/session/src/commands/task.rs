@@ -384,3 +384,233 @@ pub(super) fn task_dates(session: &mut Session, args: &Args) -> Result<Value, Co
         "content": Value::Object(next),
     }))
 }
+
+/// 11. `task.duration`：设置任务时长及固定/自动计算模式。
+pub(super) fn task_duration(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let duration_arg = parse_u64_arg(args, "duration")?;
+    let mode_arg = super::text(args, "mode");
+    if duration_arg.is_none() && mode_arg.is_none() {
+        return Err(CommandError::BadArgs(
+            "duration 和 mode 至少提供一个".into(),
+        ));
+    }
+    if let Some(m) = mode_arg
+        && !matches!(m, "fixed" | "auto")
+    {
+        return Err(CommandError::BadArgs(format!(
+            "mode 仅支持 fixed 或 auto，收到 {m}"
+        )));
+    }
+
+    let prev = require_valid_task_content(session, key)?;
+    let mut next = prev.clone();
+    if let Some(dur) = duration_arg {
+        next.insert("duration".into(), Value::Number(Number::from(dur)));
+    }
+    if let Some(mode) = mode_arg {
+        let locked = mode == "fixed";
+        next.insert("lockDuration".into(), Value::Bool(locked));
+        if !locked
+            && let (Some(s), Some(d)) = (
+                next.get("start").and_then(Value::as_u64),
+                next.get("due").and_then(Value::as_u64),
+            )
+            && d >= s
+        {
+            next.insert("duration".into(), Value::Number(Number::from(d - s)));
+        } else if locked && !next.contains_key("duration") {
+            let computed = match (
+                next.get("start").and_then(Value::as_u64),
+                next.get("due").and_then(Value::as_u64),
+            ) {
+                (Some(s), Some(d)) if d >= s => d - s,
+                _ => DEFAULT_DURATION_MS,
+            };
+            next.insert("duration".into(), Value::Number(Number::from(computed)));
+        }
+    }
+
+    let changed = commit_task_content(session, key, Some(&prev), Some(next.clone()))?;
+    Ok(json!({
+        "topic": id_of(session, key),
+        "provider": TASK_PROVIDER,
+        "changed": changed,
+        "content": Value::Object(next),
+    }))
+}
+
+/// 12. `task.assignee`：设置、添加或移除任务负责人列表。
+pub(super) fn task_assignee(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let list_arg = args.get("assignees");
+    let add_arg = super::text(args, "add");
+    let remove_arg = super::text(args, "remove");
+    if list_arg.is_none() && add_arg.is_none() && remove_arg.is_none() {
+        return Err(CommandError::BadArgs(
+            "assignees、add、remove 至少提供一个".into(),
+        ));
+    }
+    if list_arg.is_some() && (add_arg.is_some() || remove_arg.is_some()) {
+        return Err(CommandError::BadArgs(
+            "assignees 不能与 add 或 remove 同时使用".into(),
+        ));
+    }
+
+    let prev = require_valid_task_content(session, key)?;
+    let mut next = prev.clone();
+    let mut assignees: Vec<String> = match list_arg {
+        Some(Value::Array(arr)) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        CommandError::BadArgs("assignees 中的每一项必须是非空字符串".into())
+                    })?;
+                if !out.iter().any(|x| x == s) {
+                    out.push(s.to_string());
+                }
+            }
+            out
+        }
+        Some(_) => {
+            return Err(CommandError::BadArgs("assignees 必须是字符串数组".into()));
+        }
+        None => match next.get("assignees") {
+            None => Vec::new(),
+            Some(Value::Array(arr)) => arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            Some(_) => return Err(unknown_shape("assignees")),
+        },
+    };
+
+    if let Some(name) = add_arg {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CommandError::BadArgs("add 不能为空".into()));
+        }
+        if !assignees.iter().any(|x| x == trimmed) {
+            assignees.push(trimmed.to_string());
+        }
+    }
+    if let Some(name) = remove_arg {
+        assignees.retain(|x| x != name);
+    }
+
+    if assignees.is_empty() {
+        next.shift_remove("assignees");
+    } else {
+        next.insert(
+            "assignees".into(),
+            Value::Array(assignees.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    let changed = commit_task_content(session, key, Some(&prev), Some(next.clone()))?;
+    Ok(json!({
+        "topic": id_of(session, key),
+        "provider": TASK_PROVIDER,
+        "changed": changed,
+        "content": Value::Object(next),
+    }))
+}
+
+const DEP_TYPES: &[&str] = &["FS", "SS", "FF", "SF"];
+
+/// 13. `task.dependency`：添加或移除任务依赖关系（`[{type, id}]`）。
+pub(super) fn task_dependency(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let target_key = required_topic(session, args, "target")?;
+    if key == target_key {
+        return Err(CommandError::BadArgs("任务不能依赖自身".into()));
+    }
+    let target_id = id_of(session, target_key);
+    let remove = flag(args, "remove") == Some(true);
+    let dep_type = super::text(args, "type").unwrap_or("FS");
+    if !DEP_TYPES.contains(&dep_type) {
+        return Err(CommandError::BadArgs(format!(
+            "依赖类型仅支持 {}，收到 {dep_type}",
+            DEP_TYPES.join("、")
+        )));
+    }
+
+    let prev = require_valid_task_content(session, key)?;
+    let mut next = prev.clone();
+    let mut deps: Vec<Value> = match next.get("dependencies") {
+        None => Vec::new(),
+        Some(Value::Array(arr)) => arr.clone(),
+        Some(_) => return Err(unknown_shape("dependencies")),
+    };
+
+    if remove {
+        deps.retain(|item| item.get("id").and_then(Value::as_str) != Some(target_id.as_str()));
+    } else if let Some(existing) = deps
+        .iter_mut()
+        .find(|item| item.get("id").and_then(Value::as_str) == Some(target_id.as_str()))
+    {
+        if let Some(obj) = existing.as_object_mut() {
+            obj.insert("type".into(), Value::String(dep_type.into()));
+        }
+    } else {
+        deps.push(json!({ "type": dep_type, "id": target_id }));
+    }
+
+    if deps.is_empty() {
+        next.shift_remove("dependencies");
+    } else {
+        next.insert("dependencies".into(), Value::Array(deps));
+    }
+
+    let changed = commit_task_content(session, key, Some(&prev), Some(next.clone()))?;
+    Ok(json!({
+        "topic": id_of(session, key),
+        "provider": TASK_PROVIDER,
+        "changed": changed,
+        "content": Value::Object(next),
+    }))
+}
+
+/// 14. `task.highlight`：按完成状态筛选并突出画布上的任务/待办主题。
+pub(super) fn task_highlight(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = super::sheet(session, args)?;
+    let filter = super::text(args, "filter").unwrap_or("done");
+    if !matches!(filter, "done" | "todo" | "all") {
+        return Err(CommandError::BadArgs(format!(
+            "filter 仅支持 done、todo 或 all，收到 {filter}"
+        )));
+    }
+    let root = session.doc().sheets()[sheet_idx].root;
+    let mut matched = Vec::new();
+    for key in session.doc().walk(root) {
+        let Ok(Some(content)) = read_task_content(session, key) else {
+            continue;
+        };
+        if !is_valid_task_content(&content) {
+            continue;
+        }
+        let is_done = content.get("status").and_then(Value::as_str) == Some(STATUS_DONE)
+            || content
+                .get("progress")
+                .and_then(Value::as_f64)
+                .is_some_and(|p| p >= 1.0);
+        let include = match filter {
+            "done" => is_done,
+            "todo" => !is_done,
+            _ => true,
+        };
+        if include {
+            matched.push(id_of(session, key));
+        }
+    }
+    Ok(json!({
+        "sheetIndex": sheet_idx,
+        "filter": filter,
+        "topics": matched,
+    }))
+}
