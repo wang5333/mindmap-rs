@@ -37,6 +37,7 @@ pub use structure::auto_balance;
 mod media_elements;
 mod style;
 mod task;
+mod theme_ext;
 mod tools_ext;
 mod topic_edit;
 mod transfer;
@@ -4992,6 +4993,131 @@ static REGISTRY: &[CommandSpec] = &[
             SHEET,
         ],
         run: tools_ext::data_masking,
+    },
+    CommandSpec {
+        id: "tools.quickEntry",
+        title: "通过快捷输入将多行内容快速追加为子主题（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "text",
+                ParamKind::Text,
+                "快速记录的文本（按行拆分生成主题）",
+            ),
+            opt(
+                "parent",
+                ParamKind::Topic,
+                "目标父主题，默认当前画布中心主题",
+            ),
+            SHEET,
+        ],
+        run: theme_ext::quick_entry,
+    },
+    CommandSpec {
+        id: "theme.skeleton",
+        title: "应用内置骨架（含手绘骨架，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "skeleton",
+                ParamKind::Text,
+                "骨架名，如 mindMap-classic/mindMap-handDrawn/logic-right/org-down 等",
+            ),
+            SHEET,
+        ],
+        run: theme_ext::theme_skeleton,
+    },
+    CommandSpec {
+        id: "theme.colorTheme",
+        title: "应用内置或自定义配色方案到画布（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "id",
+                ParamKind::Text,
+                "配色方案 ID（bay/mist/clay 或自定义 ID）",
+            ),
+            SHEET,
+        ],
+        run: theme_ext::theme_color_theme,
+    },
+    CommandSpec {
+        id: "theme.smartColorTheme",
+        title: "根据主色种子自动生成智能配色方案并应用到画布（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("seed", ParamKind::Text, "#RRGGBB 主色，默认 #2563EB"),
+            SHEET,
+        ],
+        run: theme_ext::theme_smart_color_theme,
+    },
+    CommandSpec {
+        id: "theme.createColorTheme",
+        title: "新建或编辑 6 色自定义配色方案",
+        effect: Effect::View,
+        params: &[
+            req("name", ParamKind::Text, "配色方案名称"),
+            req("colors", ParamKind::Json, "6 个 #RRGGBB 颜色组成的数组"),
+            opt("id", ParamKind::Text, "可选已有 ID，用于编辑覆盖"),
+        ],
+        run: theme_ext::theme_create_color_theme,
+    },
+    CommandSpec {
+        id: "theme.favoriteColor",
+        title: "收藏或取消收藏配色方案",
+        effect: Effect::View,
+        params: &[req("id", ParamKind::Text, "配色方案 ID"), ENABLED],
+        run: theme_ext::theme_favorite_color,
+    },
+    CommandSpec {
+        id: "theme.customTheme",
+        title: "创建或更新自定义风格并可选应用到当前画布（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            req("name", ParamKind::Text, "自定义风格名称"),
+            opt("id", ParamKind::Text, "可选风格 ID"),
+            opt("background", ParamKind::Text, "画布背景色，默认 #FFFFFF"),
+            opt("primaryColor", ParamKind::Text, "主色，默认 #2563EB"),
+            opt(
+                "apply",
+                ParamKind::Bool,
+                "是否立即应用到当前画布，默认 true",
+            ),
+            SHEET,
+        ],
+        run: theme_ext::theme_custom_theme,
+    },
+    CommandSpec {
+        id: "theme.createFromCurrent",
+        title: "基于当前画布的风格创建新的自定义风格快照",
+        effect: Effect::View,
+        params: &[opt("name", ParamKind::Text, "自定义风格名称"), SHEET],
+        run: theme_ext::theme_create_from_current,
+    },
+    CommandSpec {
+        id: "theme.customList",
+        title: "列出已保存的自定义风格，或按 applyId 切换到指定风格（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("applyId", ParamKind::Text, "可选要应用的自定义风格 ID"),
+            SHEET,
+        ],
+        run: theme_ext::theme_custom_list,
+    },
+    CommandSpec {
+        id: "theme.themeEditor.preview",
+        title: "设置风格编辑器预览类别（topic/boundary/relationship/summary/map）与预览属性",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "category",
+                ParamKind::Text,
+                "topic（默认）/boundary/relationship/summary/map",
+            ),
+            ENABLED,
+            opt("properties", ParamKind::Json, "预览样式属性对象"),
+        ],
+        run: theme_ext::theme_editor_preview,
     },
     CommandSpec {
         id: "style.rel.shape",
