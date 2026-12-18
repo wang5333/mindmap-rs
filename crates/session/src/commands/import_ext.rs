@@ -113,6 +113,119 @@ fn normalize_file_uri(raw: &str, trailing_slash: bool) -> Result<String, Command
     Ok(uri)
 }
 
+pub(super) struct SecurityVerdict {
+    pub target: String,
+    pub kind: &'static str,
+    pub risk: &'static str,
+    pub trusted: bool,
+    pub requires_prompt: bool,
+    pub warning: Option<&'static str>,
+}
+
+impl SecurityVerdict {
+    pub(super) fn to_json(&self) -> Value {
+        json!({
+            "target": self.target,
+            "kind": self.kind,
+            "risk": self.risk,
+            "trusted": self.trusted,
+            "requiresPrompt": self.requires_prompt,
+            "warning": if self.requires_prompt { self.warning } else { None },
+        })
+    }
+}
+
+pub(super) fn trust_security_target(
+    session: &mut Session,
+    raw_target: &str,
+) -> Result<(), CommandError> {
+    let mut trusted_list: Vec<String> = session
+        .preference("trustedTargets")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !trusted_list.iter().any(|x| x == raw_target) {
+        trusted_list.push(raw_target.to_string());
+        session.set_preference(
+            "trustedTargets",
+            Value::Array(trusted_list.into_iter().map(Value::String).collect()),
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn evaluate_security_target(session: &Session, raw_target: &str) -> SecurityVerdict {
+    let trusted_list: Vec<String> = session
+        .preference("trustedTargets")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let lower = raw_target.to_ascii_lowercase();
+    let (kind, risk, warning) = if lower.starts_with("xmind:#") {
+        ("topicLink", "none", None)
+    } else if lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("data:")
+    {
+        (
+            "dangerousScheme",
+            "high",
+            Some("目标包含高风险脚本或数据协议，已禁止自动打开"),
+        )
+    } else if lower.starts_with("http://") || lower.starts_with("https://") {
+        (
+            "externalWeb",
+            "medium",
+            Some("即将打开外部网页链接，请确认来源可信"),
+        )
+    } else if lower.ends_with(".sh")
+        || lower.ends_with(".exe")
+        || lower.ends_with(".app")
+        || lower.ends_with(".command")
+        || lower.ends_with(".bat")
+        || lower.ends_with(".cmd")
+        || lower.ends_with(".ps1")
+        || lower.ends_with(".vbs")
+        || lower.ends_with(".msi")
+        || lower.ends_with(".dmg")
+        || lower.ends_with(".pkg")
+    {
+        (
+            "executable",
+            "high",
+            Some("目标是可执行文件或脚本，存在较高安全风险"),
+        )
+    } else {
+        (
+            "localFile",
+            "medium",
+            Some("即将打开本地文件或目录，请确认路径安全"),
+        )
+    };
+
+    let trusted = trusted_list.iter().any(|x| x == raw_target);
+    let requires_prompt = risk != "none" && !trusted;
+    SecurityVerdict {
+        target: raw_target.to_string(),
+        kind,
+        risk,
+        trusted,
+        requires_prompt,
+        warning,
+    }
+}
+
 /// 1. `file.securityPrompt`：打开本地文件/外部链接前的安全评估与可信白名单管理。
 pub(super) fn security_prompt(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     if flag(args, "clearTrusted") == Some(true) {
@@ -140,63 +253,11 @@ pub(super) fn security_prompt(session: &mut Session, args: &Args) -> Result<Valu
         return Err(CommandError::BadArgs("target 不能为空".into()));
     }
 
-    let mut trusted_list: Vec<String> = session
-        .preference("trustedTargets")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-
-    if flag(args, "trust") == Some(true) && !trusted_list.iter().any(|x| x == &raw_target) {
-        trusted_list.push(raw_target.clone());
-        session.set_preference(
-            "trustedTargets",
-            Value::Array(trusted_list.iter().cloned().map(Value::String).collect()),
-        )?;
+    if flag(args, "trust") == Some(true) {
+        trust_security_target(session, &raw_target)?;
     }
 
-    let lower = raw_target.to_ascii_lowercase();
-    let (kind, risk, warning) = if lower.starts_with("xmind:#") {
-        ("topicLink", "none", None)
-    } else if lower.starts_with("http://") || lower.starts_with("https://") {
-        (
-            "externalWeb",
-            "medium",
-            Some("即将打开外部网页链接，请确认来源可信"),
-        )
-    } else if lower.ends_with(".sh")
-        || lower.ends_with(".exe")
-        || lower.ends_with(".app")
-        || lower.ends_with(".command")
-        || lower.ends_with(".bat")
-    {
-        (
-            "executable",
-            "high",
-            Some("目标是可执行文件或脚本，存在较高安全风险"),
-        )
-    } else {
-        (
-            "localFile",
-            "medium",
-            Some("即将打开本地文件或目录，请确认路径安全"),
-        )
-    };
-
-    let trusted = trusted_list.iter().any(|x| x == &raw_target);
-    let requires_prompt = risk != "none" && !trusted;
-    Ok(json!({
-        "target": raw_target,
-        "kind": kind,
-        "risk": risk,
-        "trusted": trusted,
-        "requiresPrompt": requires_prompt,
-        "warning": if requires_prompt { warning } else { None },
-    }))
+    Ok(evaluate_security_target(session, &raw_target).to_json())
 }
 
 fn xml_unescape(s: &str) -> String {

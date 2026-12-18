@@ -4,12 +4,13 @@
 //! - 安全与修复：`file.setPassword`、`file.openEncrypted`、`file.repairOpen`
 //! - 关闭与附件：`file.closeFile`、`file.openAttachment`
 
-use super::fields::{Owner, extension, set_extension, unknown_shape};
+use super::fields::{Owner, extension, set_extension, set_field, unknown_shape};
 use super::{Args, doc_stats, flag, id_of, required_topic, resources, text, write_export};
 use crate::{Access, CommandError, Session};
-use mm_model::{Op, Slot, Topic};
+use mm_model::{Op, Slot, Topic, TopicKey};
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PASSWORD_PROVIDER: &str = "org.xmind.ui.password";
@@ -373,47 +374,115 @@ pub(super) fn save_location(session: &mut Session, args: &Args) -> Result<Value,
     }))
 }
 
-/// 4. `file.fileCache`：文件缓存（自动备份列表、创建快照、取回、清空）。
+/// 4. `file.fileCache`：文件缓存（支持磁盘持久化自动备份与跨重启崩溃恢复）。
 pub(super) fn file_cache(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let action = text(args, "action").unwrap_or("list");
+    let cache_dir = text(args, "cacheDir")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
     match action {
         "list" => {
-            let items: Vec<Value> = session
-                .file_cache
-                .iter()
-                .map(|c| {
-                    json!({
+            let mut items: Vec<Value> = Vec::new();
+            let mut seen = HashSet::new();
+            if let Some(ref dir) = cache_dir {
+                for rec in load_disk_cache_index(dir) {
+                    if let Some(id) = rec.get("id").and_then(Value::as_str)
+                        && seen.insert(id.to_string())
+                    {
+                        items.push(rec);
+                    }
+                }
+            }
+            for c in &session.file_cache {
+                if seen.insert(c.id.clone()) {
+                    items.push(json!({
                         "id": c.id,
                         "title": c.title,
                         "created": c.created_ms,
                         "bytes": c.bytes.len(),
                         "topics": c.topics,
-                    })
-                })
-                .collect();
-            Ok(json!({ "action": "list", "count": items.len(), "items": items }))
+                        "persisted": false,
+                    }));
+                }
+            }
+            Ok(json!({
+                "action": "list",
+                "count": items.len(),
+                "persistedDir": cache_dir.as_ref().map(|d| d.display().to_string()),
+                "items": items,
+            }))
         }
-        "snapshot" => {
+        "snapshot" | "autoBackup" => {
+            if action == "autoBackup" && !session.is_dirty() {
+                return Ok(json!({
+                    "action": "autoBackup",
+                    "skipped": true,
+                    "reason": "当前文档无未保存修改",
+                    "count": session.file_cache.len(),
+                }));
+            }
             let bytes = session.package().write(session.doc())?;
-            let id = format!("cache-{}", session.file_cache.len() + 1);
+            let created = now_ms();
+            let seq = session.file_cache.len() + 1;
+            let id = if cache_dir.is_some() {
+                format!("cache-{created}-{seq}")
+            } else {
+                format!("cache-{seq}")
+            };
             let title = text(args, "title")
                 .map(str::to_string)
                 .or_else(|| session.doc().sheets().first().and_then(|s| s.title.clone()))
                 .unwrap_or_else(|| "未命名导图".into());
+            let topics = session.doc().live_count();
+            let size = bytes.len();
+
+            let mut persisted_path: Option<String> = None;
+            if let Some(ref dir) = cache_dir {
+                std::fs::create_dir_all(dir)?;
+                let snap_file = dir.join(format!("{id}.xmind"));
+                std::fs::write(&snap_file, &bytes)?;
+                let mut disk_items = load_disk_cache_index(dir);
+                disk_items.push(json!({
+                    "id": id,
+                    "title": title,
+                    "created": created,
+                    "bytes": size,
+                    "topics": topics,
+                    "file": snap_file.display().to_string(),
+                    "sourcePath": session.path().map(|p| p.display().to_string()),
+                    "persisted": true,
+                }));
+                // 保留最近 30 份自动备份并清理旧快照
+                const MAX_DISK_CACHE: usize = 30;
+                if disk_items.len() > MAX_DISK_CACHE {
+                    let drop_n = disk_items.len() - MAX_DISK_CACHE;
+                    for old in disk_items.drain(..drop_n) {
+                        if let Some(old_file) = old.get("file").and_then(Value::as_str) {
+                            let _ = std::fs::remove_file(old_file);
+                        }
+                    }
+                }
+                save_disk_cache_index(dir, &disk_items)?;
+                persisted_path = Some(snap_file.display().to_string());
+            }
+
             let entry = CacheEntry {
                 id: id.clone(),
                 title: title.clone(),
-                created_ms: now_ms(),
-                topics: session.doc().live_count(),
+                created_ms: created,
+                topics,
                 bytes,
             };
-            let size = entry.bytes.len();
             session.file_cache.push(entry);
             Ok(json!({
-                "action": "snapshot",
+                "action": action,
                 "id": id,
                 "title": title,
                 "bytes": size,
+                "persisted": persisted_path.is_some(),
+                "file": persisted_path,
                 "count": session.file_cache.len(),
             }))
         }
@@ -423,12 +492,24 @@ pub(super) fn file_cache(session: &mut Session, args: &Args) -> Result<Value, Co
             }
             let target_id = text(args, "id")
                 .ok_or_else(|| CommandError::BadArgs("action=restore 时必须提供 id".into()))?;
-            let bytes = session
+            let mem_bytes = session
                 .file_cache
                 .iter()
                 .find(|c| c.id == target_id)
-                .map(|c| c.bytes.clone())
-                .ok_or_else(|| CommandError::BadArgs(format!("找不到缓存条目 {target_id}")))?;
+                .map(|c| c.bytes.clone());
+            let (bytes, from_disk) = match mem_bytes {
+                Some(b) => (b, false),
+                None => {
+                    let dir = cache_dir.as_ref().ok_or_else(|| {
+                        CommandError::BadArgs(format!("找不到缓存条目 {target_id}"))
+                    })?;
+                    let snap_file = dir.join(format!("{target_id}.xmind"));
+                    let b = std::fs::read(&snap_file).map_err(|_| {
+                        CommandError::BadArgs(format!("找不到持久化缓存条目 {target_id}"))
+                    })?;
+                    (b, true)
+                }
+            };
             let restored = Session::from_bytes(bytes)?;
             let history = session.version_history.clone();
             session.replace_with(restored);
@@ -436,19 +517,54 @@ pub(super) fn file_cache(session: &mut Session, args: &Args) -> Result<Value, Co
             Ok(json!({
                 "action": "restore",
                 "id": target_id,
+                "restoredFromDisk": from_disk,
                 "topics": session.doc().live_count(),
                 "sheets": session.doc().sheets().len(),
             }))
         }
         "clear" => {
-            let cleared = session.file_cache.len();
+            let mut cleared = session.file_cache.len();
             session.file_cache.clear();
+            if let Some(ref dir) = cache_dir {
+                let disk_items = load_disk_cache_index(dir);
+                for item in &disk_items {
+                    if let Some(f) = item.get("file").and_then(Value::as_str) {
+                        let _ = std::fs::remove_file(f);
+                    }
+                }
+                cleared = cleared.max(disk_items.len());
+                let _ = std::fs::remove_file(dir.join("index.json"));
+            }
             Ok(json!({ "action": "clear", "cleared": cleared }))
         }
         other => Err(CommandError::BadArgs(format!(
-            "action 仅支持 list/snapshot/restore/clear，收到 {other}"
+            "action 仅支持 list/snapshot/autoBackup/restore/clear，收到 {other}"
         ))),
     }
+}
+
+fn load_disk_cache_index(dir: &Path) -> Vec<Value> {
+    let idx = dir.join("index.json");
+    std::fs::read(&idx)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| {
+            item.get("file")
+                .and_then(Value::as_str)
+                .is_some_and(|p| Path::new(p).is_file())
+        })
+        .collect()
+}
+
+fn save_disk_cache_index(dir: &Path, items: &[Value]) -> Result<(), CommandError> {
+    let idx = dir.join("index.json");
+    let bytes = serde_json::to_vec_pretty(items)
+        .map_err(|e| CommandError::Internal(format!("序列化缓存索引失败：{e}")))?;
+    std::fs::write(idx, bytes)?;
+    Ok(())
 }
 
 /// 纯 Rust 盐值摘要（无外部依赖，非明文存储，供本地口令校验）。
@@ -798,7 +914,7 @@ pub(super) fn close_file(session: &mut Session, args: &Args) -> Result<Value, Co
     }))
 }
 
-/// 9. `file.repairOpen`：尝试修复并打开损坏的 `.xmind` 或纯文本/JSON 导图文件。
+/// 9. `file.repairOpen`：结构化抢救受损 `.xmind` 包（层级、样式、笔记、完好资源与详细损失清单）。
 pub(super) fn repair_open(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     if session.is_dirty() && flag(args, "discardChanges") != Some(true) {
         return Err(CommandError::Unsaved);
@@ -808,7 +924,7 @@ pub(super) fn repair_open(session: &mut Session, args: &Args) -> Result<Value, C
     let path = Path::new(path_str);
     let raw = std::fs::read(path)?;
 
-    // 优先尝试正常打开：如果本身可读，直接打开并报告 repaired=false
+    // 优先尝试正常打开：如果本身可读可编辑，直接打开并报告 repaired=false
     if let Ok(normal) = Session::from_bytes(raw.clone())
         && normal.is_readable()
         && matches!(normal.access(), Access::Editable)
@@ -819,30 +935,262 @@ pub(super) fn repair_open(session: &mut Session, args: &Args) -> Result<Value, C
             "path": path_str,
             "repaired": false,
             "recoveredTopics": session.doc().live_count(),
+            "recoveredSheets": session.doc().sheets().len(),
+            "recoveredResources": 0,
             "issues": [],
+            "repairActions": [],
+            "losses": [],
         }));
     }
 
     let mut issues: Vec<String> = Vec::new();
-    let mut recovered_lines: Vec<String> = Vec::new();
+    let mut repair_actions: Vec<String> = Vec::new();
+    let mut losses: Vec<String> = Vec::new();
+    let mut salvaged_resources: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut json_root: Option<Value> = None;
 
-    // 尝试按 UTF-8 JSON 解析（如散落的 content.json）
-    if let Ok(text_content) = std::str::from_utf8(&raw) {
-        if let Ok(val) = serde_json::from_str::<Value>(text_content) {
-            issues.push("检测到非 ZIP 封装的 JSON 内容，已按主题结构重建".into());
-            collect_titles_from_json(&val, &mut recovered_lines);
-        } else {
-            issues.push("ZIP 结构损坏，已按可读文本行恢复主题".into());
-            for line in text_content.lines() {
-                let t = line.trim();
-                if !t.is_empty() && recovered_lines.len() < 200 {
-                    recovered_lines.push(t.to_string());
+    // 阶段 1：尝试逐条抢救受损 ZIP 内的 content.json 与 resources/... 资源
+    match mm_format_xmind::salvage_zip_entries(&raw) {
+        Ok(salvaged) => {
+            let entries = salvaged.entries;
+            for fail in salvaged.failed {
+                losses.push(format!("损坏 ZIP 条目无法读取：{fail}"));
+            }
+            for (name, data) in &entries {
+                if name.starts_with("resources/") {
+                    salvaged_resources.insert(name.clone(), data.clone());
                 }
+            }
+            if let Some(content_bytes) = entries.get("content.json") {
+                match serde_json::from_slice::<Value>(content_bytes) {
+                    Ok(v) => {
+                        issues.push("检测到结构或引用异常的 content.json，已执行结构化修复".into());
+                        json_root = Some(v);
+                    }
+                    Err(e) => {
+                        issues.push(format!(
+                            "ZIP 内 content.json 存在语法损坏（{e}），将尝试降级恢复"
+                        ));
+                    }
+                }
+            } else {
+                losses.push("ZIP 包缺少 content.json".into());
+            }
+        }
+        Err(_) => {
+            // 非 ZIP 封装：尝试直接解析散落的 JSON 文件
+            if let Ok(text_content) = std::str::from_utf8(&raw)
+                && let Ok(val) = serde_json::from_str::<Value>(text_content)
+            {
+                issues.push("检测到非 ZIP 封装的 JSON 内容，已按主题树结构重建".into());
+                json_root = Some(val);
+            }
+        }
+    }
+
+    // 阶段 2：若能得到 JSON 画布数组/对象，执行完整多画布+显式栈子树+资源+关系线修复
+    if let Some(val) = json_root {
+        let sheets_json: Vec<Value> = match val {
+            Value::Array(arr) => arr,
+            Value::Object(obj) if obj.contains_key("rootTopic") => vec![Value::Object(obj)],
+            other => {
+                let mut titles = Vec::new();
+                collect_titles_from_json(&other, &mut titles);
+                if !titles.is_empty() {
+                    let children: Vec<Value> = titles
+                        .iter()
+                        .skip(1)
+                        .map(|t| json!({ "title": t }))
+                        .collect();
+                    vec![json!({
+                        "title": "修复画布",
+                        "rootTopic": {
+                            "title": titles[0],
+                            "children": { "attached": children }
+                        }
+                    })]
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+
+        if !sheets_json.is_empty() {
+            let mut repaired = Session::blank();
+            let mut seen_ids: HashSet<String> = HashSet::new();
+            let mut used_resources: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+            let mut built_sheets = 0usize;
+
+            repaired.run_in_txn(|rep| {
+                for (raw_idx, sheet_val) in sheets_json.iter().enumerate() {
+                    let Some(sheet_obj) = sheet_val.as_object() else {
+                        losses.push(format!("丢弃第 {} 项非对象画布条目", raw_idx + 1));
+                        continue;
+                    };
+                    let Some(root_val) = sheet_obj.get("rootTopic").and_then(Value::as_object)
+                    else {
+                        losses.push(format!("丢弃缺少 rootTopic 的第 {} 张画布", raw_idx + 1));
+                        continue;
+                    };
+                    let sheet_title = sheet_obj
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("已修复画布")
+                        .to_string();
+
+                    let (sheet_idx, dst_root) = if built_sheets == 0 {
+                        rep.apply(Op::SetSheetTitle {
+                            sheet: 0,
+                            title: Some(sheet_title),
+                        })?;
+                        (0usize, rep.doc().sheets()[0].root)
+                    } else {
+                        let new_sheet = rep.new_sheet(sheet_title)?;
+                        let r = new_sheet.root;
+                        let idx = rep.doc().sheets().len();
+                        rep.apply(Op::InsertSheet {
+                            index: idx,
+                            sheet: Box::new(new_sheet),
+                        })?;
+                        (idx, r)
+                    };
+                    built_sheets += 1;
+
+                    let mut id_map: HashMap<String, String> = HashMap::new();
+                    let mut repair_ctx = RepairContext {
+                        seen_ids: &mut seen_ids,
+                        id_map: &mut id_map,
+                        salvaged_resources: &salvaged_resources,
+                        used_resources: &mut used_resources,
+                        repair_actions: &mut repair_actions,
+                        losses: &mut losses,
+                    };
+                    rebuild_topic_tree_from_json(rep, root_val, dst_root, &mut repair_ctx)?;
+
+                    // 保留有效画布样式/主题字段
+                    for (k, v) in sheet_obj {
+                        if matches!(
+                            k.as_str(),
+                            "id" | "title" | "rootTopic" | "relationships" | "class"
+                        ) {
+                            continue;
+                        }
+                        if k == "legend"
+                            && let Some(obj) = v.as_object()
+                            && obj.get("markers").is_some_and(Value::is_array)
+                        {
+                            let mut fixed = obj.clone();
+                            fixed.insert("markers".into(), json!({}));
+                            repair_actions.push("将 legend.markers 空数组修正为空对象".into());
+                            let _ = set_field(
+                                rep,
+                                Owner::Sheet(sheet_idx),
+                                "legend",
+                                Some(Value::Object(fixed)),
+                            );
+                            continue;
+                        }
+                        let _ = set_field(rep, Owner::Sheet(sheet_idx), k, Some(v.clone()));
+                    }
+
+                    // 校验并过滤断链关系线
+                    if let Some(rels) = sheet_obj.get("relationships").and_then(Value::as_array) {
+                        let mut valid_rels = Vec::new();
+                        for rel in rels {
+                            let Some(rel_obj) = rel.as_object() else {
+                                losses.push("丢弃格式错误的关系线条目".into());
+                                continue;
+                            };
+                            let e1 = rel_obj
+                                .get("end1Id")
+                                .and_then(Value::as_str)
+                                .and_then(|id| id_map.get(id));
+                            let e2 = rel_obj
+                                .get("end2Id")
+                                .and_then(Value::as_str)
+                                .and_then(|id| id_map.get(id));
+                            if let (Some(new_e1), Some(new_e2)) = (e1, e2) {
+                                let mut cloned = rel_obj.clone();
+                                cloned.insert("id".into(), json!(rep.fresh_id()));
+                                cloned.insert("end1Id".into(), json!(new_e1));
+                                cloned.insert("end2Id".into(), json!(new_e2));
+                                valid_rels.push(Value::Object(cloned));
+                            } else {
+                                let rel_id = rel_obj
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("<unnamed>");
+                                losses.push(format!("丢弃端点缺失的关系线 {rel_id}"));
+                            }
+                        }
+                        if !valid_rels.is_empty() {
+                            let endpoints: Vec<TopicKey> = valid_rels
+                                .iter()
+                                .flat_map(|r| {
+                                    [
+                                        r.get("end1Id").and_then(Value::as_str),
+                                        r.get("end2Id").and_then(Value::as_str),
+                                    ]
+                                })
+                                .flatten()
+                                .filter_map(|tid| rep.doc().find(tid))
+                                .collect();
+                            rep.apply(Op::SetRelationshipList {
+                                sheet: sheet_idx,
+                                value: Some(Value::Array(valid_rels)),
+                            })?;
+                            for ep in endpoints {
+                                if !rep.doc().topic(ep).is_some_and(|t| t.pinned) {
+                                    rep.apply(Op::SetPinned {
+                                        topic: ep,
+                                        pinned: true,
+                                    })?;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+
+            if built_sheets > 0 {
+                // 把所有完好抢救出的资源写入修复后文件包
+                for (entry_path, data) in &used_resources {
+                    let _ = repaired.stage_package_entry(entry_path.clone(), data.clone());
+                }
+                let recovered_topics = repaired.doc().live_count();
+                let recovered_sheets = repaired.doc().sheets().len();
+                let recovered_resources = used_resources.len();
+                session.replace_with(repaired);
+                return Ok(json!({
+                    "path": path_str,
+                    "repaired": true,
+                    "recoveredTopics": recovered_topics,
+                    "recoveredSheets": recovered_sheets,
+                    "recoveredResources": recovered_resources,
+                    "issues": issues,
+                    "repairActions": repair_actions,
+                    "losses": losses,
+                }));
+            }
+        }
+    }
+
+    // 阶段 3：严重损坏（非有效 JSON / ZIP 目录损坏），降级提取可读文本行或残留 title 字段
+    let mut recovered_lines: Vec<String> = Vec::new();
+    if let Ok(text_content) = std::str::from_utf8(&raw) {
+        issues.push("ZIP 结构损坏，已按可读文本行恢复主题".into());
+        losses.push("原文件结构与包内资源无法解析，仅恢复文本行".into());
+        for line in text_content.lines() {
+            let t = line.trim();
+            if !t.is_empty() && recovered_lines.len() < 200 {
+                recovered_lines.push(t.to_string());
             }
         }
     } else {
-        // 二进制损坏包：提取可见 ASCII/UTF-8 片段中的 JSON title 字段或可读文本
         issues.push("压缩包头部或目录损坏，已从残留字节提取可读标题".into());
+        losses.push("压缩包目录损坏，无法恢复原层级结构、样式与二进制资源".into());
         let lossy = String::from_utf8_lossy(&raw);
         for chunk in lossy.split("\"title\"") {
             if let Some(rest) = chunk.strip_prefix(':') {
@@ -888,8 +1236,152 @@ pub(super) fn repair_open(session: &mut Session, args: &Args) -> Result<Value, C
         "path": path_str,
         "repaired": true,
         "recoveredTopics": count,
+        "recoveredSheets": 1,
+        "recoveredResources": 0,
         "issues": issues,
+        "repairActions": repair_actions,
+        "losses": losses,
     }))
+}
+
+struct RepairContext<'a> {
+    seen_ids: &'a mut HashSet<String>,
+    id_map: &'a mut HashMap<String, String>,
+    salvaged_resources: &'a BTreeMap<String, Vec<u8>>,
+    used_resources: &'a mut BTreeMap<String, Vec<u8>>,
+    repair_actions: &'a mut Vec<String>,
+    losses: &'a mut Vec<String>,
+}
+
+fn rebuild_topic_tree_from_json(
+    rep: &mut Session,
+    root_obj: &Map<String, Value>,
+    dst_root: TopicKey,
+    ctx: &mut RepairContext<'_>,
+) -> Result<(), CommandError> {
+    let mut stack: Vec<(&Map<String, Value>, TopicKey)> = vec![(root_obj, dst_root)];
+    while let Some((src_obj, dst_key)) = stack.pop() {
+        let dst_id = rep
+            .doc()
+            .topic(dst_key)
+            .map(|t| t.id.clone())
+            .unwrap_or_default();
+        if let Some(orig_id) = src_obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if !ctx.seen_ids.insert(orig_id.to_string()) {
+                ctx.repair_actions.push(format!(
+                    "检测到重复主题 ID {orig_id}，已重新分配唯一 ID {dst_id}"
+                ));
+            } else {
+                ctx.id_map.insert(orig_id.to_string(), dst_id.clone());
+            }
+        } else {
+            ctx.repair_actions
+                .push(format!("检测到缺失 ID 主题，已生成新 ID {dst_id}"));
+        }
+
+        let title = src_obj
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        rep.apply(Op::SetTitle {
+            topic: dst_key,
+            title,
+        })?;
+        if src_obj.get("branch").and_then(Value::as_str) == Some("folded") {
+            rep.apply(Op::SetFolded {
+                topic: dst_key,
+                folded: true,
+            })?;
+        }
+        if let Some(st) = src_obj.get("structureClass").and_then(Value::as_str) {
+            rep.apply(Op::SetStructure {
+                topic: dst_key,
+                structure: Some(st.to_string()),
+            })?;
+        }
+
+        // 恢复样式、笔记、标签、标记、图片、附件等字段，并核对资源是否存在
+        for (k, v) in src_obj {
+            if matches!(
+                k.as_str(),
+                "id" | "title"
+                    | "children"
+                    | "branch"
+                    | "structureClass"
+                    | "summaries"
+                    | "boundaries"
+            ) {
+                continue;
+            }
+            if k == "href"
+                && let Some(h) = v.as_str()
+                && let Some(entry_name) = h.strip_prefix("xap:resources/")
+            {
+                let full = format!("resources/{entry_name}");
+                if let Some(data) = ctx.salvaged_resources.get(&full) {
+                    ctx.used_resources
+                        .entry(full)
+                        .or_insert_with(|| data.clone());
+                    let _ = set_field(rep, Owner::Topic(dst_key), "href", Some(v.clone()));
+                } else {
+                    ctx.losses.push(format!("清除丢失包内附件的断链引用：{h}"));
+                }
+                continue;
+            }
+            if k == "image"
+                && let Some(img_obj) = v.as_object()
+                && let Some(src) = img_obj.get("src").and_then(Value::as_str)
+                && let Some(entry_name) = src.strip_prefix("xap:resources/")
+            {
+                let full = format!("resources/{entry_name}");
+                if let Some(data) = ctx.salvaged_resources.get(&full) {
+                    ctx.used_resources
+                        .entry(full)
+                        .or_insert_with(|| data.clone());
+                    let _ = set_field(rep, Owner::Topic(dst_key), "image", Some(v.clone()));
+                } else {
+                    ctx.losses
+                        .push(format!("清除丢失包内图片的断链引用：{src}"));
+                }
+                continue;
+            }
+            let _ = set_field(rep, Owner::Topic(dst_key), k, Some(v.clone()));
+        }
+
+        if let Some(attached) = src_obj
+            .get("children")
+            .and_then(|c| c.get("attached"))
+            .and_then(Value::as_array)
+        {
+            let mut next_children = Vec::with_capacity(attached.len());
+            for (idx, child_val) in attached.iter().enumerate() {
+                let Some(child_obj) = child_val.as_object() else {
+                    ctx.losses.push("丢弃非对象类型的损坏子主题".into());
+                    continue;
+                };
+                let c_title = child_obj
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let (ck, _) = rep.new_topic(c_title)?;
+                rep.apply(Op::Attach {
+                    topic: ck,
+                    parent: dst_key,
+                    index: idx,
+                })?;
+                next_children.push((child_obj, ck));
+            }
+            for item in next_children.into_iter().rev() {
+                stack.push(item);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn collect_titles_from_json(value: &Value, out: &mut Vec<String>) {
@@ -935,14 +1427,29 @@ pub(super) fn open_attachment(session: &mut Session, args: &Args) -> Result<Valu
         .doc()
         .topic(key)
         .and_then(resources::attachment_entry)
+        .map(str::to_string)
         .ok_or_else(|| CommandError::BadArgs("该主题没有包内附件".into()))?;
     let bytes = session
         .package()
-        .entry_bytes(entry)?
+        .entry_bytes(&entry)?
         .ok_or_else(|| CommandError::BadArgs(format!("包内缺少附件条目 {entry}")))?;
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少保存路径 path".into()))?;
     let path = Path::new(path_str);
+    let confirmed = flag(args, "confirmed") == Some(true);
+    let want_trust = flag(args, "trust") == Some(true);
+    if confirmed && want_trust {
+        super::import_ext::trust_security_target(session, path_str)?;
+    }
+    let path_verdict = super::import_ext::evaluate_security_target(session, path_str);
+    let entry_verdict = super::import_ext::evaluate_security_target(session, &entry);
+    let high_risk = path_verdict.risk == "high" || entry_verdict.risk == "high";
+    let is_trusted = path_verdict.trusted || entry_verdict.trusted;
+    if mode == "saveAndOpen" && high_risk && !is_trusted && !confirmed {
+        return Err(CommandError::BadArgs(format!(
+            "安全拦截：附件 {entry}（目标：{path_str}）属于可执行文件或高风险类型，禁止直接打开。请传 confirmed: true 确认或改用 mode: saveOnly"
+        )));
+    }
     let overwrite = flag(args, "overwrite") == Some(true);
     if path.try_exists()? && !overwrite {
         return Err(CommandError::BadArgs(format!(
@@ -951,6 +1458,7 @@ pub(super) fn open_attachment(session: &mut Session, args: &Args) -> Result<Valu
         )));
     }
     write_export(path, &bytes, overwrite)?;
+    let open_allowed = mode == "saveAndOpen" && (!path_verdict.requires_prompt || confirmed);
     Ok(json!({
         "topic": id_of(session, key),
         "entry": entry,
@@ -958,6 +1466,8 @@ pub(super) fn open_attachment(session: &mut Session, args: &Args) -> Result<Valu
         "bytes": bytes.len(),
         "mode": mode,
         "openRequested": mode == "saveAndOpen",
+        "openAllowed": open_allowed,
+        "security": path_verdict.to_json(),
         "slot": match session.doc().topic(key).map(Topic::slot) {
             Some(Slot::Attached) => "attached",
             Some(Slot::Aux(k)) => k.as_str(),

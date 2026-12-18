@@ -84,5 +84,20 @@
 - **验证证据**：
   - 集成测试：`crates/session/tests/it/tools_ext.rs` 新增 `merge_files_preserves_styles_resources_relationships_and_toc_links`（验证合并后删源文件重开、目录 `xmind:#` 跳转、主题填充色、关系线两端重映射及附件/图片逐字节导出）与 `data_masking_outputs_independent_file_without_original_sheet_notes_or_attachments`（验证独立脱敏包仅含 1 张画布、无 `resources/` 附件、整份 `content.json` 零敏感原文泄露）。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`dbae416f`
 - **残余未完成部分**：脱敏规则当前覆盖邮箱、连续数字、负责人及 strict 全文打码，自定义正则规则词典待后续扩展。
+
+### 7. #28 `file.fileCache`、#34 `file.repairOpen`、#38 `file.securityPrompt` — 持久化崩溃恢复、受损包结构与资源抢救、打开外部资源强制安全拦截
+- **改前问题**：
+  - `file.fileCache` 仅存于进程内存，崩溃或重启后全部丢失；
+  - `file.repairOpen` 仅提取扁平标题行，丢失多级树结构、笔记和包内完好资源，也没有损失清单；
+  - `file.securityPrompt` 未接入 `link.open` 和 `file.openAttachment`，打开高危脚本或未信任外链时毫无拦截。
+- **改后实现**：
+  - `file.fileCache` 支持 `cacheDir` 磁盘持久化（原子写出 `<id>.xmind` 与 `index.json`，保留最近 30 份自动清理），新增 `autoBackup`（无未保存改动自动跳过），支持跨进程重启后的 `list`、`restore`（从磁盘完整恢复）与 `clear`。
+  - `crates/format-xmind/src/package.rs` 新增 `salvage_zip_entries` 逐条抢救受损 ZIP 可读条目；`file.repairOpen` 按显式栈重建多画布与多级主题树、恢复笔记/样式与完好 `resources/...` 资源、自动重分配重复/缺失 ID、过滤断链关系线与丢失资源引用，并输出详尽 `repairActions` 与 `losses` 清单。
+  - `file.securityPrompt` 抽取出统一 `evaluate_security_target`（含可执行扩展名与 `javascript:`/`data:` 等危险协议），强制接入 `link.open` 和 `file.openAttachment`：高危目标未确认直接拦截拒绝，中危外链未信任返回 `opened: false, blockedBySecurity: true, requiresPrompt: true`，支持 `confirmed: true` 与白名单放行。
+- **验证证据**：
+  - 集成测试：`crates/session/tests/it/file_ops.rs` 新增 3 个端到端测试：`file_cache_persists_to_disk_and_recovers_after_crash_restart`、`repair_open_recovers_hierarchy_resources_and_reports_losses`、`security_prompt_enforced_before_opening_external_links_and_attachments`，验证崩溃跨重启恢复、受损包图片资源逐字节导出与损失清单、高危脚本链接/附件强制拦截。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：桌面端定时自动调用 `autoBackup` 的 UI 恢复提示条与系统级 `open`/ShellExecute 调用待桌面端迭代串联。
 

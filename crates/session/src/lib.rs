@@ -553,6 +553,16 @@ impl Session {
         self.package.stage_resource(bytes, hint_name)
     }
 
+    /// 显式按条目路径暂存包内资源（供 `file.repairOpen` 恢复受损包内完好资源使用）。
+    pub(crate) fn stage_package_entry(
+        &mut self,
+        entry_path: String,
+        bytes: Vec<u8>,
+    ) -> Result<(), CommandError> {
+        self.package.stage_entry(entry_path, bytes)?;
+        Ok(())
+    }
+
     pub(crate) fn set_encryption_credentials(
         &mut self,
         password: Option<String>,

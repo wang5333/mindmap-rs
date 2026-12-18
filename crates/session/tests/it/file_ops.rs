@@ -305,6 +305,267 @@ fn encrypted_package_hides_plaintext_and_encrypts_attachments_until_unlocked() {
 }
 
 #[test]
+fn file_cache_persists_to_disk_and_recovers_after_crash_restart() {
+    let dir = TempDir::new("crash-recovery-cache");
+    let cache_dir = dir.path("autosave");
+
+    // 1. 模拟编辑中触发持久化自动备份，随后进程崩溃（丢弃原会话）
+    let snap_id = {
+        let mut s = Session::blank();
+        let skipped = ok(
+            &mut s,
+            "file.fileCache",
+            json!({ "action": "autoBackup", "cacheDir": cache_dir }),
+        );
+        assert_eq!(skipped["skipped"], true);
+
+        let r = root(&mut s, 0);
+        let p = add(&mut s, &r, "崩溃前未保存节点");
+        add(&mut s, &p, "重要子节点");
+        let snap = ok(
+            &mut s,
+            "file.fileCache",
+            json!({ "action": "autoBackup", "cacheDir": cache_dir, "title": "崩溃前快照" }),
+        );
+        assert_eq!(snap["persisted"], true);
+        assert!(PathBuf::from(snap["file"].as_str().unwrap()).is_file());
+        snap["id"].as_str().unwrap().to_string()
+    };
+
+    // 2. 全新空会话重启后，能列出磁盘持久化快照并完整恢复树结构
+    let mut fresh = Session::blank();
+    let listed = ok(
+        &mut fresh,
+        "file.fileCache",
+        json!({ "action": "list", "cacheDir": cache_dir }),
+    );
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["items"][0]["id"], snap_id);
+    assert_eq!(listed["items"][0]["persisted"], true);
+
+    let restored = ok(
+        &mut fresh,
+        "file.fileCache",
+        json!({ "action": "restore", "id": snap_id, "cacheDir": cache_dir }),
+    );
+    assert_eq!(restored["restoredFromDisk"], true);
+    assert_eq!(restored["topics"], 3);
+    let outline = tree(&mut fresh, 0);
+    assert!(outline.contains("崩溃前未保存节点"));
+    assert!(outline.contains("  重要子节点"));
+
+    // 3. 清空后磁盘快照同步清理
+    let cleared = ok(
+        &mut fresh,
+        "file.fileCache",
+        json!({ "action": "clear", "cacheDir": cache_dir }),
+    );
+    assert_eq!(cleared["cleared"], 1);
+    assert_eq!(
+        ok(
+            &mut fresh,
+            "file.fileCache",
+            json!({ "action": "list", "cacheDir": cache_dir })
+        )["count"],
+        0
+    );
+}
+
+#[test]
+fn repair_open_recovers_hierarchy_resources_and_reports_losses() {
+    let dir = TempDir::new("repair-damaged-xmind");
+    let img_bytes = {
+        let mut buf = Vec::new();
+        let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 180, 90, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
+        buf
+    };
+
+    // 构造含重复 ID、缺失资源断链、断链关系线但带完好层级与完好图片的受损 .xmind 包
+    let damaged_content = json!([
+        {
+            "id": "s1",
+            "title": "受损主画布",
+            "rootTopic": {
+                "id": "r1",
+                "title": "项目根",
+                "children": {
+                    "attached": [
+                        {
+                            "id": "dup-id",
+                            "title": "一级节点",
+                            "notes": { "plain": { "content": "重要说明" } },
+                            "image": { "src": "xap:resources/good.png", "width": 4, "height": 4 },
+                            "children": {
+                                "attached": [
+                                    {
+                                        "id": "dup-id",
+                                        "title": "二级子节点（重复ID）",
+                                        "href": "xap:resources/missing-file.pdf"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            },
+            "relationships": [
+                { "id": "rel-bad", "end1Id": "r1", "end2Id": "non-existent" }
+            ]
+        },
+        {
+            "id": "s-broken",
+            "title": "无根画布"
+        }
+    ])
+    .to_string();
+
+    let pkg = stored_zip(&[
+        ("content.json", damaged_content.as_bytes()),
+        ("metadata.json", b"{}"),
+        ("resources/good.png", &img_bytes),
+    ]);
+    let damaged_path = dir.path("damaged.xmind");
+    std::fs::write(&damaged_path, &pkg).unwrap();
+
+    // 普通打开因重复 ID 只能只读
+    let normal = Session::open(PathBuf::from(&damaged_path).as_path()).unwrap();
+    assert!(matches!(normal.access(), Access::ReadOnly(_)));
+
+    // file.repairOpen 结构化修复：恢复层级、笔记、真实图片资源，并详报修复动作与损失清单
+    let mut s = Session::blank();
+    let res = ok(&mut s, "file.repairOpen", json!({ "path": damaged_path }));
+    assert_eq!(res["repaired"], true);
+    assert_eq!(res["recoveredSheets"], 1);
+    assert_eq!(res["recoveredTopics"], 3);
+    assert_eq!(res["recoveredResources"], 1);
+    assert!(matches!(s.access(), Access::Editable));
+
+    let outline = tree(&mut s, 0);
+    assert!(outline.contains("项目根"));
+    assert!(outline.contains("  一级节点"));
+    assert!(outline.contains("    二级子节点（重复ID）"));
+
+    let actions = res["repairActions"].as_array().unwrap();
+    assert!(
+        actions
+            .iter()
+            .any(|v| v.as_str().unwrap_or("").contains("重复主题 ID")),
+        "应记录重复 ID 修复动作：{actions:?}"
+    );
+    let losses = res["losses"].as_array().unwrap();
+    assert!(
+        losses
+            .iter()
+            .any(|v| v.as_str().unwrap_or("").contains("missing-file.pdf")),
+        "应报告丢失附件引用：{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|v| v.as_str().unwrap_or("").contains("rel-bad")),
+        "应报告丢弃断链关系线：{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|v| v.as_str().unwrap_or("").contains("rootTopic")),
+        "应报告丢弃缺失 rootTopic 的画布：{losses:?}"
+    );
+
+    // 验证完好图片资源已真实恢复进包，可逐字节导出
+    let node_id = id(&mut s, "一级节点");
+    let out_img = dir.path("recovered.png");
+    ok(
+        &mut s,
+        "export.saveTopicImage",
+        json!({ "topic": node_id, "path": out_img }),
+    );
+    assert_eq!(std::fs::read(&out_img).unwrap(), img_bytes);
+}
+
+#[test]
+fn security_prompt_enforced_before_opening_external_links_and_attachments() {
+    let dir = TempDir::new("security-enforcement");
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let t_web = add(&mut s, &r, "外网");
+    let t_sh = add(&mut s, &r, "危险脚本");
+    let t_att = add(&mut s, &r, "危险附件");
+
+    ok(
+        &mut s,
+        "insert.webLink",
+        json!({ "topic": t_web, "url": "https://untrusted.example/page" }),
+    );
+    ok(
+        &mut s,
+        "insert.fileLink",
+        json!({ "topic": t_sh, "path": "/tmp/install.sh" }),
+    );
+
+    let script_src = dir.path("run.sh");
+    std::fs::write(&script_src, b"#!/bin/sh\necho hi\n").unwrap();
+    ok(
+        &mut s,
+        "insert.attachment",
+        json!({ "topic": t_att, "path": script_src }),
+    );
+
+    // 1. 未信任外链：link.open 必须提示 blockedBySecurity / requiresPrompt，confirmed=true 后放行
+    let web_blocked = ok(&mut s, "link.open", json!({ "topic": t_web }));
+    assert_eq!(web_blocked["opened"], false);
+    assert_eq!(web_blocked["blockedBySecurity"], true);
+    assert_eq!(web_blocked["requiresPrompt"], true);
+    let web_ok = ok(
+        &mut s,
+        "link.open",
+        json!({ "topic": t_web, "confirmed": true, "trust": true }),
+    );
+    assert_eq!(web_ok["opened"], true);
+    assert_eq!(web_ok["blockedBySecurity"], false);
+    // 加入白名单后无需再次确认
+    let web_trusted = ok(&mut s, "link.open", json!({ "topic": t_web }));
+    assert_eq!(web_trusted["opened"], true);
+
+    // 2. 高危脚本链接：未确认时硬拦截报错，confirmed=true 后放行
+    assert!(run(&mut s, "link.open", json!({ "topic": t_sh })).is_err());
+    let sh_ok = ok(
+        &mut s,
+        "link.open",
+        json!({ "topic": t_sh, "confirmed": true }),
+    );
+    assert_eq!(sh_ok["opened"], true);
+
+    // 3. 高危可执行附件：saveAndOpen 未确认硬拦截且不落盘，saveOnly 或 confirmed=true 允许
+    let out_sh = dir.path("extracted.sh");
+    assert!(
+        run(
+            &mut s,
+            "file.openAttachment",
+            json!({ "topic": t_att, "path": out_sh, "mode": "saveAndOpen" })
+        )
+        .is_err()
+    );
+    assert!(!PathBuf::from(&out_sh).exists());
+    let saved_only = ok(
+        &mut s,
+        "file.openAttachment",
+        json!({ "topic": t_att, "path": out_sh, "mode": "saveOnly" }),
+    );
+    assert_eq!(saved_only["openAllowed"], false);
+    assert!(PathBuf::from(&out_sh).is_file());
+    let opened_confirmed = ok(
+        &mut s,
+        "file.openAttachment",
+        json!({ "topic": t_att, "path": out_sh, "mode": "saveAndOpen", "overwrite": true, "confirmed": true }),
+    );
+    assert_eq!(opened_confirmed["openAllowed"], true);
+}
+
+#[test]
 fn close_file_repair_open_and_open_attachment() {
     let dir = TempDir::new("close-repair-attach");
 

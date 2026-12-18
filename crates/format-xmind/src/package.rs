@@ -674,3 +674,43 @@ fn update_manifest_bytes(raw: &[u8], staged: &BTreeMap<String, Vec<u8>>) -> Vec<
     );
     serde_json::to_vec(&serde_json::Value::Object(root)).unwrap_or_else(|_| raw.to_vec())
 }
+
+/// 受损 ZIP 包抢救结果：包含成功解压的条目字节和无法读取的损坏条目说明。
+pub struct SalvagedZip {
+    pub entries: BTreeMap<String, Vec<u8>>,
+    pub failed: Vec<String>,
+}
+
+/// 逐条抢救受损 ZIP 包中所有可读条目。
+/// 若连 ZIP 目录都打不开则返回 `FormatError::NotZip`。
+pub fn salvage_zip_entries(bytes: &[u8]) -> Result<SalvagedZip, FormatError> {
+    let mut archive =
+        ZipArchive::new(Cursor::new(bytes)).map_err(|e| FormatError::NotZip(e.to_string()))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(FormatError::TooManyEntries(archive.len()));
+    }
+    let mut names = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        match archive.by_index_raw(i) {
+            Ok(f) => names.push(f.name().to_string()),
+            Err(e) => names.push(format!("<corrupt-entry-{i}:{e}>")),
+        }
+    }
+    let mut entries = BTreeMap::new();
+    let mut failed = Vec::new();
+    for name in names {
+        if name.starts_with("<corrupt-entry-") {
+            failed.push(name);
+            continue;
+        }
+        match read_entry(&mut archive, &name) {
+            Ok(data) => {
+                entries.insert(name, data);
+            }
+            Err(e) => {
+                failed.push(format!("{name}（读取失败：{e}）"));
+            }
+        }
+    }
+    Ok(SalvagedZip { entries, failed })
+}

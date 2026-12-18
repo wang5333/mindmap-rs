@@ -565,7 +565,36 @@ pub(super) fn link_open(session: &mut Session, args: &Args) -> Result<Value, Com
         .ok_or_else(|| CommandError::BadArgs("该主题没有链接".into()))?;
 
     match action {
-        "open" | "copy" => {
+        "open" => {
+            let confirmed = super::flag(args, "confirmed") == Some(true);
+            let want_trust = super::flag(args, "trust") == Some(true);
+            if confirmed && want_trust {
+                super::import_ext::trust_security_target(session, &existing_href)?;
+            }
+            let verdict = super::import_ext::evaluate_security_target(session, &existing_href);
+            if verdict.risk == "high" && verdict.requires_prompt && !confirmed {
+                return Err(CommandError::BadArgs(format!(
+                    "安全拦截：{}（目标：{}）。如确需打开，请传 confirmed: true 或先通过 file.securityPrompt 加入白名单",
+                    verdict.warning.unwrap_or("高风险外部资源"),
+                    existing_href
+                )));
+            }
+            let allowed = !verdict.requires_prompt || confirmed;
+            let preview = extension(session, owner, LINK_PREVIEW_PROVIDER)?.map(|(_, v)| v);
+            Ok(json!({
+                "topic": id_of(session, key),
+                "action": action,
+                "href": existing_href,
+                "kind": classify_href(&existing_href),
+                "linkPreview": preview,
+                "opened": allowed,
+                "blockedBySecurity": !allowed,
+                "requiresPrompt": !allowed,
+                "security": verdict.to_json(),
+                "changed": false,
+            }))
+        }
+        "copy" => {
             let preview = extension(session, owner, LINK_PREVIEW_PROVIDER)?.map(|(_, v)| v);
             Ok(json!({
                 "topic": id_of(session, key),

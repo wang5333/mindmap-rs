@@ -4243,12 +4243,22 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "link.open",
-        title: "打开、复制、编辑或移除主题链接",
+        title: "打开、复制、编辑或移除主题链接（打开前强制安全风险检查）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
             opt("action", ParamKind::Text, "open（默认）/copy/edit/remove"),
             opt("url", ParamKind::Text, "action=edit 时的新链接地址"),
+            opt(
+                "confirmed",
+                ParamKind::Bool,
+                "action=open 时确认已了解安全风险并放行打开",
+            ),
+            opt(
+                "trust",
+                ParamKind::Bool,
+                "action=open 且 confirmed=true 时同时加入可信白名单",
+            ),
         ],
         run: rich_elements::link_open,
     },
@@ -4417,16 +4427,21 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.fileCache",
-        title: "管理本地文件缓存快照（list 列表 / snapshot 备份 / restore 取回 / clear 清空）",
+        title: "管理本地文件缓存快照（支持磁盘持久化与崩溃恢复：list/snapshot/autoBackup/restore/clear）",
         effect: Effect::File,
         params: &[
             opt(
                 "action",
                 ParamKind::Text,
-                "list（默认）/snapshot/restore/clear",
+                "list（默认）/snapshot/autoBackup/restore/clear",
             ),
             opt("id", ParamKind::Text, "action=restore 时要取回的缓存 ID"),
             opt("title", ParamKind::Text, "action=snapshot 时的备份标题"),
+            opt(
+                "cacheDir",
+                ParamKind::Path,
+                "可选持久化缓存目录（写入磁盘 .xmind 与索引，支持跨重启崩溃恢复）",
+            ),
             DISCARD,
         ],
         run: file_ops::file_cache,
@@ -4491,12 +4506,14 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.openAttachment",
-        title: "将主题包内附件保存到本地并可选请求打开（saveOnly / saveAndOpen）",
+        title: "将主题包内附件保存到本地并可选请求打开（saveAndOpen 前强制安全检查）",
         effect: Effect::File,
         params: &[
             TOPIC,
             req("path", ParamKind::Path, "附件保存目标路径"),
             opt("mode", ParamKind::Text, "saveAndOpen（默认）或 saveOnly"),
+            opt("confirmed", ParamKind::Bool, "确认高危附件风险并放行打开"),
+            opt("trust", ParamKind::Bool, "同时将该目标加入可信白名单"),
             OVERWRITE,
         ],
         run: file_ops::open_attachment,
