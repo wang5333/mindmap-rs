@@ -4413,3 +4413,22 @@ fn test_window_list_desktop() {
     assert_eq!(h.state().session().tab_index(), 0);
     assert!(h.query_by_label("关闭列表").is_none());
 }
+
+#[test]
+fn test_marker_panel_cut_paste() {
+    let mut h = harness_with(App::new(
+        attachment_sample(),
+        Box::new(FakeDialogs::default()),
+    ));
+    let a = id_by_title(&h, "makers topic");
+    h.state_mut().select(Some(&a));
+    h.run();
+    h.get_by_label("标记").click();
+    h.run();
+    h.get_by_label("剪切 · priority-2").click();
+    h.run();
+    assert!(h.query_by_label("移除 · priority-2").is_none());
+    h.get_by_label("粘贴标记").click();
+    h.run();
+    assert!(h.query_by_label("移除 · priority-2").is_some());
+}

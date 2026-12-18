@@ -1376,6 +1376,25 @@ static REGISTRY: &[CommandSpec] = &[
         run: elements::highlight_marker,
     },
     CommandSpec {
+        id: "marker.copyCut",
+        title: "拷贝、剪切、删除或粘贴一个内置标记，窗口内跨标签页共享，粘贴替换同组标记",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "action",
+                ParamKind::Text,
+                "copy 拷贝，cut 剪切，delete 删除，paste 粘贴",
+            ),
+            opt(
+                "marker",
+                ParamKind::Text,
+                "除 paste 外必填，指定该主题已有的标记 ID，如 priority-1",
+            ),
+        ],
+        run: elements::marker_clipboard,
+    },
+    CommandSpec {
         id: "insert.marker",
         title: "插入标记",
         effect: Effect::Edit,

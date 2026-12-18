@@ -80,6 +80,7 @@ pub struct Session {
     document_token: Arc<()>,
     sheet_clipboard: Option<Arc<SheetClipboard>>,
     topic_clipboard: Option<Arc<TopicClipboard>>,
+    marker_clipboard: Option<String>,
     style_clipboard: Option<serde_json::Map<String, Value>>,
     toolbar_text: bool,
     view: ViewState,
@@ -133,6 +134,7 @@ impl Session {
             document_token: Arc::new(()),
             sheet_clipboard: None,
             topic_clipboard: None,
+            marker_clipboard: None,
             style_clipboard: None,
         }
     }
@@ -169,6 +171,7 @@ impl Session {
             document_token: Arc::new(()),
             sheet_clipboard: None,
             topic_clipboard: None,
+            marker_clipboard: None,
             style_clipboard: None,
         })
     }
@@ -265,6 +268,7 @@ impl Session {
             return Err(CommandError::ReadOnly(reason.clone()));
         }
         // 剪切写入快照后，事务结束时的引用检查仍可能拒绝删除。
+        let previous_marker = self.marker_clipboard.clone();
         let previous_clipboard = self.topic_clipboard.clone();
         self.txn = Some(Txn::default());
         let result = match (layout, commands::alignment::mode(id)) {
@@ -289,6 +293,7 @@ impl Session {
                 Ok(value)
             }
             Err(error) => {
+                self.marker_clipboard = previous_marker;
                 self.topic_clipboard = previous_clipboard;
                 for op in txn.backward.into_iter().rev() {
                     self.doc
@@ -454,6 +459,9 @@ impl Session {
         self.style_clipboard.is_some()
     }
 
+    pub fn has_marker_clipboard(&self) -> bool {
+        self.marker_clipboard.is_some()
+    }
     pub fn has_copied_sheet(&self) -> bool {
         self.sheet_clipboard.is_some()
     }
@@ -467,6 +475,7 @@ impl Session {
         next.tab_bar = self.tab_bar;
         next.sheet_clipboard = self.sheet_clipboard.take();
         next.topic_clipboard = self.topic_clipboard.take();
+        next.marker_clipboard = self.marker_clipboard.take();
         next.style_clipboard = self.style_clipboard.take();
         next.toolbar_text = self.toolbar_text;
         next

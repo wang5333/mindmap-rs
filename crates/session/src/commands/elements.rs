@@ -804,3 +804,53 @@ pub(super) fn remove_attachment(session: &mut Session, args: &Args) -> Result<Va
     let changed = set_field(session, Owner::Topic(key), "href", None)?;
     Ok(json!({"changed":changed}))
 }
+
+pub(super) fn marker_clipboard(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let k = required_topic(s, args, "topic")?;
+    let action = text(args, "action").unwrap_or_default();
+    let items = array_field(s, Owner::Topic(k), "markers")?;
+    let marker = if action == "paste" {
+        match s.marker_clipboard.as_deref() {
+            Some(m) if !m.is_empty() => m.to_string(),
+            _ => return Err(CommandError::BadArgs("剪贴板为空".into())),
+        }
+    } else {
+        match text(args, "marker") {
+            Some(m) => m.to_string(),
+            None => return Err(CommandError::BadArgs("需要 marker".into())),
+        }
+    };
+    let group = known_marker(&marker)?;
+    let changed = match action {
+        "copy" | "cut" | "delete" => {
+            let matched: Vec<_> = items
+                .iter()
+                .filter(|m| marker_id(m) == Some(marker.as_str()))
+                .collect();
+            if matched.len() != 1 || matched[0].as_object().is_none_or(|o| o.len() != 1) {
+                return Err(CommandError::BadArgs(
+                    "标记不存在、重复或包含未知字段".into(),
+                ));
+            }
+            let removed = action != "copy" && drop_markers(s, k, |m| m == marker)?;
+            if action != "delete" {
+                s.marker_clipboard = Some(marker.clone());
+            }
+            removed
+        }
+        "paste" => {
+            if args.contains_key("marker") {
+                return Err(CommandError::BadArgs("粘贴时不能指定 marker".into()));
+            }
+            if items.iter().any(|m| {
+                marker_id(m).and_then(marker_group) == Some(group)
+                    && m.as_object().is_some_and(|o| o.len() != 1)
+            }) {
+                return Err(CommandError::BadArgs("同组标记含未知字段，无法替换".into()));
+            }
+            put_marker(s, k, &marker)?
+        }
+        _ => return Err(CommandError::BadArgs("不支持的标记操作".into())),
+    };
+    Ok(json!({"marker": marker, "changed": changed}))
+}

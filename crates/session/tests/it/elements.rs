@@ -749,3 +749,86 @@ fn keep_text_only_real_image_preserves_resource() {
         jpeg_bytes_before
     );
 }
+
+#[test]
+fn test_marker_copy_cut_paste() {
+    let mut s = Session::blank();
+    let id = root(&mut s, 0);
+    ok(
+        &mut s,
+        "insert.marker",
+        json!({"topic": id, "marker": "priority-1"}),
+    );
+    ok(
+        &mut s,
+        "marker.copyCut",
+        json!({"topic": id, "action": "copy", "marker": "priority-1"}),
+    );
+    ok(
+        &mut s,
+        "marker.copyCut",
+        json!({"topic": id, "action": "cut", "marker": "priority-1"}),
+    );
+    assert!(field(&s, &id, "markers").is_none());
+    assert!(
+        run(
+            &mut s,
+            "marker.copyCut",
+            json!({"topic": id, "action": "cut", "marker": "priority-1"})
+        )
+        .is_err()
+    );
+    ok(
+        &mut s,
+        "marker.copyCut",
+        json!({"topic": id, "action": "paste"}),
+    );
+    let m = field(&s, &id, "markers");
+    assert!(m.is_some());
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(field(&s, &id, "markers").is_none());
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(field(&s, &id, "markers").is_some());
+    ok(
+        &mut s,
+        "marker.copyCut",
+        json!({"topic": id, "action": "delete", "marker": "priority-1"}),
+    );
+    assert!(field(&s, &id, "markers").is_none());
+}
+
+#[test]
+fn marker_clipboard_survives_rejection_and_switches_tabs() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","markers":[{"markerId":"priority-2","unknown":42}],"children":{"attached":[{"id":"a","title":"来源","markers":[{"markerId":"priority-1"}]}]}}"#,
+    );
+    let before = s.doc().clone();
+    let cmd = "marker.copyCut";
+    ok(
+        &mut s,
+        cmd,
+        json!({"topic":"a","action":"copy","marker":"priority-1"}),
+    );
+    assert!(
+        run(
+            &mut s,
+            cmd,
+            json!({"topic":"r","action":"cut","marker":"priority-2"})
+        )
+        .is_err()
+    );
+    assert!(run(&mut s, cmd, json!({"topic":"r","action":"paste"})).is_err());
+    assert!(s.doc().content_eq(&before));
+    assert!(!s.can_undo() && !s.is_dirty());
+    ok(&mut s, "file.newTab", json!({}));
+    let dest = root(&mut s, 0);
+    ok(
+        &mut s,
+        "insert.marker",
+        json!({"topic":dest,"marker":"priority-3"}),
+    );
+    ok(&mut s, cmd, json!({"topic":dest,"action":"paste"}));
+    assert_eq!(markers(&s, &dest), ["priority-1"]);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(markers(&s, &dest), ["priority-3"]);
+}

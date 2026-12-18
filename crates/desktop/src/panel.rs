@@ -307,9 +307,44 @@ impl App {
             .collect();
 
         for m in &markers {
-            if ui.button(format!("移除 · {m}")).clicked() {
-                return Some(("edit.removeMarker", json!({"topic": id, "marker": m})));
+            let in_group = mm_session::commands::marker_groups()
+                .iter()
+                .any(|(_, ids)| ids.iter().any(|i| i.as_str() == *m));
+            if !in_group {
+                if ui.button(format!("移除 · {m}")).clicked() {
+                    return Some(("edit.removeMarker", json!({"topic": id, "marker": m})));
+                }
+                continue;
             }
+            let chosen = ui
+                .horizontal_wrapped(|ui| {
+                    if ui.button(format!("移除 · {m}")).clicked() {
+                        return Some((
+                            "marker.copyCut",
+                            json!({"topic": id,"action":"delete", "marker": m}),
+                        ));
+                    }
+                    if ui.button(format!("拷贝 · {m}")).clicked() {
+                        return Some((
+                            "marker.copyCut",
+                            json!({"topic": id, "action": "copy", "marker": m}),
+                        ));
+                    }
+                    if ui.button(format!("剪切 · {m}")).clicked() {
+                        return Some((
+                            "marker.copyCut",
+                            json!({"topic": id, "action": "cut", "marker": m}),
+                        ));
+                    }
+                    None
+                })
+                .inner;
+            if chosen.is_some() {
+                return chosen;
+            }
+        }
+        if self.session.has_marker_clipboard() && ui.button("粘贴标记").clicked() {
+            return Some(("marker.copyCut", json!({"topic": id, "action": "paste"})));
         }
 
         let mut pick: Pick = None;
