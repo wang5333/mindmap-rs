@@ -28,6 +28,41 @@ fn drag_creates_zone_with_members_inside_rect() {
     let root_pos = center_of(&harness, "中心主题");
     let from = egui::pos2(root_pos.x - 260.0, root_pos.y - 160.0);
     let to = egui::pos2(root_pos.x + 300.0, root_pos.y + 160.0);
+    // 预览证据：拖拽进行中（未松手）文档里没有任何专区——矩形只是实时预览，
+    // 不中途写文档（命令只在松手时执行一次，撤销粒度才正确）。
+    let mid = egui::pos2((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
+    harness.hover_at(from);
+    harness.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+    for i in 1..=3 {
+        let t = i as f32 / 5.0;
+        harness.hover_at(from + t * (to - from));
+        harness.run();
+    }
+    assert!(
+        zones(&harness).is_empty(),
+        "拖拽中途（预览阶段）不应写入文档"
+    );
+    // 中途松手在半程：专区按半程矩形创建（预览跟随实时指针）。
+    harness.event(egui::Event::PointerButton {
+        pos: mid,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+    assert_eq!(zones(&harness).len(), 1, "松手应立即创建专区");
+    // 创建一次后工具自动解除（避免误创建），需要再次激活。
+    harness.state_mut().perform(crate::undo_action());
+    harness.run();
+    harness.state_mut().perform(crate::zone_tool_action());
+    harness.run();
+    // 完整拖拽：再验证一次全程。
     drag_canvas(&mut harness, from, to, Modifiers::NONE);
     harness.run();
 
@@ -287,9 +322,27 @@ fn drag_boundary_edge_handle_resizes_range() {
         .iter()
         .find(|b| b["id"].as_str() == Some(boundary_id.as_str()))
         .unwrap();
-    let end = b0["rangeEnd"].as_u64().unwrap();
-    assert!(end >= 1, "范围终点应可读：{b0}");
-    // 拖下去 120px 至少覆盖到第 3 个子主题（下标 2）或保持 1（布局间距不足时如实不断言）——
-    // 关键断言：命令确实被触发且范围合法（start<=end 且未越界）。
-    assert!(b0["rangeStart"].as_u64().unwrap() <= end);
+    let end = b0["rangeEnd"].as_u64().unwrap() as usize;
+    // 与参考实现一致：用最终布局按同一规则换算落点应为的下标。
+    let expected = {
+        let app = harness.state();
+        let layout = app.layout_ref().expect("布局应存在");
+        let doc_now = app.session().doc();
+        let akey = doc_now.find(&aid).unwrap();
+        // 落点世界坐标 = 手柄原位置 + 120px 向下（zoom 1.0 下屏幕增量即世界增量）。
+        let view = app.view_state();
+        let world = (
+            (target.x - harness.state().canvas_rect().center().x - view.pan.x) / view.zoom,
+            (target.y - harness.state().canvas_rect().center().y - view.pan.y) / view.zoom,
+        );
+        mm_desktop::relzone_canvas::boundary_drag_index(doc_now, layout, akey, world)
+            .expect("落点应能映射到兄弟下标")
+    };
+    assert_eq!(
+        end, expected,
+        "落库范围终点必须与按指针位置换算的下标一致：{b0}（期望 {expected}）"
+    );
+    // 初始范围终点是 1；拖动 120px 至少越过一行，范围必须真实扩大。
+    assert!(end > 1, "范围应真实扩大（初始 end=1）：{b0}");
+    assert!(b0["rangeStart"].as_u64().unwrap() <= end as u64);
 }

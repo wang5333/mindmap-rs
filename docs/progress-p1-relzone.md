@@ -97,3 +97,11 @@
   position/style/opacity）经 file.saveAs 写入真实文件字节，重开原样可读且折叠继续隐藏成员
   （zone_hidden=1）。
 - 验证：976 项测试全绿（session/layout/export/desktop），clippy -D warnings 零警告。
+
+## 批次三：断言强化与预览证据
+
+- `drag_creates_zone_with_members_inside_rect` 增强（#203 预览证据）：拖拽进行中文档零写入，
+  松手才一次性创建（撤销粒度正确）；创建一次后工具自动解除，符合状态栏提示。
+- `drag_boundary_edge_handle_resizes_range` 增强（#200）：落库终点与按指针位置换算的参考下标
+  完全一致，且范围真实扩大（非恒等）。
+- desktop 247 项测试全绿。
