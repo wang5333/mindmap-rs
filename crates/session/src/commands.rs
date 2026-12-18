@@ -12,6 +12,7 @@ pub(crate) mod clipboard;
 mod element_style;
 mod elements;
 pub use elements::marker_groups;
+mod edit_ext;
 mod export_edit_ext;
 mod fields;
 pub(crate) mod file_ops;
@@ -2593,7 +2594,7 @@ static REGISTRY: &[CommandSpec] = &[
             ParamKind::TopicSelection,
             "主题 ID 或同一画布内不重复的 ID 数组，整批一次撤销",
         )],
-        run: elements::keep_text_only,
+        run: edit_ext::keep_text_only,
     },
     CommandSpec {
         id: "edit.removeMarker",
@@ -4797,7 +4798,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "edit.spellCheck",
-        title: "检查主题或画布拼写与重复词问题，传 fix=true 自动修正（可撤销）",
+        title: "拼写检查：扫描建议（编辑距离候选）、学习拼写与忽略持久化、系统词典如实回报；传 fix=true 自动修正（可撤销）",
         effect: Effect::Edit,
         params: &[
             opt(
@@ -4806,9 +4807,15 @@ static REGISTRY: &[CommandSpec] = &[
                 "可选单个主题 ID，省略检查整张画布",
             ),
             opt("fix", ParamKind::Bool, "true 自动修正发现的问题"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "check（默认）/learn/ignore/resetLearning",
+            ),
+            opt("word", ParamKind::Text, "learn/ignore：目标单词"),
             SHEET,
         ],
-        run: export_edit_ext::spell_check,
+        run: edit_ext::spell_check,
     },
     CommandSpec {
         id: "edit.dictation",
@@ -4819,7 +4826,7 @@ static REGISTRY: &[CommandSpec] = &[
             req("text", ParamKind::Text, "听写文本内容"),
             opt("mode", ParamKind::Text, "append（默认）/replace/child/note"),
         ],
-        run: export_edit_ext::dictation,
+        run: edit_ext::dictation,
     },
     CommandSpec {
         id: "edit.writingTools",
@@ -4834,23 +4841,47 @@ static REGISTRY: &[CommandSpec] = &[
             ),
             opt("target", ParamKind::Text, "title（默认）或 note"),
         ],
-        run: export_edit_ext::writing_tools,
+        run: edit_ext::writing_tools,
     },
     CommandSpec {
         id: "edit.autofill",
-        title: "根据种子主题自动填充序列子主题或同级主题（支持数字/字母/星期/月份/季度，可撤销）",
+        title: "自动填充：缺省为序列填充（数字/字母/星期/月份/季度）；action 驱动系统资料语义——saveProfile/fill/capabilities/clearProfiles，联系人等资料存偏好持久化，密码/信用卡类默认拒绝（敏感资料须显式 allowSecrets），平台系统授权接口接通前如实回报不可用",
         effect: Effect::Edit,
         params: &[
-            TOPIC,
-            opt("count", ParamKind::Index, "生成数量 1–50，默认 3"),
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "种子主题 ID：序列填充与 fill 必填，profile 管理不需要",
+            ),
+            opt("count", ParamKind::Index, "序列填充：生成数量 1–50，默认 3"),
             opt(
                 "pattern",
                 ParamKind::Text,
-                "auto（默认）/number/alpha/weekday/month/quarter",
+                "序列填充：auto（默认）/number/alpha/weekday/month/quarter",
             ),
-            opt("target", ParamKind::Text, "children（默认）或 siblings"),
+            opt(
+                "target",
+                ParamKind::Text,
+                "序列填充：children（默认）或 siblings",
+            ),
+            opt(
+                "action",
+                ParamKind::Text,
+                "资料填充：saveProfile/fill/capabilities/clearProfiles",
+            ),
+            opt(
+                "profile",
+                ParamKind::Json,
+                "saveProfile：含 kind 的资料对象",
+            ),
+            opt("profileKind", ParamKind::Text, "fill：资料类别"),
+            opt(
+                "allowSecrets",
+                ParamKind::Bool,
+                "显式选择加入后才允许存取密码/信用卡类敏感资料",
+            ),
         ],
-        run: media_elements::autofill,
+        run: edit_ext::autofill,
     },
     CommandSpec {
         id: "link.refresh",
