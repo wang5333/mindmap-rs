@@ -1924,6 +1924,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: clipboard::copy_sheet,
     },
     CommandSpec {
+        id: "sheet.paste",
+        title: "将窗口内的画布快照插到指定画布之后，保留原名，返回 id、sheetIndex 和 rootTopic。跨文档不支持包内资源和画布外主题引用",
+        effect: Effect::Edit,
+        params: &[opt(
+            "sheet",
+            ParamKind::Sheet,
+            "插入位置左侧的画布 ID 或序号，连接窗口默认当前画布，无窗口默认第一张",
+        )],
+        run: clipboard::paste_sheet,
+    },
+    CommandSpec {
         id: "sheet.duplicate",
         title: "复制画布并插在原画布之后，返回新画布 id、sheetIndex 和 rootTopic。受保护的引用和未建模范围不支持复制",
         effect: Effect::Edit,

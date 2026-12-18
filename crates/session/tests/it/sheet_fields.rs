@@ -316,3 +316,111 @@ fn copy_sheet_with_missing_resource_rejected() {
     assert!(result.is_err());
     assert!(!s.has_copied_sheet());
 }
+
+#[test]
+fn paste_sheet_remaps_links_across_tabs_and_round_trips() {
+    let mut s = from_content(
+        r#"[{"id":"s","title":"方案","rootTopic":{"id":"r","children":{"attached":[{"id":"a","href":"xmind:#b"},{"id":"b"}]}}}]"#,
+    );
+    ok(&mut s, "sheet.copy", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    let before = s.doc().clone();
+    let v = ok(&mut s, "sheet.paste", json!({}));
+    assert_eq!(v["sheetIndex"], 1);
+    let root = s.doc().sheets()[1].root;
+    let topic = s.doc().topic(root).unwrap();
+    let children = topic.children();
+    assert_eq!(children.len(), 2);
+    let first = s.doc().topic(children[0]).unwrap();
+    let second_id = s.doc().topic(children[1]).unwrap().id.clone();
+    assert_ne!(first.id, "a");
+    assert_ne!(second_id, "b");
+    assert_eq!(
+        first.extra.get("href").unwrap(),
+        &format!("xmind:#{}", second_id)
+    );
+    let after = s.doc().clone();
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(s.doc().content_eq(&after));
+    let dir = TempDir::new("paste-sheet");
+    let path = dir.path("doc.xmind");
+    ok(&mut s, "file.saveAs", json!({"path": path}));
+    let s2 = Session::open(std::path::Path::new(&path)).unwrap();
+    assert!(s2.doc().content_eq(&after));
+}
+
+#[test]
+fn paste_sheet_uses_snapshot() {
+    let mut s = from_content(r#"[{"id":"s","title":"旧","rootTopic":{"id":"r"}}]"#);
+    assert!(run(&mut s, "sheet.paste", json!({})).is_err());
+    ok(&mut s, "sheet.copy", json!({}));
+    ok(&mut s, "sheet.rename", json!({"sheet": 0, "title": "新"}));
+    assert!(run(&mut s, "sheet.copy", json!({"sheet":99})).is_err());
+    assert!(run(&mut s, "sheet.paste", json!({"sheet": 99})).is_err());
+    ok(&mut s, "sheet.paste", json!({}));
+    ok(&mut s, "sheet.paste", json!({}));
+    let sheets = s.doc().sheets();
+    assert_eq!(sheets.len(), 3);
+    assert_eq!(sheets[0].title.as_deref(), Some("新"));
+    assert_eq!(sheets[1].title.as_deref(), Some("旧"));
+    assert_eq!(sheets[2].title.as_deref(), Some("旧"));
+    assert_ne!(sheets[1].id, sheets[2].id);
+}
+
+#[test]
+fn paste_sheet_preserves_real_resources_in_the_same_package_only() {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind");
+    let mut s = Session::open(&source).unwrap();
+    ok(&mut s, "sheet.copy", json!({}));
+    ok(&mut s, "file.newTab", json!({}));
+    let blank = s.doc().clone();
+    assert!(run(&mut s, "sheet.paste", json!({})).is_err());
+    assert!(s.doc().content_eq(&blank) && !s.can_undo());
+    ok(&mut s, "window.prevTab", json!({}));
+    ok(&mut s, "sheet.paste", json!({}));
+    let dir = TempDir::new("paste-real-sheet");
+    let path = dir.path("资源.xmind");
+    ok(&mut s, "file.saveAs", json!({"path":path}));
+    let saved = Session::open(std::path::Path::new(&path)).unwrap();
+    let original = Session::open(&source).unwrap();
+    let resources = |session: &Session, index: usize| {
+        let doc = session.doc();
+        doc.walk(doc.sheets()[index].root)
+            .filter_map(|key| {
+                let t = doc.topic(key).unwrap();
+                let href = t
+                    .extra
+                    .get("href")
+                    .or_else(|| t.extra.get("image")?.get("src"))?;
+                let name = href.as_str()?.strip_prefix("xap:")?;
+                Some((
+                    name.to_owned(),
+                    session.package().entry_bytes(name).unwrap().unwrap(),
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = resources(&original, 0);
+    assert_eq!(expected.len(), 4);
+    assert_eq!(resources(&saved, 1), expected);
+    assert!(saved.doc().content_eq(s.doc()));
+}
+
+#[test]
+fn paste_sheet_keeps_external_links_only_in_their_document() {
+    let mut s = from_content(
+        r#"[{"id":"s","rootTopic":{"id":"r","href":"xmind:#other"}},{"id":"s2","rootTopic":{"id":"other"}}]"#,
+    );
+    ok(&mut s, "sheet.copy", json!({}));
+    let v = ok(&mut s, "sheet.paste", json!({"sheet":"s2"}));
+    assert_eq!(
+        field(&s, v["rootTopic"].as_str().unwrap(), "href"),
+        Some(json!("xmind:#other"))
+    );
+    ok(&mut s, "file.newTab", json!({}));
+    assert!(run(&mut s, "sheet.paste", json!({})).is_err());
+    assert!(!s.is_dirty() && !s.can_undo());
+}

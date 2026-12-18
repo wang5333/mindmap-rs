@@ -339,3 +339,30 @@ pub(super) fn copy_sheet(s: &mut Session, args: &Args) -> Result<Value, CommandE
     s.sheet_clipboard = Some(clip);
     Ok(val)
 }
+
+pub(super) fn paste_sheet(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = super::sheet(s, args)?;
+    let clip = s
+        .sheet_clipboard
+        .clone()
+        .ok_or_else(|| CommandError::BadArgs("请先拷贝画布".into()))?;
+    let mut sheet = clip.sheet.clone();
+    validate_with_extra(s, &clip.topics, Some(&sheet.extra))?;
+    let roots = materialize(s, &clip.topics)?;
+    let [root] = roots.as_slice() else {
+        return Err(CommandError::Internal("画布快照应只有一个中心主题".into()));
+    };
+    sheet.root = *root;
+    super::sheet_fields::renew_sheet_ids(s, &mut sheet);
+    let result = json!({
+        "id": sheet.id,
+        "rootTopic": super::id_of(s, sheet.root),
+        "sourceIndex": index,
+        "sheetIndex": index + 1
+    });
+    s.apply(Op::InsertSheet {
+        index: index + 1,
+        sheet: Box::new(sheet),
+    })?;
+    Ok(result)
+}

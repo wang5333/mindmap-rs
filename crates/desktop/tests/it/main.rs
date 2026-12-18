@@ -4235,3 +4235,30 @@ fn copy_sheet_keeps_active() {
     assert_eq!(result["id"], doc(&h).sheets()[1].id);
     assert_eq!(doc(&h).sheets().len(), 2);
 }
+
+#[test]
+fn paste_sheet_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::CopySheet(0));
+    h.state_mut().perform(Action::AddSheet);
+    let old_second = doc(&h).sheets()[1].id.clone();
+    let old_root = root_id(&h);
+    h.state_mut().select(Some(&old_root));
+    h.state_mut().perform(Action::PasteSheet(0));
+    assert_eq!(h.state().selected(), None);
+    h.run();
+    assert_eq!(h.state().sheet(), 1);
+    assert_eq!(doc(&h).sheets().len(), 3);
+    assert_eq!(doc(&h).sheets()[2].id, old_second);
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert_eq!(h.state().sheet(), 0);
+    h.state_mut().perform(Action::SwitchSheet(1));
+    let result = h
+        .state_mut()
+        .run_for_agent("sheet.paste", serde_json::json!({}).as_object().unwrap())
+        .unwrap();
+    assert_eq!(result["sheetIndex"], 2);
+    assert_eq!(h.state().sheet(), 2);
+}

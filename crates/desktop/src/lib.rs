@@ -96,6 +96,7 @@ pub enum Action {
     NextSheet,
     AddSheet,
     CopySheet(usize),
+    PasteSheet(usize),
     DuplicateSheet(usize),
     RemoveSheet(usize),
     RenameSheet(usize),
@@ -839,6 +840,7 @@ impl App {
             "edit.goToCentral"
                 | "topic.addFloating"
                 | "sheet.copy"
+                | "sheet.paste"
                 | "sheet.duplicate"
                 | "sheet.prev"
                 | "sheet.next"
@@ -861,7 +863,7 @@ impl App {
         let result = self.session.run(id, &args)?;
         // 右键复制相邻画布时，新画布的序号可能恰好等于当前序号。先定位源，
         // 让 switch_sheet 一定能清空旧选区和高亮。
-        if id == "sheet.duplicate"
+        if matches!(id, "sheet.duplicate" | "sheet.paste")
             && let Some(source) = result["sourceIndex"].as_u64()
         {
             self.sheet = source as usize;
@@ -1221,6 +1223,9 @@ impl App {
                 if let Some(result) = self.run("sheet.copy", json!({"sheet":index})) {
                     self.status = Some(format!("已拷贝画布，共 {} 个主题", result["count"]));
                 }
+            }
+            Action::PasteSheet(index) => {
+                self.run("sheet.paste", json!({"sheet":index}));
             }
             Action::DuplicateSheet(index) => {
                 self.run("sheet.duplicate", json!({"sheet":index}));
@@ -2113,6 +2118,17 @@ impl App {
                     tab.context_menu(|ui| {
                         if ui.button("拷贝画布").clicked() {
                             chosen = Some(Action::CopySheet(index));
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(
+                                self.session.has_copied_sheet()
+                                    && matches!(self.session.access(), Access::Editable),
+                                egui::Button::new("粘贴画布"),
+                            )
+                            .clicked()
+                        {
+                            chosen = Some(Action::PasteSheet(index));
                             ui.close();
                         }
                         if ui

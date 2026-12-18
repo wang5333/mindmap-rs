@@ -235,6 +235,16 @@ pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, Com
             .unwrap_or_else(|| format!("{name} 副本")),
     );
     copy.root = session.copy_subtree(copy.root)?;
+    renew_sheet_ids(session, &mut copy);
+    let result = json!({"id":copy.id,"sheetIndex":index+1,"sourceIndex":index,"rootTopic":super::id_of(session,copy.root)});
+    session.apply(Op::InsertSheet {
+        index: index + 1,
+        sheet: Box::new(copy),
+    })?;
+    Ok(result)
+}
+
+pub(super) fn renew_sheet_ids(session: &mut Session, copy: &mut mm_model::Sheet) {
     copy.id = session.fresh_id();
     if let Some(Value::String(id)) = copy.extra.get_mut("revisionId") {
         *id = session.fresh_id();
@@ -251,10 +261,4 @@ pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, Com
             }
         }
     }
-    let result = json!({"id":copy.id,"sheetIndex":index+1,"sourceIndex":index,"rootTopic":super::id_of(session,copy.root)});
-    session.apply(Op::InsertSheet {
-        index: index + 1,
-        sheet: Box::new(copy),
-    })?;
-    Ok(result)
 }
