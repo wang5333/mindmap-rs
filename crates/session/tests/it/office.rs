@@ -138,3 +138,41 @@ fn export_task_excel_counts_only_valid_tasks() {
         json!({"path": path, "overwrite": true}),
     );
 }
+
+#[test]
+fn export_task_calendar_writes_valid_ics_for_tasks() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[
+            {"id":"a","title":"任务甲,含逗号","extensions":[{"provider":"org.xmind.ui.task","content":{"status":"todo","progress":0.5,"start":1735689600000,"due":1735862400000,"assignees":["张三"]}}]},
+            {"id":"b","title":"任务乙","extensions":[{"provider":"org.xmind.ui.task","content":{"status":"done"}}]},
+            {"id":"c","title":"不是任务","extensions":[{"provider":"org.xmind.ui.task","content":{}}]}
+        ]}}"#,
+    );
+    let dir = TempDir::new("task-ics");
+    let path = dir.path("tasks.ics");
+    let v = ok(&mut s, "export.taskCalendar", json!({"path": path}));
+    assert_eq!(v["tasks"], 2);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("BEGIN:VCALENDAR\r\n"));
+    assert!(text.ends_with("END:VCALENDAR\r\n"));
+    assert_eq!(text.matches("BEGIN:VTODO\r\n").count(), 2);
+    assert!(text.contains("SUMMARY:任务甲\\,含逗号\r\n"));
+    assert!(text.contains("DTSTART;VALUE=DATE:20250101\r\n"));
+    assert!(text.contains("DUE;VALUE=DATE:20250103\r\n"));
+    assert!(text.contains("PERCENT-COMPLETE:50\r\n"));
+    assert!(text.contains("STATUS:COMPLETED\r\n"));
+    assert!(run(&mut s, "export.taskCalendar", json!({"path": path})).is_err());
+    ok(
+        &mut s,
+        "export.taskCalendar",
+        json!({"path": path, "overwrite": true}),
+    );
+    assert!(
+        run(
+            &mut s,
+            "export.taskCalendar",
+            json!({"path": dir.path("x.txt")})
+        )
+        .is_err()
+    );
+}

@@ -1617,6 +1617,16 @@ static REGISTRY: &[CommandSpec] = &[
         run: office::export_task_excel,
     },
     CommandSpec {
+        id: "export.taskCalendar",
+        title: "导出任务到日历（.ics）：每个带 task 扩展的主题生成一个 RFC 5545 VTODO 条目",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .ics 文件路径"),
+            OVERWRITE,
+        ],
+        run: office::export_task_calendar,
+    },
+    CommandSpec {
         id: "import.markdown",
         title: "导入 Markdown",
         effect: Effect::Edit,

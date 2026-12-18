@@ -245,6 +245,103 @@ fn export_task_excel_with(
     }))
 }
 
+const ICS_NOTE: &str = "写法为本软件自定、未经原版确认：导出带有效 task 扩展的主题为 RFC 5545 iCalendar（.ics）VTODO 条目，日期按 UTC 毫秒时间戳换算";
+
+fn ics_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\r' => {}
+            '\n' => out.push_str("\\n"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn ms_to_ics_date(ms: i64) -> String {
+    ms_to_date(ms).replace('-', "")
+}
+
+pub(super) fn export_task_calendar(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    export_task_calendar_with(session, args, || {})
+}
+
+fn export_task_calendar_with(
+    session: &mut Session,
+    args: &Args,
+    before_write: impl FnOnce(),
+) -> Result<Value, CommandError> {
+    let (path_str, path, overwrite) = destination(args, "ics")?;
+    let mut ics =
+        String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//mindmap-rs//Task Export//EN\r\n");
+    let mut tasks = 0usize;
+    let doc = session.doc();
+    for (si, sheet) in doc.sheets().iter().enumerate() {
+        let mut stack = vec![sheet.root];
+        while let Some(key) = stack.pop() {
+            let Some(t) = doc.topic(key) else { continue };
+            for &child in t.children().iter().rev() {
+                stack.push(child);
+            }
+            let Some(content) = task_content(t) else {
+                continue;
+            };
+            let status = content
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let progress = content.get("progress").and_then(Value::as_f64);
+            if status.is_empty() && progress.is_none() {
+                continue;
+            }
+            tasks += 1;
+            ics.push_str("BEGIN:VTODO\r\n");
+            ics.push_str(&format!("UID:{}@mindmap-rs\r\n", ics_escape(&t.id)));
+            ics.push_str(&format!("SUMMARY:{}\r\n", ics_escape(t.title_str())));
+            let ics_status = match status {
+                "done" => "COMPLETED",
+                "doing" | "in-progress" => "IN-PROCESS",
+                "cancelled" | "canceled" => "CANCELLED",
+                _ => "NEEDS-ACTION",
+            };
+            ics.push_str(&format!("STATUS:{ics_status}\r\n"));
+            if let Some(p) = progress {
+                let pct = (p * 100.0).round().clamp(0.0, 100.0) as u32;
+                ics.push_str(&format!("PERCENT-COMPLETE:{pct}\r\n"));
+            }
+            if let Some(start) = content.get("start").and_then(Value::as_i64) {
+                ics.push_str(&format!("DTSTART;VALUE=DATE:{}\r\n", ms_to_ics_date(start)));
+            }
+            if let Some(due) = content.get("due").and_then(Value::as_i64) {
+                ics.push_str(&format!("DUE;VALUE=DATE:{}\r\n", ms_to_ics_date(due)));
+            }
+            let assignees = assignees_text(content);
+            if !assignees.is_empty() {
+                ics.push_str(&format!(
+                    "DESCRIPTION:Sheet {si}; Assignees: {}\r\n",
+                    ics_escape(&assignees)
+                ));
+            }
+            ics.push_str("END:VTODO\r\n");
+        }
+    }
+    ics.push_str("END:VCALENDAR\r\n");
+    before_write();
+    write_export(path, ics.as_bytes(), overwrite)?;
+    Ok(json!({
+        "path": path_str,
+        "tasks": tasks,
+        "unconfirmed": ICS_NOTE,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,5 +404,6 @@ mod tests {
         assert_refuses_concurrent_target("excel", "out.xlsx", export_excel_with);
         assert_refuses_concurrent_target("pptx", "out.pptx", export_powerpoint_with);
         assert_refuses_concurrent_target("task-excel", "tasks.xlsx", export_task_excel_with);
+        assert_refuses_concurrent_target("task-ics", "tasks.ics", export_task_calendar_with);
     }
 }
