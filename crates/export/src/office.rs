@@ -272,3 +272,56 @@ pub fn pptx(doc: &Document, root: TopicKey) -> Result<(Vec<u8>, TextExport), Str
     let bytes = zip_package(&files)?;
     Ok((bytes, stats))
 }
+
+// ---- 通用表格（任务导出用） ----
+
+fn col_letter(mut n: usize) -> String {
+    let mut out = Vec::new();
+    n += 1;
+    while n > 0 {
+        let rem = (n - 1) % 26;
+        out.push(b'A' + rem as u8);
+        n = (n - 1) / 26;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// 一张单表 xlsx：每行是一组文本单元格（第一行当表头）。用于任务导出。
+pub fn xlsx_table(rows: &[Vec<String>]) -> Result<Vec<u8>, String> {
+    let mut body = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        let n = i + 1;
+        body.push_str(&format!("<row r=\"{n}\">"));
+        for (j, cell) in row.iter().enumerate() {
+            let at = format!("{}{n}", col_letter(j));
+            body.push_str(&format!(
+                "<c r=\"{at}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+                xml_text(cell)
+            ));
+        }
+        body.push_str("</row>");
+    }
+    let worksheet = format!(
+        "{XML_HEAD}<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{body}</sheetData></worksheet>"
+    );
+    let workbook = format!(
+        "{XML_HEAD}<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"任务\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"
+    );
+    let workbook_rels = format!(
+        "{XML_HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>"
+    );
+    let content_types = format!(
+        "{XML_HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>"
+    );
+    let rels = format!(
+        "{XML_HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"
+    );
+    zip_package(&[
+        file("[Content_Types].xml", content_types),
+        file("_rels/.rels", rels),
+        file("xl/workbook.xml", workbook),
+        file("xl/_rels/workbook.xml.rels", workbook_rels),
+        file("xl/worksheets/sheet1.xml", worksheet),
+    ])
+}

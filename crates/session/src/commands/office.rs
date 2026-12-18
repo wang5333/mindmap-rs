@@ -81,3 +81,129 @@ pub(super) fn export_powerpoint(session: &mut Session, args: &Args) -> Result<Va
         "unconfirmed": OFFICE_NOTE,
     }))
 }
+
+// ---- 任务导出 ----
+
+const TASK_NOTE: &str = "写法为本软件自定、未经原版确认：只导出带有效 task 扩展（有 status 或 progress）的主题，时间为 UTC 的毫秒时间戳换算成日期";
+
+fn task_content(t: &mm_model::Topic) -> Option<&Value> {
+    t.extra
+        .get("extensions")?
+        .as_array()?
+        .iter()
+        .find(|e| e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task"))
+        .and_then(|e| e.get("content"))
+}
+
+/// 毫秒时间戳写成 UTC 的 YYYY-MM-DD。
+fn ms_to_date(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let (y, m) = if m <= 2 { (y + 1, m) } else { (y, m) };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn value_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn assignees_text(content: &Value) -> String {
+    match content.get("assignees") {
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|v| match v {
+                Value::Object(o) => o
+                    .get("name")
+                    .or_else(|| o.get("id"))
+                    .map(value_text)
+                    .unwrap_or_default(),
+                other => value_text(other),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Some(other) => value_text(other),
+        None => String::new(),
+    }
+}
+
+fn task_rows(session: &Session) -> Vec<Vec<String>> {
+    let mut rows = vec![vec![
+        "画布".to_string(),
+        "主题".to_string(),
+        "状态".to_string(),
+        "进度".to_string(),
+        "优先级".to_string(),
+        "开始".to_string(),
+        "截止".to_string(),
+        "时长(天)".to_string(),
+        "负责人".to_string(),
+    ]];
+    let doc = session.doc();
+    for (si, sheet) in doc.sheets().iter().enumerate() {
+        let sheet_name = sheet.title.clone().unwrap_or_default();
+        let mut stack = vec![sheet.root];
+        while let Some(key) = stack.pop() {
+            let Some(t) = doc.topic(key) else { continue };
+            for &child in t.children().iter().rev() {
+                stack.push(child);
+            }
+            let Some(content) = task_content(t) else {
+                continue;
+            };
+            let status = content
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let progress = content.get("progress").and_then(Value::as_f64);
+            if status.is_empty() && progress.is_none() {
+                continue;
+            }
+            let progress_text = progress.map_or(String::new(), |p| format!("{:.0}%", p * 100.0));
+            let priority = content.get("priority").map(value_text).unwrap_or_default();
+            let start = content.get("start").and_then(Value::as_i64).map(ms_to_date);
+            let due = content.get("due").and_then(Value::as_i64).map(ms_to_date);
+            let duration = content
+                .get("duration")
+                .and_then(Value::as_f64)
+                .map(|ms| format!("{:.1}", ms / 86_400_000.0));
+            rows.push(vec![
+                format!("{}:{}", si, sheet_name),
+                t.title_str().to_string(),
+                status,
+                progress_text,
+                priority,
+                start.unwrap_or_default(),
+                due.unwrap_or_default(),
+                duration.unwrap_or_default(),
+                assignees_text(content),
+            ]);
+        }
+    }
+    rows
+}
+
+pub(super) fn export_task_excel(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let (path_str, path) = destination(args, "xlsx")?;
+    let rows = task_rows(session);
+    let tasks = rows.len().saturating_sub(1);
+    let bytes = mm_export::xlsx_table(&rows).map_err(CommandError::BadArgs)?;
+    store::write_atomic(path, &bytes)?;
+    Ok(json!({
+        "path": path_str,
+        "tasks": tasks,
+        "unconfirmed": TASK_NOTE,
+    }))
+}

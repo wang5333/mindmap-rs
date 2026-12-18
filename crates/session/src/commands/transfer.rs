@@ -185,3 +185,53 @@ fn import_with(
         "unconfirmed": note,
     }))
 }
+
+// ---- TextBundle ----
+
+const TEXTBUNDLE_NOTE: &str = "写法为本软件自定、未经原版确认：text.md 就是 Markdown 导出的文本，info.json 是 TextBundle 第 2 版的最小字段";
+
+pub(super) fn export_textbundle(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let path = Path::new(text(args, "path").unwrap_or_default());
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if ext != "textbundle" && ext != "textpack" {
+        return Err(CommandError::BadArgs(
+            "TextBundle 导出路径要以 .textbundle 或 .textpack 结尾".into(),
+        ));
+    }
+    let overwrite = flag(args, "overwrite") == Some(true);
+    if path.exists() && !overwrite {
+        return Err(CommandError::BadArgs(format!(
+            "{} 已存在；确认覆盖请加 overwrite: true",
+            path.display()
+        )));
+    }
+    let index = sheet(session, args)?;
+    let doc = session.doc();
+    let target = doc
+        .sheets()
+        .get(index)
+        .ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))?;
+    let result = mm_export::markdown(doc, target.root);
+    if ext == "textpack" {
+        let bytes = mm_export::textpack(&result.text).map_err(CommandError::BadArgs)?;
+        store::write_atomic(path, &bytes)?;
+    } else {
+        if path.exists() {
+            std::fs::remove_dir_all(path)?;
+        }
+        std::fs::create_dir_all(path)?;
+        std::fs::write(path.join("info.json"), mm_export::TEXTBUNDLE_INFO)?;
+        std::fs::write(path.join("text.md"), result.text.as_bytes())?;
+    }
+    Ok(json!({
+        "path": path.display().to_string(),
+        "topics": result.topics,
+        "skippedTopics": result.skipped_topics,
+        "skippedRichNotes": result.skipped_rich_notes,
+        "unconfirmed": TEXTBUNDLE_NOTE,
+    }))
+}
