@@ -3008,3 +3008,71 @@ fn test_select_relationships() {
     let empty = ok(&mut b, "select.relationships", json!({}));
     assert_eq!(empty["relationships"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn test_edit_relationship_title() {
+    let mut s = Session::open(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/sdk-swift-example0-two-sheets-image.xmind"),
+    )
+    .unwrap();
+    let rels = s.doc().sheets()[0].extra["relationships"]
+        .as_array()
+        .unwrap();
+    let obj = rels
+        .iter()
+        .find(|o| o["id"] == "8efd1fe9-5cf2-4c48-a615-8d8a09ab38b5")
+        .unwrap();
+    assert_eq!(obj["titleUnedited"], json!(true));
+    let original = s.doc().clone();
+    let res = ok(
+        &mut s,
+        "rel.editTitle",
+        json!({
+            "sheet": 0,
+            "relationship": "8efd1fe9-5cf2-4c48-a615-8d8a09ab38b5",
+            "title": "新标题"
+        }),
+    );
+    assert_eq!(res["changed"], json!(true));
+    let rels = s.doc().sheets()[0].extra["relationships"]
+        .as_array()
+        .unwrap();
+    let obj = rels
+        .iter()
+        .find(|o| o["id"] == "8efd1fe9-5cf2-4c48-a615-8d8a09ab38b5")
+        .unwrap();
+    assert_eq!(obj["title"], json!("新标题"));
+    assert!(obj.get("titleUnedited").is_none());
+    assert_eq!(
+        obj["controlPoints"],
+        original.sheets()[0].extra["relationships"][0]["controlPoints"]
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&original));
+    let rels = s.doc().sheets()[0].extra["relationships"]
+        .as_array()
+        .unwrap();
+    let obj = rels
+        .iter()
+        .find(|o| o["id"] == "8efd1fe9-5cf2-4c48-a615-8d8a09ab38b5")
+        .unwrap();
+    assert_eq!(obj["titleUnedited"], json!(true));
+    ok(&mut s, "edit.redo", json!({}));
+    let rels = s.doc().sheets()[0].extra["relationships"]
+        .as_array()
+        .unwrap();
+    let obj = rels
+        .iter()
+        .find(|o| o["id"] == "8efd1fe9-5cf2-4c48-a615-8d8a09ab38b5")
+        .unwrap();
+    assert_eq!(obj["title"], json!("新标题"));
+    let err = run(
+        &mut s,
+        "rel.editTitle",
+        json!({
+            "sheet": 0, "relationship": "no-such-id", "title": "x"
+        }),
+    );
+    assert!(err.is_err());
+}

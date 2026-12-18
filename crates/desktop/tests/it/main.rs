@@ -4571,3 +4571,22 @@ fn test_desktop_relationship_selection() {
     h.run();
     h.get_by_label("已选联系 1");
 }
+
+#[test]
+fn test_desktop_edit_relationship() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/sdk-swift-example0-two-sheets-image.xmind"),
+    ));
+    h.run();
+    h.state_mut().perform(Action::SelectRelationships);
+    h.run();
+    press(&mut h, Key::Space);
+    h.run();
+    type_text(&mut h, "新联系");
+    h.run();
+    h.get_by_label("确定修改联系").click();
+    h.run();
+    h.get_by_label("新联系");
+}

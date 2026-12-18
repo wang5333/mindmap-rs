@@ -132,6 +132,7 @@ impl Action {
             Action::UpdateSubtopics => "style.updateSubtopics",
             Action::ResetStyle => "edit.resetStyle",
             Action::StartEdit => "topic.setTitle",
+            Action::EditRelationship => "rel.editTitle",
             Action::PreviousSheet => "sheet.prev",
             Action::NextSheet => "sheet.next",
             Action::CopySheet(_) => "sheet.copy",
@@ -330,10 +331,18 @@ impl App {
                     ),
                     MenuItem::Separator,
                     entry(
-                        "编辑标题",
-                        Action::StartEdit,
+                        if self.relationships.len() == 1 {
+                            "编辑联系标题"
+                        } else {
+                            "编辑标题"
+                        },
+                        if self.relationships.len() == 1 {
+                            Action::EditRelationship
+                        } else {
+                            Action::StartEdit
+                        },
                         key(NONE, Key::Space),
-                        edit_topic,
+                        edit_topic || (editable && self.relationships.len() == 1),
                         false,
                     ),
                     entry(

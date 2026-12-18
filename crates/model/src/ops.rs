@@ -18,6 +18,13 @@ const SHEET_RESERVED: [&str; 4] = ["id", "title", "rootTopic", "relationships"];
 /// 原子操作。每个操作成功后都返回能把文档恢复原状的逆操作。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+    SetRelationshipText {
+        sheet: usize,
+        id: String,
+        placeholder: bool,
+        value: Option<Value>,
+        position: Option<usize>,
+    },
     SetTitle {
         topic: TopicKey,
         title: Option<String>,
@@ -100,6 +107,65 @@ impl Document {
     /// 应用一个操作并返回逆操作。失败时文档不变。
     pub fn apply(&mut self, op: Op) -> Result<Op, ModelError> {
         let inverse = match op {
+            Op::SetRelationshipText {
+                sheet,
+                id,
+                placeholder,
+                value,
+                position,
+            } => {
+                let arr = self
+                    .sheets
+                    .get_mut(sheet)
+                    .ok_or(ModelError::NoSuchSheet)?
+                    .extra
+                    .get_mut("relationships")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| ModelError::ReservedField("relationships".into()))?;
+                let mut matches = arr
+                    .iter_mut()
+                    .filter(|v| v.get("id").and_then(Value::as_str) == Some(id.as_str()));
+                let map = matches
+                    .next()
+                    .ok_or_else(|| ModelError::ReservedField(id.clone()))?
+                    .as_object_mut()
+                    .ok_or_else(|| ModelError::ReservedField(id.clone()))?;
+                if id.is_empty()
+                    || matches.next().is_some()
+                    || map.contains_key("attributedTitle")
+                    || map.get("title").is_some_and(|v| !v.is_string())
+                    || map.get("titleUnedited").is_some_and(|v| !v.is_boolean())
+                {
+                    return Err(ModelError::ReservedField(id));
+                }
+                if let Some(ref v) = value {
+                    let ok = if placeholder {
+                        v.is_boolean()
+                    } else {
+                        v.is_string()
+                    };
+                    if !ok {
+                        return Err(ModelError::ReservedField(id.clone()));
+                    }
+                }
+                let (value, position) = set_field(
+                    map,
+                    if placeholder {
+                        "titleUnedited"
+                    } else {
+                        "title"
+                    },
+                    value,
+                    position,
+                );
+                Op::SetRelationshipText {
+                    sheet,
+                    id,
+                    placeholder,
+                    value,
+                    position,
+                }
+            }
             Op::SetTitle { topic, title } => {
                 self.require_live(topic)?;
                 let old = std::mem::replace(&mut self.topic_mut(topic)?.title, title);

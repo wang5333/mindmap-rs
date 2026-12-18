@@ -149,3 +149,5 @@
 - 01 无 `window.zoom` 实测。按系统菜单记录切换本进程唯一编辑窗口的最大化状态，所有文件标签共享，不改变画布缩放。系统自适应尺寸、多个独立窗口及全部缩放范围待复测，不计一致。
 
 - 01 §3 的 selectAllRelationships 只记录未观察到变化。按真实样本 xmind-converter-example-v8-relationships 的画布 relationships 选取联系，在独立选区条列出标题。原版选区和画布高亮待复测，未计一致。
+
+- rel.editTitle 的 title、titleUnedited 和控制点分别见 xmind-converter-example-v8-relationships、sdk-swift-example0-two-sheets-image。选中单条联系后用空格或按钮编辑纯文本，拒绝覆盖富文本。01 无可靠记录，占位标志清除、键盘和右键入口仍待复测，不计一致。

@@ -531,3 +531,64 @@ fn restoring_last_floating_keeps_callout_group_and_pinned_topics_safe() {
     doc.mark_pinned(f).unwrap();
     assert!(doc.apply(Op::DetachFloating { topic: f }).is_err());
 }
+
+#[test]
+fn random_relationship_text_edits_are_reversible() {
+    let mut doc = Document::new();
+    let root = topic(&mut doc, "r");
+    let child = topic(&mut doc, "c");
+    doc.link(root, Slot::Attached, child).unwrap();
+    let mut extra = mm_model::Extra::new();
+    extra.insert("relationships".into(),serde_json::json!([{"id":"line","end1Id":"r","end2Id":"c","titleUnedited":true,"unknown":123},{"id":"rich","attributedTitle":[]}]));
+    doc.push_sheet(Sheet {
+        id: "sheet".into(),
+        title: None,
+        root,
+        extra,
+    })
+    .unwrap();
+    let initial = doc.clone();
+    assert!(
+        doc.apply(Op::SetRelationshipText {
+            sheet: 0,
+            id: "rich".into(),
+            placeholder: false,
+            value: Some("文本".into()),
+            position: None
+        })
+        .is_err()
+    );
+    let mut rng = Rng(2148);
+    let mut backward = Vec::new();
+    for i in 0..100 {
+        let placeholder = rng.below(2) == 1;
+        let value = (rng.below(3) > 0).then(|| {
+            if placeholder {
+                serde_json::json!(true)
+            } else {
+                serde_json::json!(format!("标题{i}"))
+            }
+        });
+        backward.push(
+            doc.apply(Op::SetRelationshipText {
+                sheet: 0,
+                id: "line".into(),
+                placeholder,
+                value,
+                position: None,
+            })
+            .unwrap(),
+        );
+    }
+    let last = doc.clone();
+    let redo: Vec<_> = backward
+        .into_iter()
+        .rev()
+        .map(|op| doc.apply(op).unwrap())
+        .collect();
+    assert!(doc.content_eq(&initial));
+    for op in redo.into_iter().rev() {
+        doc.apply(op).unwrap();
+    }
+    assert!(doc.content_eq(&last));
+}

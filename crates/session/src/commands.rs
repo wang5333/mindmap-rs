@@ -1156,6 +1156,25 @@ static REGISTRY: &[CommandSpec] = &[
         run: topic_add_sibling,
     },
     CommandSpec {
+        id: "rel.editTitle",
+        title: "修改单条联系的纯文本标题，保留端点和控制点，拒绝覆盖富文本",
+        effect: Effect::Edit,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，窗口默认当前画布，无窗口默认第一张",
+            ),
+            req(
+                "relationship",
+                ParamKind::Text,
+                "select.relationships 返回的联系 ID",
+            ),
+            req("title", ParamKind::Text, "新标题"),
+        ],
+        run: edit_relationship_title,
+    },
+    CommandSpec {
         id: "topic.setTitle",
         title: "修改标题",
         effect: Effect::Edit,
@@ -2674,6 +2693,53 @@ fn topic_add_sibling(session: &mut Session, args: &Args) -> Result<Value, Comman
     Ok(json!({ "id": id }))
 }
 
+fn edit_relationship_title(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet = sheet(s, args)?;
+    let id =
+        text(args, "relationship").ok_or_else(|| CommandError::BadArgs("relationship".into()))?;
+    let title = text(args, "title").ok_or_else(|| CommandError::BadArgs("title".into()))?;
+    if id.is_empty() {
+        return Err(CommandError::BadArgs("联系 ID 不能为空".into()));
+    }
+    let arr = s.doc().sheets()[sheet]
+        .extra
+        .get("relationships")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CommandError::BadArgs("画布没有联系".into()))?;
+    let mut matches = arr
+        .iter()
+        .filter(|v| v.get("id").and_then(Value::as_str) == Some(id));
+    let obj = matches
+        .next()
+        .ok_or_else(|| CommandError::BadArgs(format!("找不到联系 {}", id)))?;
+    if matches.next().is_some() || obj.get("attributedTitle").is_some() {
+        return Err(CommandError::BadArgs(
+            "联系 ID 重复或含富文本，不能覆盖".into(),
+        ));
+    }
+    let has_title = obj.get("title").and_then(Value::as_str) == Some(title);
+    let no_placeholder = obj.get("titleUnedited").is_none();
+    if has_title && no_placeholder {
+        return Ok(json!({"changed": false}));
+    }
+    s.apply(Op::SetRelationshipText {
+        sheet,
+        id: id.to_string(),
+        placeholder: false,
+        value: Some(json!(title)),
+        position: None,
+    })?;
+    if !no_placeholder {
+        s.apply(Op::SetRelationshipText {
+            sheet,
+            id: id.to_string(),
+            placeholder: true,
+            value: None,
+            position: None,
+        })?;
+    }
+    Ok(json!({"changed": true}))
+}
 fn topic_set_title(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     session.apply(Op::SetTitle {

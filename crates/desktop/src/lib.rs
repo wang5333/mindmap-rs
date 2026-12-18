@@ -95,6 +95,7 @@ pub enum Action {
     UpdateSubtopics,
     ResetStyle,
     StartEdit,
+    EditRelationship,
     PreviousSheet,
     NextSheet,
     AddSheet,
@@ -284,6 +285,7 @@ pub struct App {
     relationships: Vec<String>,
     // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
     outline_range: Option<(String, String)>,
+    relationship_draft: Option<String>,
     editing: Option<Editing>,
     toolbar_reclicked: bool,
     note_draft: Option<(String, String, bool)>,
@@ -359,6 +361,7 @@ impl App {
             relationships: Vec::new(),
             canvas_focus: None,
             outline_range: None,
+            relationship_draft: None,
             editing: None,
             toolbar_reclicked: false,
             note_draft: None,
@@ -416,6 +419,7 @@ impl App {
 
     fn select_one(&mut self, id: Option<String>) {
         self.multiple.clear();
+        self.relationship_draft = None;
         self.relationships.clear();
         self.canvas_focus = None;
         self.outline_range = None;
@@ -538,6 +542,11 @@ impl App {
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
         if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
+        }
+        if id == "rel.editTitle" {
+            let mut args = args.clone();
+            args.entry("sheet").or_insert(json!(self.sheet));
+            return self.session.run(id, &args);
         }
         if id == "image.preview" {
             return self.preview_image(args);
@@ -1124,6 +1133,9 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
+        if self.relationship_draft.is_some() {
+            return;
+        }
         if self.pending.is_some() || self.note_draft.is_some() || self.quit || self.close_window {
             return;
         }
@@ -1321,7 +1333,12 @@ impl App {
                     self.run(command, json!({ "topic": id }));
                 }
             }
+            Action::EditRelationship => self.begin_relationship_edit(),
             Action::StartEdit => {
+                if self.relationships.len() == 1 {
+                    self.begin_relationship_edit();
+                    return;
+                }
                 if self.editing.is_none()
                     && let Some(id) = self.selected.clone()
                 {
@@ -1848,6 +1865,9 @@ impl App {
                 mm_session::CommandError::BadArgs("请等待用户处理未保存修改".into()).into(),
             );
         }
+        if self.relationship_draft.is_some() {
+            return Err(mm_session::CommandError::BadArgs("请先结束联系编辑".into()).into());
+        }
         if self.note_draft.is_some()
             && mm_session::commands::find(id).is_none_or(|c| c.effect != mm_session::Effect::Query)
         {
@@ -2047,6 +2067,9 @@ impl App {
 
     // Ctrl+Tab 也会让普通按钮获得焦点，只有文本输入需要让出切页键。
     fn typing_text(&self, ctx: &egui::Context) -> bool {
+        if self.relationship_draft.is_some() {
+            return true;
+        }
         if self.note_draft.is_some() {
             return true;
         }
@@ -2444,8 +2467,52 @@ impl App {
         }
     }
 
+    fn edit_relationship(&mut self, ui: &mut egui::Ui) {
+        let id = match self.relationships.first() {
+            Some(r) => r,
+            None => return,
+        };
+        let Some(draft) = self.relationship_draft.as_mut() else {
+            return;
+        };
+        let label = ui.label("联系文字");
+        ui.text_edit_singleline(draft)
+            .labelled_by(label.id)
+            .request_focus();
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.relationship_draft = None;
+            return;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) || ui.button("确定修改联系").clicked()
+        {
+            let args = json!({
+                "sheet": self.sheet, "relationship": id, "title": draft
+            });
+            if self.run("rel.editTitle", args).is_some() {
+                self.relationship_draft = None;
+            }
+        }
+    }
+    fn begin_relationship_edit(&mut self) {
+        if let [id] = self.relationships.as_slice()
+            && matches!(self.session.access(), Access::Editable)
+            && let Some(item) = self.session.doc().sheets()[self.sheet]
+                .extra
+                .get("relationships")
+                .and_then(Value::as_array)
+                .and_then(|a| a.iter().find(|v| v["id"] == id.as_str()))
+        {
+            self.relationship_draft = Some(item["title"].as_str().unwrap_or_default().to_owned());
+        }
+    }
     // 画布上能直接点选的自由主题在状态栏显示选区，避免插入时顶部面板把落点推开。
     fn relationship_selection(&mut self, ui: &mut egui::Ui) {
+        if self.relationship_draft.is_some() {
+            egui::Panel::top("rel_edit").show(ui, |ui| {
+                ui.horizontal(|ui| self.edit_relationship(ui));
+            });
+            return;
+        }
         if self.relationships.is_empty() {
             return;
         }
@@ -2475,17 +2542,31 @@ impl App {
         }
         let mut clear = false;
         let mut selected_id: Option<String> = None;
+        let mut edit = false;
         egui::Panel::top("rel_sel").show(ui, |panel_ui| {
             panel_ui.horizontal(|h| {
                 if h.button("取消选择").clicked() {
                     clear = true;
                 }
                 h.label(format!("已选联系 {}", n));
+                if n == 1 && matches!(self.session.access(), Access::Editable) {
+                    edit = h.button("编辑联系标题").clicked();
+                }
                 egui::ScrollArea::horizontal().show(h, |sa| {
                     sa.horizontal(|row| {
                         for id in &self.relationships {
                             let title = map.get(id.as_str()).copied().unwrap_or(id);
-                            if row.button(title).clicked() {
+                            let button = row.button(title);
+                            if matches!(self.session.access(), Access::Editable) {
+                                button.context_menu(|ui| {
+                                    if ui.button("编辑联系文字").clicked() {
+                                        selected_id = Some(id.clone());
+                                        edit = true;
+                                        ui.close();
+                                    }
+                                });
+                            }
+                            if button.clicked() {
                                 selected_id = Some(id.clone());
                             }
                         }
@@ -2497,6 +2578,9 @@ impl App {
             self.relationships.clear();
         } else if let Some(id) = selected_id {
             self.relationships = vec![id];
+        }
+        if edit {
+            self.begin_relationship_edit();
         }
     }
     fn single_visible_floating(&self) -> bool {
