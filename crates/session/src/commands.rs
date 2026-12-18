@@ -1108,6 +1108,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: topic_edit::move_left,
     },
     CommandSpec {
+        id: "topic.moveRight",
+        title: "主题右移",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: topic_edit::move_right,
+    },
+    CommandSpec {
         id: "topic.moveToFirst",
         title: "移至最前",
         effect: Effect::Edit,

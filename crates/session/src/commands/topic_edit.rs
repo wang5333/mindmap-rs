@@ -246,6 +246,10 @@ pub(super) fn move_left(session: &mut Session, args: &Args) -> Result<Value, Com
     move_horizontal(session, args, mm_layout::Side::Left)
 }
 
+pub(super) fn move_right(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    move_horizontal(session, args, mm_layout::Side::Right)
+}
+
 fn move_horizontal(
     session: &mut Session,
     args: &Args,

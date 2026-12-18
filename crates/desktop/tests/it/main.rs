@@ -718,6 +718,7 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         "topic.moveUp",
         "topic.moveDown",
         "topic.moveLeft",
+        "topic.moveRight",
         "text.bold",
         "text.italic",
         "text.underline",
@@ -4187,4 +4188,32 @@ fn move_left_shortcut() {
     h.state_mut().perform(Action::Undo);
     h.run();
     assert_eq!(children_of(&h, "中心主题"), ["A", "B"]);
+}
+
+#[test]
+fn move_right_shortcut() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().select(None);
+    h.run();
+    pick(&mut h, "画布结构", "组织结构图（向下）");
+    let id = id_by_title(&h, "A");
+    h.state_mut().select(Some(&id));
+    h.run();
+    let ax = center_of(&h, "A").x;
+    let bx = center_of(&h, "B").x;
+    assert!(ax < bx);
+    press_with(&mut h, Modifiers::ALT, Key::ArrowRight);
+    assert_eq!(children_of(&h, "中心主题"), ["B", "A"]);
+    assert!(center_of(&h, "A").x > ax);
+    assert!(center_of(&h, "B").x < bx);
+    assert!(center_of(&h, "B").x < center_of(&h, "A").x);
+    assert_eq!(h.state().selected(), Some(id.as_str()));
+    press_with(&mut h, Modifiers::ALT, Key::ArrowRight);
+    assert_eq!(children_of(&h, "中心主题"), ["B", "A"]);
+    press_with(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    assert_eq!(children_of(&h, "中心主题"), ["A", "B"]);
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert_eq!(children_of(&h, "中心主题"), ["B", "A"]);
 }

@@ -708,3 +708,93 @@ fn move_left_order() {
         assert_eq!(tree(&mut s, 0), "中心主题\n  b\n    d\n  a\n  c");
     }
 }
+
+#[test]
+fn move_right_order() {
+    for (structure, which) in [
+        ("org-chart.up", 0usize),
+        ("timeline.horizontal", 0),
+        ("timeline.horizontal.rtl", 1),
+        ("timeline.sided.horizontal.rtl", 1),
+        ("fishbone.rightHeaded", 1),
+    ] {
+        let mut s = Session::blank_seeded(11);
+        let r = root(&mut s, 0);
+        let ids = [
+            add(&mut s, &r, "a"),
+            add(&mut s, &r, "b"),
+            add(&mut s, &r, "c"),
+        ];
+        ok(
+            &mut s,
+            "structure.set",
+            json!({"topic": r, "structure": structure}),
+        );
+        let before = tree(&mut s, 0);
+        let v = ok(&mut s, "topic.moveRight", json!({"topic": ids[which]}));
+
+        assert_eq!(v["index"], 1 - which);
+        assert_eq!(tree(&mut s, 0), "中心主题\n  b\n  a\n  c");
+        let last = if which == 0 { 2 } else { 1 };
+        let mv = ok(&mut s, "topic.moveRight", json!({"topic": ids[last]}));
+        assert_eq!(mv["moved"], false);
+        ok(&mut s, "edit.undo", json!({}));
+        assert_eq!(tree(&mut s, 0), before);
+    }
+}
+
+#[test]
+fn move_right_protected() {
+    let mut s = from_root(
+        r#"{
+        "id":"r","class":"topic","title":"根",
+        "structureClass":"org.xmind.ui.org-chart.down",
+        "boundaries":[{"id":"b","range":"(0,0)"}],
+        "children":{"attached":[
+            {"id":"x","title":"X"},
+            {"id":"y","title":"Y"}
+        ]}
+    }"#,
+    );
+    let before = tree(&mut s, 0);
+    let err = run(&mut s, "topic.moveRight", json!({"topic":"x"})).unwrap_err();
+    assert_eq!(err.code(), "refused");
+    assert_eq!(tree(&mut s, 0), before);
+}
+
+#[test]
+fn move_right_follows_the_local_parent_and_rejects_hidden_children() {
+    let mut s = Session::blank_seeded(11);
+    let r = root(&mut s, 0);
+    let p = add(&mut s, &r, "p");
+    let a = add(&mut s, &p, "a");
+    add(&mut s, &p, "b");
+    ok(
+        &mut s,
+        "structure.set",
+        json!({"topic":r,"structure":"org-chart.down"}),
+    );
+    ok(&mut s, "topic.moveRight", json!({"topic":a}));
+    assert_eq!(tree(&mut s, 0), "中心主题\n  p\n    b\n    a");
+    ok(&mut s, "edit.undo", json!({}));
+    ok(&mut s, "topic.setFolded", json!({"topic":p,"folded":true}));
+    assert_eq!(
+        run(&mut s, "topic.moveRight", json!({"topic":a}))
+            .unwrap_err()
+            .code(),
+        "bad-args"
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    ok(
+        &mut s,
+        "structure.set",
+        json!({"topic":p,"structure":"logic.right"}),
+    );
+    assert_eq!(
+        run(&mut s, "topic.moveRight", json!({"topic":a}))
+            .unwrap_err()
+            .code(),
+        "bad-args"
+    );
+    assert_eq!(tree(&mut s, 0), "中心主题\n  p\n    a\n    b");
+}
