@@ -71,6 +71,61 @@ pub(crate) enum Drag {
     },
 }
 
+/// 概要范围的两个拖动手柄：一个改起点，一个改终点。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SummaryEdge {
+    Start,
+    End,
+}
+
+/// 还没松手的一次概要范围拖动。`start`/`end` 是手指当前位置对应的范围。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SummaryEdgeDrag {
+    pub summary: mm_model::TopicKey,
+    pub edge: SummaryEdge,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// 概要范围手柄的几何。坐标都是文档坐标。
+/// `vertical` 为真表示被覆盖的子主题竖着排（左右生长的结构），括号线是一条竖线。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SummaryGeometry {
+    pub start: usize,
+    pub end: usize,
+    pub vertical: bool,
+    /// 括号线：竖线时是 x，横线时是 y。
+    pub bar: f32,
+    /// 被覆盖子主题分支盒靠括号一侧的边。
+    pub near: f32,
+    /// 沿子主题排列方向的两端（竖排时是上下，横排时是左右）。
+    pub low: f32,
+    pub high: f32,
+}
+
+impl SummaryGeometry {
+    /// 起点手柄（按子主题顺序的第一个）的文档坐标。
+    pub(crate) fn start_point(self) -> (f32, f32) {
+        if self.vertical {
+            (self.bar, self.low)
+        } else {
+            (self.low, self.bar)
+        }
+    }
+
+    /// 终点手柄（按子主题顺序的最后一个）的文档坐标。
+    pub(crate) fn end_point(self) -> (f32, f32) {
+        if self.vertical {
+            (self.bar, self.high)
+        } else {
+            (self.high, self.bar)
+        }
+    }
+}
+
+/// 画在画布上的概要范围手柄半径（文档坐标，随缩放一起变）。
+pub(crate) const SUMMARY_HANDLE_RADIUS: f32 = 6.0;
+
 /// 按布局给的图元画一个标记。`origin` 是方格的左上角，`cell` 是它的边长。
 fn paint_marker(painter: &egui::Painter, origin: Pos2, cell: f32, id: &str) {
     use mm_layout::Prim;
@@ -202,6 +257,14 @@ impl App {
             .filter(|pos| area.contains(*pos));
         let hit = pointer.and_then(|pos| hit_node(&layout, view, center, pos));
         let on_badge = pointer.and_then(|pos| self.hit_badge(&layout, view, center, pos));
+        let summary_hit = if editable {
+            pointer.and_then(|pos| self.summary_handle_at(&layout, view, center, pos))
+        } else {
+            None
+        };
+        if summary_hit.is_some() && self.summary_edge_drag.is_none() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
 
         // 滚动平移，捏合或按住 Command 滚动缩放。
         if response.hovered() {
@@ -218,7 +281,7 @@ impl App {
                 if let Some(id) = self.id_of(layout.nodes[index].topic) {
                     self.run("topic.setFolded", json!({ "topic": id }));
                 }
-            } else {
+            } else if summary_hit.is_none() {
                 let next = hit.and_then(|index| self.id_of(layout.nodes[index].topic));
                 let reclicked = self.session.floating_toolbar_mode() == "reclick"
                     && response.clicked()
@@ -240,7 +303,25 @@ impl App {
             && let Some(pos) = ui.input(|i| i.pointer.press_origin())
         {
             let node = hit_node(&layout, view, center, pos);
-            if response.drag_started_by(egui::PointerButton::Primary)
+            let summary = if editable && response.drag_started_by(egui::PointerButton::Primary) {
+                self.summary_handle_at(&layout, view, center, pos)
+                    .zip(self.selected_key())
+                    .and_then(|(edge, summary)| {
+                        let (_, _, start, end) = self.session.doc().summary_range(summary).ok()?;
+                        Some(SummaryEdgeDrag {
+                            summary,
+                            edge,
+                            start,
+                            end,
+                        })
+                    })
+            } else {
+                None
+            };
+            self.summary_edge_drag = summary;
+            if self.summary_edge_drag.is_some() {
+                self.commit_edit();
+            } else if response.drag_started_by(egui::PointerButton::Primary)
                 && ui.input(|i| i.modifiers.shift)
                 && node.is_none()
                 && self.hit_badge(&layout, view, center, pos).is_none()
@@ -291,6 +372,20 @@ impl App {
             }
             None => {}
         }
+        if let Some(drag) = self.summary_edge_drag.as_mut()
+            && let Some(pos) = pointer
+            && let Some(index) = summary_child_at(
+                self.session.doc(),
+                &layout,
+                drag.summary,
+                world_at(center, self.view, pos),
+            )
+        {
+            match drag.edge {
+                SummaryEdge::Start => drag.start = index.min(drag.end),
+                SummaryEdge::End => drag.end = index.max(drag.start),
+            }
+        }
         // 未经原版确认：拖到对侧空白处调整分界，落在主题上仍按原来的拖放规则处理。
         let side_count = preview.and_then(|(node, _, floating)| {
             if floating || hit.is_some() || on_badge.is_some() {
@@ -324,8 +419,20 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
+        // 松手后走和滑杆同一条命令，撤销重做照样生效。必须在清空拖动状态之前处理。
+        if response.drag_stopped_by(egui::PointerButton::Primary)
+            && let Some(drag) = self.summary_edge_drag.take()
+            && let Some(id) = self.id_of(drag.summary)
+        {
+            self.run(
+                "summary.resize",
+                json!({"topic": id, "start": drag.start, "end": drag.end}),
+            );
+            ui.ctx().request_repaint();
+        }
         if !response.dragged() {
             self.drag = None;
+            self.summary_edge_drag = None;
         }
 
         // egui 的连续点击计数跨画布共享，必须确认两次都命中同页空白。
@@ -420,6 +527,16 @@ impl App {
         });
 
         self.paint(ui, &painter, &layout, area, drop);
+        let summary_preview = self.summary_edge_drag.and_then(|drag| {
+            summary_geometry(
+                self.session.doc(),
+                &layout,
+                drag.summary,
+                drag.start,
+                drag.end,
+            )
+        });
+        self.paint_summary_handles(ui, &layout, area, summary_preview);
         if let Some((idx, delta, floating)) = preview {
             let source = &layout.nodes[idx];
             let moving = self
@@ -1042,6 +1159,87 @@ impl App {
         }
     }
 
+    /// 指针是否落在选中概要的起点或终点拖动手柄上。
+    fn summary_handle_at(
+        &self,
+        layout: &SheetLayout,
+        view: View,
+        center: Pos2,
+        pos: Pos2,
+    ) -> Option<SummaryEdge> {
+        let summary = self.selected_key()?;
+        let (_, _, start, end) = self.session.doc().summary_range(summary).ok()?;
+        let geometry = summary_geometry(self.session.doc(), layout, summary, start, end)?;
+        let world = world_at(center, view, pos);
+        let within = |(x, y): (f32, f32)| {
+            let (dx, dy) = (world.x - x, world.y - y);
+            dx * dx + dy * dy <= (SUMMARY_HANDLE_RADIUS + 4.0).powi(2)
+        };
+        if within(geometry.start_point()) {
+            Some(SummaryEdge::Start)
+        } else if within(geometry.end_point()) {
+            Some(SummaryEdge::End)
+        } else {
+            None
+        }
+    }
+
+    /// 在概要范围的两端画拖动手柄。正在拖时按 `preview` 的临时范围画。
+    fn paint_summary_handles(
+        &self,
+        ui: &egui::Ui,
+        layout: &SheetLayout,
+        area: Rect,
+        preview: Option<SummaryGeometry>,
+    ) {
+        if !matches!(self.session.access(), Access::Editable) {
+            return;
+        }
+        let Some(summary) = self.selected_key() else {
+            return;
+        };
+        let geometry = match preview {
+            Some(geometry) => geometry,
+            None => {
+                let Ok((_, _, start, end)) = self.session.doc().summary_range(summary) else {
+                    return;
+                };
+                match summary_geometry(self.session.doc(), layout, summary, start, end) {
+                    Some(geometry) => geometry,
+                    None => return,
+                }
+            }
+        };
+        let center = area.center();
+        let view = self.view;
+        let at = |x: f32, y: f32| center + view.pan + Vec2::new(x, y) * view.zoom;
+        let stroke = Stroke::new((1.5 * view.zoom).clamp(1.0, 3.0), SELECTION);
+        let (sx, sy) = geometry.start_point();
+        let (ex, ey) = geometry.end_point();
+        // 括号：从被覆盖子主题的边缘伸到括号线，沿括号线连到另一端，再伸回去。
+        let points = if geometry.vertical {
+            vec![
+                at(geometry.near, sy),
+                at(geometry.bar, sy),
+                at(geometry.bar, ey),
+                at(geometry.near, ey),
+            ]
+        } else {
+            vec![
+                at(sx, geometry.near),
+                at(sx, geometry.bar),
+                at(ex, geometry.bar),
+                at(ex, geometry.near),
+            ]
+        };
+        ui.painter().add(egui::Shape::line(points, stroke));
+        let radius = SUMMARY_HANDLE_RADIUS * view.zoom;
+        for point in [at(sx, sy), at(ex, ey)] {
+            ui.painter()
+                .circle(point, radius, SELECTION, Stroke::new(1.5, Color32::WHITE));
+        }
+    }
+
     /// 正在编辑标题时，在主题的位置放一个输入框。中文输入法通过它工作。
     fn title_editor(&mut self, ui: &mut egui::Ui, layout: &SheetLayout, center: Pos2) {
         let Some(mut edit) = self.editing.take() else {
@@ -1110,6 +1308,121 @@ fn hit_node(layout: &SheetLayout, view: View, center: Pos2, pos: Pos2) -> Option
         let r = node.rect;
         world.x >= r.x && world.x <= r.right() && world.y >= r.y && world.y <= r.bottom()
     })
+}
+
+fn world_at(center: Pos2, view: View, pos: Pos2) -> Vec2 {
+    (pos - center - view.pan) / view.zoom
+}
+
+/// 被概要 `summary` 覆盖的普通子主题在布局里的下标，按文档顺序。
+fn summary_child_nodes(
+    doc: &mm_model::Document,
+    layout: &SheetLayout,
+    summary: mm_model::TopicKey,
+) -> Option<Vec<usize>> {
+    let (parent, _index, _, _) = doc.summary_range(summary).ok()?;
+    let children = doc.topic(parent)?.children();
+    children
+        .iter()
+        .map(|key| layout.nodes.iter().position(|node| node.topic == *key))
+        .collect()
+}
+
+/// 一个主题连同它可见后代的并框：(min_x, min_y, max_x, max_y)。
+fn subtree_bounds(layout: &SheetLayout, index: usize) -> (f32, f32, f32, f32) {
+    let node = &layout.nodes[index];
+    let mut bounds = (
+        node.rect.x,
+        node.rect.y,
+        node.rect.x + node.rect.w,
+        node.rect.y + node.rect.h,
+    );
+    for next in &layout.nodes[index + 1..] {
+        if next.depth <= node.depth {
+            break;
+        }
+        bounds.0 = bounds.0.min(next.rect.x);
+        bounds.1 = bounds.1.min(next.rect.y);
+        bounds.2 = bounds.2.max(next.rect.x + next.rect.w);
+        bounds.3 = bounds.3.max(next.rect.y + next.rect.h);
+    }
+    bounds
+}
+
+/// 概要 `summary` 覆盖 `start..=end` 这些子主题时，画布上括号和手柄的几何。
+/// 范围越界，或子主题不在布局里（比如父主题被折叠）时返回 `None`。
+pub(crate) fn summary_geometry(
+    doc: &mm_model::Document,
+    layout: &SheetLayout,
+    summary: mm_model::TopicKey,
+    start: usize,
+    end: usize,
+) -> Option<SummaryGeometry> {
+    let nodes = summary_child_nodes(doc, layout, summary)?;
+    if start > end || end >= nodes.len() {
+        return None;
+    }
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &index in &nodes[start..=end] {
+        let (x0, y0, x1, y1) = subtree_bounds(layout, index);
+        min_x = min_x.min(x0);
+        min_y = min_y.min(y0);
+        max_x = max_x.max(x1);
+        max_y = max_y.max(y1);
+    }
+    let side = layout.nodes[*nodes.get(start)?].side;
+    let (vertical, bar, near) = match side {
+        mm_layout::Side::Left => (true, min_x - 10.0, min_x),
+        mm_layout::Side::Right => (true, max_x + 10.0, max_x),
+        mm_layout::Side::Up => (false, min_y - 10.0, min_y),
+        mm_layout::Side::Down => (false, max_y + 10.0, max_y),
+        mm_layout::Side::Center => (true, max_x + 10.0, max_x),
+    };
+    let (low, high) = if vertical {
+        (min_y, max_y)
+    } else {
+        (min_x, max_x)
+    };
+    Some(SummaryGeometry {
+        start,
+        end,
+        vertical,
+        bar,
+        near,
+        low,
+        high,
+    })
+}
+
+/// 指针在世界坐标 `world` 指向的第几个普通子主题：取分支盒中线离得最近的那个。
+fn summary_child_at(
+    doc: &mm_model::Document,
+    layout: &SheetLayout,
+    summary: mm_model::TopicKey,
+    world: Vec2,
+) -> Option<usize> {
+    let nodes = summary_child_nodes(doc, layout, summary)?;
+    let side = layout.nodes[*nodes.first()?].side;
+    let vertical = matches!(
+        side,
+        mm_layout::Side::Left | mm_layout::Side::Right | mm_layout::Side::Center
+    );
+    let mut best: Option<(usize, f32)> = None;
+    for (index, &node) in nodes.iter().enumerate() {
+        let (x0, y0, x1, y1) = subtree_bounds(layout, node);
+        let distance = if vertical {
+            (world.y - (y0 + y1) / 2.0).abs()
+        } else {
+            (world.x - (x0 + x1) / 2.0).abs()
+        };
+        if best.is_none_or(|(_, nearest)| distance < nearest) {
+            best = Some((index, distance));
+        }
+    }
+    best.map(|(index, _)| index)
 }
 
 /// 拖着第 `dragged` 个主题、指针在 `pos` 时会落到哪里。落在自己或自己的子树上无效。
