@@ -649,7 +649,7 @@ fn p1_532_shortcuts_persist_across_restart_and_validate_input() {
         .filter_map(Value::as_str)
         .collect();
     assert!(
-        conflicts.iter().any(|c| *c == "edit.redo"),
+        conflicts.contains(&"edit.redo"),
         "⇧⌘Z 与 redo 默认键冲突必须提示，实际：{conflicts:?}"
     );
     // 未登记的命令 ID 录入必须拒绝（防录入错误键位到不存在的命令）
