@@ -52,6 +52,7 @@ mod share_ext;
 mod structure_ext;
 mod style;
 mod task;
+mod task_calc;
 mod theme_ext;
 mod tools_ext;
 mod topic_edit;
@@ -2765,12 +2766,26 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "insert.task",
-        title: "插入任务（写入 org.xmind.ui.task 扩展，默认 status=todo、progress=0.0）",
+        title: "插入任务（任务面板：主题关联、开始/截止、优先级、进度、负责人、创建者；start/due/duration 互补算，缺省时长 1 天）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
             opt("progress", ParamKind::Number, "初始进度百分比 0–100"),
             opt("priority", ParamKind::Index, "初始优先级 0–9"),
+            opt("start", ParamKind::Index, "开始时间戳（毫秒）"),
+            opt("due", ParamKind::Index, "截止时间戳（毫秒）"),
+            opt("duration", ParamKind::Index, "时长（毫秒），缺省 1 天"),
+            opt("creator", ParamKind::Text, "创建者名称"),
+            opt(
+                "assignees",
+                ParamKind::Json,
+                "负责人数组：字符串或对象 {name, role?, status?}",
+            ),
+            opt(
+                "panel",
+                ParamKind::Bool,
+                "true 时返回值附带子任务汇总进度 rollupProgress",
+            ),
         ],
         run: task::insert_task,
     },
@@ -2831,9 +2846,29 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[
             TOPIC,
-            opt("assignees", ParamKind::Json, "完整负责人字符串数组（替换）"),
-            opt("add", ParamKind::Text, "追加单个负责人"),
+            opt(
+                "assignees",
+                ParamKind::Json,
+                "完整负责人数组（替换）：字符串或对象 {name, role?, status?}",
+            ),
+            opt(
+                "add",
+                ParamKind::Text,
+                "追加单个负责人（可搭配 role/status 创建对象条目）",
+            ),
             opt("remove", ParamKind::Text, "移除单个负责人"),
+            opt(
+                "role",
+                ParamKind::Text,
+                "负责人职责，如 owner/assignee（搭配 add）",
+            ),
+            opt(
+                "status",
+                ParamKind::Text,
+                "协作邀请状态 invited/accepted/declined/completed（搭配 add）",
+            ),
+            opt("setStatus", ParamKind::Text, "邀请状态流转（需搭配 name）"),
+            opt("name", ParamKind::Text, "setStatus 的目标负责人"),
         ],
         run: task::task_assignee,
     },
