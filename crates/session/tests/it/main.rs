@@ -2844,3 +2844,17 @@ fn test_app_about() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn test_window_list() {
+    let mut s = Session::blank();
+
+    ok(&mut s, "file.newTab", json!({}));
+    let v = ok(&mut s, "window.list", json!({}));
+    assert_eq!(v["active"], 1);
+    assert_eq!(v["files"].as_array().unwrap().len(), 2);
+    ok(&mut s, "window.list", json!({"activateIndex": 0}));
+    assert_eq!(s.tab_index(), 0);
+    assert!(run(&mut s, "window.list", json!({"activateIndex": 99})).is_err());
+    assert_eq!(s.tab_index(), 0);
+}

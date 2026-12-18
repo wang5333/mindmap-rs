@@ -4400,3 +4400,16 @@ fn test_about_dialog() {
     assert!(h.query_by_label("关闭关于").is_none());
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn test_window_list_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    h.state_mut().perform(Action::WindowList);
+    h.run();
+    h.get_by_label("文件 1 · 未命名").click();
+    h.run();
+    assert_eq!(h.state().session().tab_index(), 0);
+    assert!(h.query_by_label("关闭列表").is_none());
+}

@@ -150,7 +150,7 @@ impl NativeMenu {
                             MenuItem::with_id(MenuId::new(&id), label, entry.enabled, accel);
                         // 保留系统菜单位置，动作仍由统一的命令入口处理。
                         match entry.action {
-                            Action::Minimize => window.append(&native)?,
+                            Action::WindowList | Action::Minimize => window.append(&native)?,
                             Action::About => app_menu.insert(&native, 0)?,
                             Action::Quit => app_menu.append(&native)?,
                             _ => submenu.append(&native)?,

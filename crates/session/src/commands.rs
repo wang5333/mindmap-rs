@@ -581,6 +581,33 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "window.list",
+        title: "列出窗口内所有文件的序号、名称和修改状态，可切换到指定文件",
+        effect: Effect::View,
+        params: &[opt(
+            "activateIndex",
+            ParamKind::Index,
+            "激活的标签页序号，从 0 开始，省略则显示列表",
+        )],
+        run: |s, args| {
+            if let Some(i) = index(args, "activateIndex") {
+                s.activate_tab(i)?;
+            }
+            let files: Vec<Value> = s
+                .tabs()
+                .enumerate()
+                .map(|(i, t)| {
+                    let title: String = t
+                        .path()
+                        .and_then(|p| p.file_name())
+                        .map_or("未命名".into(), |n| n.to_string_lossy().into());
+                    json!({"index": i, "title": title, "dirty": t.is_dirty()})
+                })
+                .collect();
+            Ok(json!({"active": s.tab_index(), "files": files}))
+        },
+    },
+    CommandSpec {
         id: "window.prevTab",
         title: "切换到上一个标签页，首页回到末页，单页不变",
         effect: Effect::View,

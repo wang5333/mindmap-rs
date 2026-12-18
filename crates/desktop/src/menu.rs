@@ -152,6 +152,7 @@ impl Action {
             Action::ZoomOut => "view.zoomOut",
             Action::ZoomReset => "view.actualSize",
             Action::FitScreen => "view.fitMap",
+            Action::WindowList => "window.list",
             Action::Minimize => "window.minimize",
             Action::ToggleFullScreen => "view.fullScreen",
             Action::ToggleStatusBar => "view.statusBar",
@@ -577,6 +578,7 @@ impl App {
                         true,
                     ),
                     entry("适应窗口", Action::FitScreen, None, true, true),
+                    entry("窗口列表…", Action::WindowList, None, true, false),
                     entry("最小化", Action::Minimize, key(CMD, Key::M), true, true),
                     entry(
                         "上一个标签页",

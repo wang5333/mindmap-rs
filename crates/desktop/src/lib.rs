@@ -113,6 +113,7 @@ pub enum Action {
     ToggleAlwaysGuideline,
     ToggleTabBar,
     ToggleSheetBar,
+    WindowList,
     Minimize,
     ToggleFullScreen,
     ToggleStatusBar,
@@ -288,6 +289,7 @@ pub struct App {
     center_root: bool,
     preview: Option<egui::ColorImage>,
     preview_texture: Option<egui::TextureHandle>,
+    show_windows: bool,
     about: Option<Value>,
     status: Option<String>,
     pending: Option<Pending>,
@@ -351,6 +353,7 @@ impl App {
             center_root: true,
             preview: None,
             preview_texture: None,
+            show_windows: false,
             about: None,
             status: None,
             pending: None,
@@ -571,7 +574,10 @@ impl App {
         if id == "file.closeWindow" {
             return self.close_current(args);
         }
-        if matches!(id, "file.newTab" | "window.nextTab" | "window.prevTab") {
+        if matches!(
+            id,
+            "file.newTab" | "window.nextTab" | "window.prevTab" | "window.list"
+        ) {
             if id != "file.newTab" && self.is_typing() {
                 return Err(mm_session::CommandError::BadArgs("请先结束输入".into()));
             }
@@ -580,7 +586,11 @@ impl App {
                     "请先结束编辑或处理对话框".into(),
                 ));
             }
-            return self.change_tab(id, args);
+            let result = self.change_tab(id, args)?;
+            if id == "window.list" {
+                self.show_windows = !args.contains_key("activateIndex");
+            }
+            return Ok(result);
         }
         if id == "app.about" {
             let result = self.session.run(id, args)?;
@@ -1323,6 +1333,9 @@ impl App {
             Action::ToggleSheetBar => {
                 self.run("view.sheetBar", json!({}));
             }
+            Action::WindowList => {
+                self.run("window.list", json!({}));
+            }
             Action::Minimize => {
                 self.run("window.minimize", json!({}));
             }
@@ -1810,7 +1823,11 @@ impl App {
         for file in ctx.input(|i| i.raw.dropped_files.clone()) {
             self.perform(Action::OpenPath(file.path().to_path_buf()));
         }
-        if self.note_draft.is_none() && self.about.is_none() && self.preview_size().is_none() {
+        if self.note_draft.is_none()
+            && !self.show_windows
+            && self.about.is_none()
+            && self.preview_size().is_none()
+        {
             self.handle_shortcuts(&ctx);
         }
 
@@ -1896,6 +1913,7 @@ impl App {
             });
 
         self.show_preview(&ctx);
+        self.window_list_dialog(&ctx);
         self.about_dialog(&ctx);
         self.note_dialog(&ctx);
         self.unsaved_dialog(&ctx);
@@ -2513,6 +2531,52 @@ impl App {
             .as_ref()
             .map(|im| im.resolution())
             .or_else(|| self.preview_texture.as_ref().map(|t| t.resolution()))
+    }
+
+    fn window_list_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_windows {
+            return;
+        }
+        let v = match self.session.run("window.list", &Args::new()) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let Some(files) = v["files"].as_array() else {
+            return;
+        };
+        let active = v["active"].as_u64().unwrap_or(0) as usize;
+        let mut selected: Option<usize> = None;
+
+        let response = egui::Modal::new(egui::Id::unique("windows")).show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(350.0)
+                .show(ui, |ui| {
+                    for (i, f) in files.iter().enumerate() {
+                        let title = f["title"].as_str().unwrap_or("未命名");
+                        let dirty = if f["dirty"].as_bool().unwrap_or(false) {
+                            " ●"
+                        } else {
+                            ""
+                        };
+                        if ui
+                            .selectable_label(
+                                i == active,
+                                format!("文件 {} · {}{}", i + 1, title, dirty),
+                            )
+                            .clicked()
+                        {
+                            selected = Some(i);
+                        }
+                    }
+                });
+            ui.button("关闭列表").clicked()
+        });
+        if let Some(i) = selected {
+            self.show_windows = false;
+            self.run("window.list", json!({"activateIndex": i}));
+        } else if response.inner || response.should_close() {
+            self.show_windows = false;
+        }
     }
 
     fn about_dialog(&mut self, ctx: &egui::Context) {
