@@ -691,11 +691,30 @@ fn p1_todo_cancel_is_independent_third_state() {
     let node = layout.nodes.iter().find(|n| n.topic == key).unwrap();
     let task_row = node.task.as_ref().expect("取消项应有任务行");
     assert_eq!(task_row.status.as_deref(), Some("cancelled"));
-    // 取消标记真实出现在 SVG 导出（删除线 class）
+    // 取消标记真实出现在 SVG 导出（删除线 class）与标记画法
+    assert!(
+        node.markers.iter().any(|m| m.id == "mm-task-cancelled"),
+        "取消项主题带 mm-task-cancelled 伪标记"
+    );
+    assert!(
+        !layout
+            .nodes
+            .iter()
+            .find(|n| n.topic == s.doc().find(&todo_t).unwrap())
+            .unwrap()
+            .markers
+            .iter()
+            .any(|m| m.id == "mm-task-cancelled"),
+        "未取消主题不带取消标记"
+    );
     let svg = mm_export::svg(s.doc(), &layout);
     assert!(
-        svg.contains(r#"text-decoration="line-through""#),
+        svg.contains("text-decoration=\"line-through\""),
         "取消项任务行画删除线"
+    );
+    assert!(
+        svg.contains("class=\"task-cancelled-icon\""),
+        "SVG 含取消标记画法"
     );
 
     // 取消后不能 check 成 done 再 cancel 回 todo 的状态机混乱：cancel 覆盖 status，uncheck 恢复 todo

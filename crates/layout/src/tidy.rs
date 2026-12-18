@@ -177,6 +177,29 @@ pub(crate) fn measure(
                 size,
             })
             .collect();
+        // 取消态注入 mm-task-cancelled 伪标记（灰底白叉）：独立于进度标记，
+        // 让「取消」在主题上直接可见（贯穿渲染，docs §13.1 cancelled 未经原版确认如实标注）。
+        let want_cancelled_marker =
+            tasks_in_topic && topic_task_status(topic).as_deref() == Some("cancelled");
+        if want_cancelled_marker {
+            let cell = font_size * 4.0 / 3.0;
+            let last_right = marker_list
+                .iter()
+                .map(|m| m.x + m.size)
+                .fold(0.0f32, f32::max);
+            let x = if marker_list.is_empty() {
+                0.0
+            } else {
+                last_right + 4.0
+            };
+            let y = marker_list.first().map_or(pad_y, |m| m.y);
+            marker_list.push(PlacedMarker {
+                id: "mm-task-cancelled".into(),
+                x,
+                y,
+                size: cell,
+            });
+        }
         if want_note_icon {
             // 笔记图标追加在标记队列末尾，不影响已有标记布局（自创 id mm-note）。
             let cell = font_size * 4.0 / 3.0;
