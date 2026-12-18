@@ -217,8 +217,67 @@ pub(super) fn export_textbundle(session: &mut Session, args: &Args) -> Result<Va
         .get(index)
         .ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))?;
     let result = mm_export::markdown(doc, target.root);
+    // 收集画布主题上引用的包内图片与附件资源，导出到 assets/ 并在 Markdown 中附加相对引用
+    let mut assets: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut seen_assets = std::collections::HashSet::new();
+    let mut asset_refs: Vec<String> = Vec::new();
+    for key in doc.walk(target.root) {
+        let Some(topic) = doc.topic(key) else {
+            continue;
+        };
+        let label = topic.title_str().trim();
+        let display_label = if label.is_empty() { "资源" } else { label };
+        if let Some(src) = topic
+            .extra
+            .get("image")
+            .and_then(|v| v.get("src"))
+            .and_then(Value::as_str)
+            .and_then(|s| s.strip_prefix("xap:"))
+            && let Ok(Some(bytes)) = session.package().entry_bytes(src)
+        {
+            let file_name = Path::new(src)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image.png")
+                .to_string();
+            if seen_assets.insert(file_name.clone()) {
+                assets.push((file_name.clone(), bytes));
+            }
+            asset_refs.push(format!("![{display_label}](assets/{file_name})"));
+        }
+        if let Some(href) = topic
+            .extra
+            .get("href")
+            .and_then(Value::as_str)
+            .and_then(|s| s.strip_prefix("xap:"))
+            && let Ok(Some(bytes)) = session.package().entry_bytes(href)
+        {
+            let file_name = Path::new(href)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("attachment.bin")
+                .to_string();
+            if seen_assets.insert(file_name.clone()) {
+                assets.push((file_name.clone(), bytes));
+            }
+            asset_refs.push(format!("[{display_label}](assets/{file_name})"));
+        }
+    }
+    let mut md_text = result.text.clone();
+    if !asset_refs.is_empty() {
+        if !md_text.ends_with('\n') {
+            md_text.push('\n');
+        }
+        for r in &asset_refs {
+            md_text.push_str("- ");
+            md_text.push_str(r);
+            md_text.push('\n');
+        }
+    }
+
     if ext == "textpack" {
-        let bytes = mm_export::textpack(&result.text).map_err(CommandError::BadArgs)?;
+        let bytes =
+            mm_export::textpack_with_assets(&md_text, &assets).map_err(CommandError::BadArgs)?;
         write_export(path, &bytes, overwrite)?;
     } else {
         if overwrite {
@@ -239,11 +298,19 @@ pub(super) fn export_textbundle(session: &mut Session, args: &Args) -> Result<Va
             }
         }
         std::fs::write(path.join("info.json"), mm_export::TEXTBUNDLE_INFO)?;
-        std::fs::write(path.join("text.md"), result.text.as_bytes())?;
+        std::fs::write(path.join("text.md"), md_text.as_bytes())?;
+        if !assets.is_empty() {
+            let assets_dir = path.join("assets");
+            std::fs::create_dir_all(&assets_dir)?;
+            for (name, bytes) in &assets {
+                std::fs::write(assets_dir.join(name), bytes)?;
+            }
+        }
     }
     Ok(json!({
         "path": path.display().to_string(),
         "topics": result.topics,
+        "assetsCount": assets.len(),
         "skippedTopics": result.skipped_topics,
         "skippedRichNotes": result.skipped_rich_notes,
         "unconfirmed": TEXTBUNDLE_NOTE,

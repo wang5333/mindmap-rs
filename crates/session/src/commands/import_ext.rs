@@ -403,10 +403,9 @@ pub(super) fn import_other_mindmap(
             } else if trimmed.starts_with('{') || trimmed.starts_with('[') {
                 let val: Value = serde_json::from_str(trimmed)
                     .map_err(|e| CommandError::BadArgs(format!("JSON 解析失败：{e}")))?;
-                let mut titles = Vec::new();
-                collect_json_titles(&val, &mut titles);
-                let root_t = titles.first().cloned().unwrap_or_else(|| stem.clone());
-                let md = markdown_from_lines(&root_t, titles.get(1..).unwrap_or(&[]));
+                let md = json_tree_to_markdown(&val, &stem);
+                mm_import::markdown(md.as_bytes(), &stem)?
+            } else if let Some(md) = nested_xml_to_markdown(&as_text, &stem) {
                 mm_import::markdown(md.as_bytes(), &stem)?
             } else {
                 let mut extracted = extract_xml_attr(&as_text, "PlainText");
@@ -444,40 +443,218 @@ pub(super) fn import_other_mindmap(
     Ok(res)
 }
 
-fn collect_json_titles(val: &Value, out: &mut Vec<String>) {
-    let mut stack = vec![val];
-    while let Some(cur) = stack.pop() {
-        if out.len() >= 500 {
+/// 显式栈保留 JSON 导图（MindMeister `.mind` / Lighten / 通用树形 JSON）的真实多层父子层级。
+fn json_tree_to_markdown(val: &Value, fallback_root: &str) -> String {
+    fn extract_title(obj: &Map<String, Value>) -> Option<String> {
+        for key in ["title", "text", "name", "label"] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str) {
+                let t = s.trim();
+                if !t.is_empty() {
+                    return Some(t.replace(['\r', '\n'], " "));
+                }
+            }
+        }
+        None
+    }
+    fn extract_children(obj: &Map<String, Value>) -> Vec<&Value> {
+        let mut out = Vec::new();
+        for key in [
+            "children",
+            "topics",
+            "subtopics",
+            "nodes",
+            "attached",
+            "items",
+        ] {
+            match obj.get(key) {
+                Some(Value::Array(arr)) => out.extend(arr.iter()),
+                Some(Value::Object(sub)) => {
+                    for sub_key in ["attached", "topics", "items", "nodes"] {
+                        if let Some(Value::Array(arr)) = sub.get(sub_key) {
+                            out.extend(arr.iter());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    let root_val = if let Some(obj) = val.as_object() {
+        obj.get("root")
+            .or_else(|| obj.get("rootTopic"))
+            .or_else(|| obj.get("map"))
+            .unwrap_or(val)
+    } else if let Some(arr) = val.as_array() {
+        arr.first().unwrap_or(val)
+    } else {
+        val
+    };
+
+    let mut md = String::new();
+    let mut emitted = 0usize;
+    let mut stack: Vec<(&Value, usize)> = vec![(root_val, 0)];
+    while let Some((cur, depth)) = stack.pop() {
+        if emitted >= 500 {
             break;
         }
         match cur {
             Value::Object(map) => {
-                for key in ["title", "text", "name"] {
-                    if let Some(s) = map.get(key).and_then(Value::as_str) {
-                        let t = s.trim();
-                        if !t.is_empty() {
-                            out.push(t.to_string());
-                            break;
+                let mut next_depth = depth;
+                if let Some(title) = extract_title(map) {
+                    if emitted == 0 {
+                        md.push_str("# ");
+                        md.push_str(&title);
+                        md.push('\n');
+                        next_depth = 1;
+                    } else {
+                        let indent = depth.saturating_sub(1).min(12);
+                        for _ in 0..indent {
+                            md.push_str("  ");
                         }
+                        md.push_str("- ");
+                        md.push_str(&title);
+                        md.push('\n');
+                        next_depth = depth + 1;
                     }
+                    emitted += 1;
                 }
-                for v in map.values().rev() {
-                    if v.is_object() || v.is_array() {
-                        stack.push(v);
+                let children = extract_children(map);
+                if !children.is_empty() {
+                    for child in children.into_iter().rev() {
+                        stack.push((child, next_depth));
+                    }
+                } else if emitted == 0 {
+                    for v in map.values().rev() {
+                        if v.is_object() || v.is_array() {
+                            stack.push((v, depth));
+                        }
                     }
                 }
             }
             Value::Array(arr) => {
-                for v in arr.iter().rev() {
-                    stack.push(v);
+                for item in arr.iter().rev() {
+                    stack.push((item, depth));
                 }
             }
             _ => {}
         }
     }
+    if emitted == 0 {
+        format!("# {fallback_root}\n")
+    } else {
+        md
+    }
 }
 
-/// 3. `import.textBundle`：导入 TextBundle（.textbundle 目录或 .textpack 压缩包）。
+fn read_xml_attr(tag: &str, attr: &str) -> Option<String> {
+    let needle = format!("{attr}=\"");
+    let pos = tag.find(&needle)?;
+    let rest = &tag[pos + needle.len()..];
+    let end = rest.find('"')?;
+    let val = rest[..end]
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'");
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.replace(['\r', '\n'], " "))
+    }
+}
+
+/// 显式栈解析嵌套 XML 导图（MindManager `.mmap` `<Topic>`、iThoughts `.itmz` `<topic>`、MindMaster `<Shape>`）保留真实层级。
+fn nested_xml_to_markdown(xml: &str, fallback_root: &str) -> Option<String> {
+    let mut nodes: Vec<(usize, String)> = Vec::new();
+    let mut depth = 0usize;
+    let bytes = xml.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && nodes.len() < 500 {
+        let Some(rel_lt) = xml[i..].find('<') else {
+            break;
+        };
+        let lt = i + rel_lt;
+        let Some(rel_gt) = xml[lt + 1..].find('>') else {
+            break;
+        };
+        let gt = lt + 1 + rel_gt;
+        let tag_body = xml[lt + 1..gt].trim();
+        i = gt + 1;
+
+        if tag_body.is_empty() || tag_body.starts_with('?') || tag_body.starts_with('!') {
+            continue;
+        }
+        let closing = tag_body.starts_with('/');
+        let self_closing = tag_body.ends_with('/');
+        let name_part = tag_body
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        let local_name = name_part.rsplit(':').next().unwrap_or(name_part);
+        let is_topic_tag = matches!(
+            local_name,
+            "Topic" | "topic" | "SubTopic" | "node" | "outline" | "Shape"
+        );
+        if !is_topic_tag {
+            // MindManager 将文字放在 <Topic> 内部的 <Text PlainText="..."/> 中
+            if !closing
+                && local_name == "Text"
+                && depth > 0
+                && let Some(title) = read_xml_attr(tag_body, "PlainText")
+            {
+                nodes.push((depth.saturating_sub(1), title));
+            }
+            continue;
+        }
+        if closing {
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        let inline_title = read_xml_attr(tag_body, "PlainText")
+            .or_else(|| read_xml_attr(tag_body, "TEXT"))
+            .or_else(|| read_xml_attr(tag_body, "text"))
+            .or_else(|| read_xml_attr(tag_body, "title"));
+        if let Some(title) = inline_title {
+            nodes.push((depth, title));
+        }
+        if !self_closing {
+            depth += 1;
+        }
+    }
+    if nodes.is_empty() {
+        return None;
+    }
+    let min_depth = nodes.iter().map(|(d, _)| *d).min().unwrap_or(0);
+    let mut md = String::new();
+    for (idx, (d, title)) in nodes.into_iter().enumerate() {
+        let rel = d.saturating_sub(min_depth);
+        if idx == 0 {
+            md.push_str("# ");
+            md.push_str(&title);
+            md.push('\n');
+        } else {
+            let indent = rel.saturating_sub(1).min(12);
+            for _ in 0..indent {
+                md.push_str("  ");
+            }
+            md.push_str("- ");
+            md.push_str(&title);
+            md.push('\n');
+        }
+    }
+    if md.is_empty() {
+        Some(format!("# {fallback_root}\n"))
+    } else {
+        Some(md)
+    }
+}
+
+/// 3. `import.textBundle`：导入 TextBundle（.textbundle 目录或 .textpack 压缩包），同步打包 `assets/` 资源并绑定主题引用。
 pub(super) fn import_text_bundle(
     session: &mut Session,
     args: &Args,
@@ -492,7 +669,23 @@ pub(super) fn import_text_bundle(
         .unwrap_or("TextBundle")
         .to_string();
 
+    let mut bundle_assets: std::collections::BTreeMap<String, Vec<u8>> =
+        std::collections::BTreeMap::new();
     let md_bytes = if path.is_dir() {
+        let assets_dir = path.join("assets");
+        if assets_dir.is_dir()
+            && let Ok(entries) = std::fs::read_dir(&assets_dir)
+        {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file()
+                    && let Some(name) = p.file_name().and_then(|n| n.to_str())
+                    && let Ok(bytes) = read_bounded(&p)
+                {
+                    bundle_assets.insert(name.to_string(), bytes);
+                }
+            }
+        }
         let md_path = path.join("text.md");
         if md_path.is_file() {
             read_bounded(&md_path)?
@@ -509,6 +702,20 @@ pub(super) fn import_text_bundle(
     } else {
         let raw = read_bounded(path)?;
         let opened = mm_format_xmind::open(raw)?;
+        for info in opened.package.entries() {
+            if let Some(rel) = info.name.strip_prefix("assets/")
+                && !rel.is_empty()
+                && !rel.ends_with('/')
+                && let Ok(Some(bytes)) = opened.package.entry_bytes(&info.name)
+            {
+                let file_name = Path::new(rel)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(rel)
+                    .to_string();
+                bundle_assets.insert(file_name, bytes);
+            }
+        }
         opened
             .package
             .entry_bytes("text.md")?
@@ -523,7 +730,74 @@ pub(super) fn import_text_bundle(
         .map(str::to_string)
         .or_else(|| outline.title.clone())
         .unwrap_or(stem);
-    insert_outline_sheet(session, &outline, sheet_title)
+    let mut res = insert_outline_sheet(session, &outline, sheet_title)?;
+
+    // 将 assets/ 资源真实嵌入 .xmind 包，并将引用了 assets/<name> 的主题绑定为包内图片或附件
+    let mut imported_assets = 0usize;
+    if !bundle_assets.is_empty() {
+        let sheet_idx = res
+            .get("sheetIndex")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(0);
+        let mut staged_uris: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for (name, bytes) in bundle_assets {
+            let (_entry, xap_uri) = session.stage_resource(bytes, Some(&name));
+            staged_uris.insert(name, xap_uri);
+            imported_assets += 1;
+        }
+        if let Some(sheet_obj) = session.doc().sheets().get(sheet_idx) {
+            let topic_keys: Vec<TopicKey> = session.doc().walk(sheet_obj.root).collect();
+            for key in topic_keys {
+                let Some(t) = session.doc().topic(key) else {
+                    continue;
+                };
+                let title_text = t.title.clone().unwrap_or_default();
+                let href_val = t
+                    .extra
+                    .get("href")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let target_asset = href_val
+                    .as_deref()
+                    .and_then(|h| h.strip_prefix("assets/"))
+                    .map(str::to_string)
+                    .or_else(|| {
+                        let start = title_text.find("(assets/")?;
+                        let after = &title_text[start + "(assets/".len()..];
+                        let end = after.find(')')?;
+                        Some(after[..end].to_string())
+                    });
+                if let Some(asset_name) = target_asset
+                    && let Some(xap_uri) = staged_uris.get(&asset_name)
+                {
+                    let lower = asset_name.to_ascii_lowercase();
+                    let is_img = lower.ends_with(".png")
+                        || lower.ends_with(".jpg")
+                        || lower.ends_with(".jpeg")
+                        || lower.ends_with(".gif")
+                        || lower.ends_with(".webp")
+                        || lower.ends_with(".svg");
+                    if is_img {
+                        let _ = set_field(
+                            session,
+                            Owner::Topic(key),
+                            "image",
+                            Some(json!({ "src": xap_uri })),
+                        )?;
+                    } else {
+                        let _ =
+                            set_field(session, Owner::Topic(key), "href", Some(json!(xap_uri)))?;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(obj) = res.as_object_mut() {
+        obj.insert("importedAssets".into(), json!(imported_assets));
+    }
+    Ok(res)
 }
 
 fn parse_docx_paragraphs(xml: &str) -> Vec<(usize, String)> {
@@ -535,20 +809,50 @@ fn parse_docx_paragraphs(xml: &str) -> Vec<(usize, String)> {
             break;
         };
         let block = &after[..p_end];
-        let mut level = 0usize;
+        let mut level: Option<usize> = None;
         if let Some(style_pos) = block.find("w:pStyle") {
             let style_slice = &block[style_pos..];
             if let Some(val_pos) = style_slice.find("w:val=\"") {
                 let v_after = &style_slice[val_pos + 7..];
                 if let Some(q) = v_after.find('"') {
-                    let style_name = &v_after[..q];
-                    if let Some(num) = style_name
+                    let style_name = v_after[..q].trim();
+                    if style_name.eq_ignore_ascii_case("title") {
+                        level = Some(0);
+                    } else if let Some(num) = style_name
                         .strip_prefix("Heading")
                         .or_else(|| style_name.strip_prefix("heading"))
+                        .map(str::trim)
                         .and_then(|n| n.parse::<usize>().ok())
                     {
-                        level = num.clamp(1, 6);
+                        // Heading1 -> depth 0，Heading2 -> depth 1，...
+                        level = Some(num.saturating_sub(1).min(8));
                     }
+                }
+            }
+        }
+        if level.is_none()
+            && let Some(ilvl_pos) = block.find("w:ilvl")
+        {
+            let slice = &block[ilvl_pos..];
+            if let Some(val_pos) = slice.find("w:val=\"") {
+                let v_after = &slice[val_pos + 7..];
+                if let Some(q) = v_after.find('"')
+                    && let Ok(n) = v_after[..q].trim().parse::<usize>()
+                {
+                    level = Some((n + 1).min(8));
+                }
+            }
+        }
+        if level.is_none()
+            && let Some(ind_pos) = block.find("w:ind")
+        {
+            let slice = &block[ind_pos..];
+            if let Some(left_pos) = slice.find("w:left=\"") {
+                let v_after = &slice[left_pos + 8..];
+                if let Some(q) = v_after.find('"')
+                    && let Ok(twips) = v_after[..q].trim().parse::<u32>()
+                {
+                    level = Some(((twips + 180) / 360).min(12) as usize);
                 }
             }
         }
@@ -556,14 +860,14 @@ fn parse_docx_paragraphs(xml: &str) -> Vec<(usize, String)> {
         let joined = texts.join("");
         let trimmed = joined.trim();
         if !trimmed.is_empty() {
-            paragraphs.push((level, trimmed.to_string()));
+            paragraphs.push((level.unwrap_or(1), trimmed.to_string()));
         }
         rest = &after[p_end + 6..];
     }
     paragraphs
 }
 
-/// 4. `import.word`：导入 Word（.docx）文档为新画布。
+/// 4. `import.word`：导入 Word（.docx）文档为新画布，精确还原标题样式、列表层级与缩进深度。
 pub(super) fn import_word(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
@@ -598,19 +902,22 @@ pub(super) fn import_word(session: &mut Session, args: &Args) -> Result<Value, C
     }
 
     let mut md = String::new();
-    let has_h1 = paragraphs.iter().any(|(lvl, _)| *lvl == 1);
-    if !has_h1 {
+    let first_is_root = paragraphs.first().is_some_and(|(d, _)| *d == 0);
+    if !first_is_root {
         md.push_str("# ");
         md.push_str(&stem);
         md.push('\n');
     }
-    for (lvl, text_line) in &paragraphs {
-        if *lvl > 0 {
-            md.push_str(&"#".repeat(*lvl));
-            md.push(' ');
+    for (idx, (depth, text_line)) in paragraphs.iter().enumerate() {
+        if idx == 0 && first_is_root {
+            md.push_str("# ");
             md.push_str(text_line);
             md.push('\n');
         } else {
+            let indent = depth.saturating_sub(1).min(12);
+            for _ in 0..indent {
+                md.push_str("  ");
+            }
             md.push_str("- ");
             md.push_str(text_line);
             md.push('\n');
@@ -693,7 +1000,7 @@ pub(super) fn import_custom_theme(
     }))
 }
 
-/// 6. `import.template`：打开/导入 Xmind 模板文件（.xmt/.xmind）为当前文档的新画布（可撤销）。
+/// 6. `import.template`：打开/导入 Xmind 模板文件（.xmt/.xmind），完整保留样式、资源、跨主题链接与关系线（可撤销）。
 pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
@@ -704,12 +1011,34 @@ pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Valu
         return Err(CommandError::BadArgs("模板文件不可读或不包含画布".into()));
     }
 
+    // 迁移源模板包中的全部 resources/ 真实字节到当前会话包
+    let mut resource_map: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for info in opened.package().entries() {
+        if info.name.starts_with("resources/")
+            && !info.name.ends_with('/')
+            && let Ok(Some(bytes)) = opened.package().entry_bytes(&info.name)
+        {
+            let hint = Path::new(&info.name).file_name().and_then(|n| n.to_str());
+            let (_new_entry, new_xap) = session.stage_resource(bytes, hint);
+            resource_map.insert(format!("xap:{}", info.name), new_xap);
+        }
+    }
+    let imported_resources = resource_map.len();
+
     let src_doc = opened.doc();
     let mut inserted_ids = Vec::new();
     let mut total_topics = 0usize;
+    let mut total_rels = 0usize;
 
     for (s_i, src_sheet) in src_doc.sheets().iter().enumerate() {
-        let mut map = std::collections::HashMap::new();
+        let mut key_map = std::collections::HashMap::new();
+        let mut id_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        let mut new_key_by_old_id: std::collections::HashMap<String, TopicKey> =
+            std::collections::HashMap::new();
+        let mut pending_topic_links: Vec<(TopicKey, String)> = Vec::new();
+
         for old_key in src_doc.walk(src_sheet.root) {
             let Some(orig) = src_doc.topic(old_key) else {
                 continue;
@@ -718,16 +1047,49 @@ pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Valu
             copy.folded = orig.folded;
             copy.structure = orig.structure.clone();
             copy.extra = orig.extra.clone();
+            // 重写主题内部的 xap:resources/... 资源路径；xmind:#<id> 等新 ID 全部生成后再映射
+            if let Some(src) = copy
+                .extra
+                .get("image")
+                .and_then(|v| v.get("src"))
+                .and_then(Value::as_str)
+                .and_then(|s| resource_map.get(s))
+                .cloned()
+                && let Some(img_obj) = copy.extra.get_mut("image").and_then(Value::as_object_mut)
+            {
+                img_obj.insert("src".into(), json!(src));
+            }
+            let mut deferred_target_id = None;
+            if let Some(href) = copy
+                .extra
+                .get("href")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            {
+                if let Some(mapped) = resource_map.get(&href) {
+                    copy.extra.insert("href".into(), json!(mapped));
+                } else if let Some(target_id) = href.strip_prefix("xmind:#") {
+                    deferred_target_id = Some(target_id.to_string());
+                }
+            }
+
             let new_key = session.new_detached(copy)?;
-            map.insert(old_key, new_key);
+            if let Some(real_id) = session.doc().topic(new_key).map(|t| t.id.clone()) {
+                id_map.insert(orig.id.clone(), real_id);
+            }
+            if let Some(tid) = deferred_target_id {
+                pending_topic_links.push((new_key, tid));
+            }
+            key_map.insert(old_key, new_key);
+            new_key_by_old_id.insert(orig.id.clone(), new_key);
             if let Some(old_parent) = orig.parent()
-                && let Some(&new_parent) = map.get(&old_parent)
+                && let Some(&new_parent) = key_map.get(&old_parent)
             {
                 session.link_detached(new_parent, new_key)?;
             }
             total_topics += 1;
         }
-        let Some(&new_root) = map.get(&src_sheet.root) else {
+        let Some(&new_root) = key_map.get(&src_sheet.root) else {
             continue;
         };
         let new_id = session.fresh_id();
@@ -738,6 +1100,12 @@ pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Valu
         } else {
             src_sheet.title.clone()
         };
+        let mut sheet_extra_map = src_sheet.extra.clone();
+        let raw_rels = sheet_extra_map
+            .remove("relationships")
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+
         let insert_idx = session.doc().sheets().len();
         session.apply(Op::InsertSheet {
             index: insert_idx,
@@ -745,9 +1113,65 @@ pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Valu
                 id: new_id.clone(),
                 title: sheet_title,
                 root: new_root,
-                extra: src_sheet.extra.clone(),
+                extra: sheet_extra_map,
             }),
         })?;
+
+        for (new_key, old_target_id) in pending_topic_links {
+            if let Some(new_target) = id_map.get(&old_target_id) {
+                let _ = set_field(
+                    session,
+                    Owner::Topic(new_key),
+                    "href",
+                    Some(json!(format!("xmind:#{new_target}"))),
+                )?;
+            }
+        }
+
+        // 重映射并还原画布关系线，同时对关系端点设置 pinned
+        let mut mapped_rels = Vec::new();
+        for rel in raw_rels {
+            let Some(mut obj) = rel.as_object().cloned() else {
+                continue;
+            };
+            let end1 = obj
+                .get("end1Id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let end2 = obj
+                .get("end2Id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let (Some(new_e1), Some(new_e2)) = (id_map.get(&end1), id_map.get(&end2)) else {
+                continue;
+            };
+            obj.insert("id".into(), json!(session.fresh_id()));
+            obj.insert("end1Id".into(), json!(new_e1));
+            obj.insert("end2Id".into(), json!(new_e2));
+            if let Some(&k1) = new_key_by_old_id.get(&end1) {
+                session.apply(Op::SetPinned {
+                    topic: k1,
+                    pinned: true,
+                })?;
+            }
+            if let Some(&k2) = new_key_by_old_id.get(&end2) {
+                session.apply(Op::SetPinned {
+                    topic: k2,
+                    pinned: true,
+                })?;
+            }
+            mapped_rels.push(Value::Object(obj));
+        }
+        if !mapped_rels.is_empty() {
+            total_rels += mapped_rels.len();
+            session.apply(Op::SetRelationshipList {
+                sheet: insert_idx,
+                value: Some(Value::Array(mapped_rels)),
+            })?;
+        }
+
         inserted_ids.push(new_id);
     }
 
@@ -755,6 +1179,8 @@ pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Valu
         "path": path_str,
         "sheets": inserted_ids,
         "topics": total_topics,
+        "importedResources": imported_resources,
+        "relationships": total_rels,
     }))
 }
 

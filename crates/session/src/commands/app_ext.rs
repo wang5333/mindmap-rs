@@ -256,7 +256,17 @@ pub(super) fn app_enter_license(session: &mut Session, args: &Args) -> Result<Va
     Ok(state)
 }
 
-/// 5. `app.checkForUpdates`：检查应用更新并记录检查通道与结果。
+fn parse_semver(ver: &str) -> Option<(u64, u64, u64)> {
+    let clean = ver.trim().trim_start_matches('v');
+    let core = clean.split('-').next().unwrap_or(clean);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+/// 5. `app.checkForUpdates`：真实读取更新清单（HTTP/HTTPS URL 或本地 JSON）进行 SemVer 比较并汇报失败状态。
 pub(super) fn app_check_for_updates(
     session: &mut Session,
     args: &Args,
@@ -272,13 +282,105 @@ pub(super) fn app_check_for_updates(
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let current = env!("CARGO_PKG_VERSION");
+
+    let manifest_url = text(args, "manifestUrl")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let manifest_path = text(args, "manifestPath")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (latest, update_available, source, checked_remote, release_notes, download_url) =
+        if let Some(url) = manifest_url {
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                return Err(CommandError::BadArgs(
+                    "manifestUrl 必须以 http:// 或 https:// 开头".into(),
+                ));
+            }
+            let resp = crate::ai_provider::http_post_json(
+                url,
+                &[],
+                &json!({ "channel": channel, "currentVersion": current }),
+                10_000,
+            )?;
+            let channel_obj = resp.get(channel).and_then(Value::as_object);
+            let latest_ver = channel_obj
+                .and_then(|o| o.get("version"))
+                .or_else(|| resp.get("latestVersion"))
+                .or_else(|| resp.get("version"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| CommandError::BadArgs("更新清单响应缺少有效版本号".into()))?
+                .to_string();
+            let notes = channel_obj
+                .and_then(|o| o.get("notes"))
+                .or_else(|| resp.get("releaseNotes"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let dl = channel_obj
+                .and_then(|o| o.get("downloadUrl"))
+                .or_else(|| resp.get("downloadUrl"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let newer = match (parse_semver(current), parse_semver(&latest_ver)) {
+                (Some(c), Some(l)) => l > c,
+                _ => latest_ver != current,
+            };
+            (latest_ver, newer, "remote_manifest", true, notes, dl)
+        } else if let Some(path_str) = manifest_path {
+            let raw = std::fs::read(path_str).map_err(|e| {
+                CommandError::BadArgs(format!("读取更新清单失败（{path_str}）：{e}"))
+            })?;
+            let resp: Value = serde_json::from_slice(&raw)
+                .map_err(|e| CommandError::BadArgs(format!("更新清单 JSON 解析失败：{e}")))?;
+            let channel_obj = resp.get(channel).and_then(Value::as_object);
+            let latest_ver = channel_obj
+                .and_then(|o| o.get("version"))
+                .or_else(|| resp.get("latestVersion"))
+                .or_else(|| resp.get("version"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| CommandError::BadArgs("更新清单缺少有效版本号".into()))?
+                .to_string();
+            let notes = channel_obj
+                .and_then(|o| o.get("notes"))
+                .or_else(|| resp.get("releaseNotes"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let dl = channel_obj
+                .and_then(|o| o.get("downloadUrl"))
+                .or_else(|| resp.get("downloadUrl"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let newer = match (parse_semver(current), parse_semver(&latest_ver)) {
+                (Some(c), Some(l)) => l > c,
+                _ => latest_ver != current,
+            };
+            (latest_ver, newer, "local_manifest", true, notes, dl)
+        } else {
+            (
+                current.to_string(),
+                false,
+                "offline_local",
+                false,
+                None,
+                None,
+            )
+        };
+
     let state = json!({
         "currentVersion": current,
-        "latestVersion": current,
-        "updateAvailable": false,
+        "latestVersion": latest,
+        "updateAvailable": update_available,
         "channel": channel,
         "autoUpdate": auto_update,
         "checked": true,
+        "checkedRemote": checked_remote,
+        "source": source,
+        "releaseNotes": release_notes,
+        "downloadUrl": download_url,
     });
     session.set_preference(UPDATE_KEY, state.clone())?;
     Ok(state)

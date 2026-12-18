@@ -170,3 +170,223 @@ fn drag_file_drag_folder_and_paste_content_undo_redo() {
     ok(&mut s, "edit.redo", json!({}));
     assert_eq!(s.doc().live_count(), before_undo);
 }
+
+#[test]
+fn p1_word_other_mindmap_textbundle_template_updates_recent_and_properties() {
+    let dir = TempDir::new("p1-batch1");
+
+    // 1) #44 import.word：自导出 3 主题（根->子->孙）回读精确还原 3 主题且层级一致
+    let mut w_src = Session::blank_seeded(701);
+    let wr = root(&mut w_src, 0);
+    ok(
+        &mut w_src,
+        "topic.setTitle",
+        json!({ "topic": wr, "title": "产品规划" }),
+    );
+    let wc = add(&mut w_src, &wr, "核心模块");
+    let _wgc = add(&mut w_src, &wc, "离线引擎");
+    let docx_path = dir.path("plan.docx");
+    ok(&mut w_src, "export.word", json!({ "path": docx_path }));
+
+    let mut w_dst = Session::blank_seeded(702);
+    let w_imp = ok(&mut w_dst, "import.word", json!({ "path": docx_path }));
+    assert_eq!(
+        w_imp["topics"], 3,
+        "自导出 3 主题回读必须精确为 3 主题而非 4 主题"
+    );
+    let imported_sheet = &w_dst.doc().sheets()[1];
+    let root_node = w_dst.doc().topic(imported_sheet.root).unwrap();
+    assert_eq!(root_node.title_str(), "产品规划");
+    assert_eq!(root_node.children().len(), 1);
+    let child_node = w_dst.doc().topic(root_node.children()[0]).unwrap();
+    assert_eq!(child_node.title_str(), "核心模块");
+    assert_eq!(child_node.children().len(), 1);
+    let grand_node = w_dst.doc().topic(child_node.children()[0]).unwrap();
+    assert_eq!(grand_node.title_str(), "离线引擎");
+
+    // 2) #39 import.otherMindMap：MindManager 嵌套 XML 与树形 JSON 均保留多层层级而非扁平拍平
+    let mmap_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Map>
+  <OneTopic>
+    <Topic>
+      <Text PlainText="架构总览"/>
+      <SubTopics>
+        <Topic>
+          <Text PlainText="存储层"/>
+          <SubTopics>
+            <Topic><Text PlainText="内容寻址"/></Topic>
+          </SubTopics>
+        </Topic>
+      </SubTopics>
+    </Topic>
+  </OneTopic>
+</Map>"#;
+    let mm_res = ok(
+        &mut w_dst,
+        "import.otherMindMap",
+        json!({ "format": "mindmanager", "text": mmap_xml }),
+    );
+    assert_eq!(mm_res["topics"], 3);
+    let mm_root = w_dst.doc().topic(w_dst.doc().sheets()[2].root).unwrap();
+    assert_eq!(mm_root.title_str(), "架构总览");
+    assert_eq!(mm_root.children().len(), 1);
+    let mm_child = w_dst.doc().topic(mm_root.children()[0]).unwrap();
+    assert_eq!(mm_child.title_str(), "存储层");
+    assert_eq!(mm_child.children().len(), 1);
+
+    let json_mind =
+        r#"{"title":"知识库","children":[{"title":"工程","children":[{"title":"Rust"}]}]}"#;
+    let jm_res = ok(
+        &mut w_dst,
+        "import.otherMindMap",
+        json!({ "format": "mindmeister", "text": json_mind }),
+    );
+    assert_eq!(jm_res["topics"], 3);
+    let jm_root = w_dst.doc().topic(w_dst.doc().sheets()[3].root).unwrap();
+    assert_eq!(jm_root.children().len(), 1);
+    let jm_child = w_dst.doc().topic(jm_root.children()[0]).unwrap();
+    assert_eq!(jm_child.children().len(), 1);
+
+    // 3) #59 export.textBundle & #43 import.textBundle：资源 assets/ 完整往返并嵌入包内
+    let mut tb_src = Session::blank_seeded(703);
+    let tr = root(&mut tb_src, 0);
+    let tc = add(&mut tb_src, &tr, "资料附件");
+    let att_file = dir.path("brief.txt");
+    std::fs::write(&att_file, b"textbundle-asset-payload").unwrap();
+    ok(
+        &mut tb_src,
+        "insert.attachment",
+        json!({ "topic": tc, "path": att_file }),
+    );
+    let pack_path = dir.path("with-assets.textpack");
+    let exp_tb = ok(
+        &mut tb_src,
+        "export.textBundle",
+        json!({ "path": pack_path }),
+    );
+    assert_eq!(exp_tb["assetsCount"], 1);
+
+    let mut tb_dst = Session::blank_seeded(704);
+    let imp_tb = ok(
+        &mut tb_dst,
+        "import.textBundle",
+        json!({ "path": pack_path }),
+    );
+    assert_eq!(imp_tb["importedAssets"], 1);
+
+    // 4) #46 import.template：保留样式、资源、xmind:# 内部链接与关系线
+    let mut tmpl_src = Session::blank_seeded(705);
+    let sr = root(&mut tmpl_src, 0);
+    let sa = add(&mut tmpl_src, &sr, "起点");
+    let sb = add(&mut tmpl_src, &sr, "终点");
+    ok(
+        &mut tmpl_src,
+        "insert.attachment",
+        json!({ "topic": sa, "path": att_file }),
+    );
+    ok(
+        &mut tmpl_src,
+        "insert.topicLink",
+        json!({ "topic": sb, "target": sa }),
+    );
+    ok(&mut tmpl_src, "rel.add", json!({ "topic": [sa, sb] }));
+    let xmt_path = dir.path("rich-template.xmt");
+    ok(&mut tmpl_src, "file.saveAs", json!({ "path": xmt_path }));
+
+    let mut tmpl_dst = Session::blank_seeded(706);
+    let imp_tmpl = ok(
+        &mut tmpl_dst,
+        "import.template",
+        json!({ "path": xmt_path }),
+    );
+    assert_eq!(imp_tmpl["importedResources"], 1);
+    assert_eq!(imp_tmpl["relationships"], 1);
+    let new_sheet = &tmpl_dst.doc().sheets()[1];
+    let new_children = tmpl_dst.doc().topic(new_sheet.root).unwrap().children();
+    let new_sa_id = tmpl_dst.doc().topic(new_children[0]).unwrap().id.clone();
+    let new_sb_href = tmpl_dst
+        .doc()
+        .topic(new_children[1])
+        .unwrap()
+        .extra
+        .get("href")
+        .and_then(Value::as_str)
+        .unwrap();
+    assert_eq!(new_sb_href, format!("xmind:#{new_sa_id}"));
+
+    // 5) #6 app.checkForUpdates：读取真实更新清单并按 SemVer 判定有新版本，坏路径报错
+    let manifest_file = dir.path("updates.json");
+    std::fs::write(
+        &manifest_file,
+        r#"{"stable":{"version":"9.9.9","notes":"重大更新","downloadUrl":"https://example.org/dl"}}"#,
+    )
+    .unwrap();
+    let upd = ok(
+        &mut tmpl_dst,
+        "app.checkForUpdates",
+        json!({ "channel": "stable", "manifestPath": manifest_file }),
+    );
+    assert_eq!(upd["updateAvailable"], true);
+    assert_eq!(upd["latestVersion"], "9.9.9");
+    assert_eq!(upd["checkedRemote"], true);
+    assert!(
+        run(
+            &mut tmpl_dst,
+            "app.checkForUpdates",
+            json!({ "manifestPath": dir.path("missing-manifest.json") })
+        )
+        .is_err()
+    );
+
+    // 6) #22 file.openRecent 跨会话持久化与失效清理 + #36 file.properties 真实版本数
+    let store_dir = dir.path("persist-store");
+    let doc_a = dir.path("recent-a.xmind");
+    let doc_b = dir.path("recent-b.xmind");
+    ok(&mut tmpl_dst, "file.saveAs", json!({ "path": doc_a }));
+    ok(&mut tmpl_dst, "file.saveAs", json!({ "path": doc_b }));
+    tmpl_dst
+        .set_cloud_store_root(std::path::PathBuf::from(&store_dir))
+        .unwrap();
+    ok(
+        &mut tmpl_dst,
+        "file.open",
+        json!({ "path": doc_a, "discardChanges": true }),
+    );
+    ok(
+        &mut tmpl_dst,
+        "file.open",
+        json!({ "path": doc_b, "discardChanges": true }),
+    );
+
+    std::fs::remove_file(&doc_a).unwrap();
+    let mut fresh = Session::blank_seeded(707);
+    let rec = ok(
+        &mut fresh,
+        "file.openRecent",
+        json!({ "storeDir": store_dir }),
+    );
+    assert_eq!(rec["paths"].as_array().unwrap().len(), 2);
+    assert_eq!(rec["missingCount"], 1);
+    let pruned = ok(
+        &mut fresh,
+        "file.openRecent",
+        json!({ "storeDir": store_dir, "pruneMissing": true }),
+    );
+    assert_eq!(pruned["prunedCount"], 1);
+    assert_eq!(pruned["paths"].as_array().unwrap().len(), 1);
+
+    // #36 file.properties 真实汇报 versionCount 与 resourceCount
+    ok(
+        &mut tmpl_dst,
+        "file.versionHistory",
+        json!({ "action": "create", "label": "版本一", "storeDir": store_dir }),
+    );
+    ok(
+        &mut tmpl_dst,
+        "file.versionHistory",
+        json!({ "action": "create", "label": "版本二", "storeDir": store_dir }),
+    );
+    let props = ok(&mut tmpl_dst, "file.properties", json!({}));
+    assert_eq!(props["versionCount"], 2);
+    assert!(props["resourceCount"].as_u64().unwrap() >= 1);
+}

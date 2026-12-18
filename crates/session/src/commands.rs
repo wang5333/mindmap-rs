@@ -1447,19 +1447,63 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.openRecent",
-        title: "最近打开文件列表（仅本窗口本次运行，最新优先，路径交 file.open 打开）",
+        title: "最近打开文件列表（支持跨重启持久化与失效路径检测清理，最新优先）",
         effect: Effect::Query,
-        params: &[],
-        run: |s, _| Ok(json!({"paths": s.recent})),
+        params: &[
+            opt(
+                "pruneMissing",
+                ParamKind::Bool,
+                "true 时自动清理磁盘已不存在的失效路径",
+            ),
+            opt("storeDir", ParamKind::Path, "可选持久化目录"),
+        ],
+        run: |s, args| {
+            let explicit = text(args, "storeDir");
+            let mut list = s.load_persisted_recent(explicit);
+            let prune = flag(args, "pruneMissing") == Some(true);
+            let mut pruned = 0usize;
+            if prune {
+                let before = list.len();
+                list.retain(|p| Path::new(p).exists());
+                pruned = before.saturating_sub(list.len());
+                s.recent = list.clone();
+                if let Some(dir) = explicit
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| crate::cloud_store::peek_store_dir(s))
+                {
+                    let _ = std::fs::create_dir_all(&dir);
+                    if let Ok(bytes) = serde_json::to_vec_pretty(&s.recent) {
+                        let _ = store::write_atomic(&dir.join("recent.json"), &bytes);
+                    }
+                }
+            }
+            let entries: Vec<Value> = list
+                .iter()
+                .map(|p| json!({ "path": p, "exists": Path::new(p).exists() }))
+                .collect();
+            let missing_count = entries
+                .iter()
+                .filter(|e| e.get("exists").and_then(Value::as_bool) == Some(false))
+                .count();
+            Ok(json!({
+                "paths": list,
+                "entries": entries,
+                "missingCount": missing_count,
+                "prunedCount": pruned,
+            }))
+        },
     },
     CommandSpec {
         id: "file.clearRecent",
-        title: "清空本窗口最近打开列表不删文件",
+        title: "清空最近打开列表不删文件（同步清空持久化记录）",
         effect: Effect::View,
         params: &[],
         run: |s, _| {
             let n = s.recent.len();
             s.recent.clear();
+            s.persist_recent_if_configured();
             Ok(json!({"cleared": n}))
         },
     },
@@ -5625,9 +5669,21 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "app.checkForUpdates",
-        title: "检查应用更新并返回当前版本与更新通道状态",
+        title: "检查应用更新（支持真实更新清单 URL/文件 SemVer 比较与失败检测）",
         effect: Effect::View,
-        params: &[opt("channel", ParamKind::Text, "stable（默认）或 beta")],
+        params: &[
+            opt("channel", ParamKind::Text, "stable（默认）或 beta"),
+            opt(
+                "manifestUrl",
+                ParamKind::Text,
+                "可选远端更新清单 HTTP/HTTPS URL",
+            ),
+            opt(
+                "manifestPath",
+                ParamKind::Path,
+                "可选本地更新清单 JSON 路径",
+            ),
+        ],
         run: app_ext::app_check_for_updates,
     },
     CommandSpec {
@@ -7136,6 +7192,43 @@ fn file_properties(session: &mut Session, _: &Args) -> Result<Value, CommandErro
         Access::ReadOnly(_) => "readOnly",
     };
 
+    // 真实统计版本历史总数（持久化仓库 + 内存版本去重）
+    let mut version_ids: std::collections::HashSet<String> = session
+        .version_history
+        .iter()
+        .map(|v| v.id.clone())
+        .collect();
+    if let Some(root) = crate::cloud_store::peek_store_dir(session)
+        && let Ok(idx) = crate::cloud_store::load_index(&root)
+        && let Some(versions_map) = idx.get("versions").and_then(Value::as_object)
+    {
+        let doc_key = if let Some(p) = session.path() {
+            format!(
+                "path-{}",
+                &mm_format_xmind::sha256_hex(p.display().to_string().as_bytes())[..16]
+            )
+        } else if let Some(s) = doc.sheets().first() {
+            format!("sheet-{}", s.id)
+        } else {
+            "default-doc".to_string()
+        };
+        if let Some(arr) = versions_map.get(&doc_key).and_then(Value::as_array) {
+            for item in arr {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    version_ids.insert(id.to_string());
+                }
+            }
+        }
+    }
+    let resource_count = session
+        .package()
+        .entries()
+        .iter()
+        .filter(|e| e.name.starts_with("resources/") && !e.name.ends_with('/'))
+        .count();
+    let encrypted = session.package().is_encrypted() || session.active_encryption().is_some();
+    let pending_sync_count = crate::cloud_store::pending_queue_count(session);
+
     Ok(json!({
         "path": session.path().map(|p| p.display().to_string()),
         "sizeBytes": size_bytes,
@@ -7147,10 +7240,13 @@ fn file_properties(session: &mut Session, _: &Args) -> Result<Value, CommandErro
         "topics": topics,
         "words": words,
         "characters": characters,
+        "versionCount": version_ids.len(),
+        "resourceCount": resource_count,
+        "encrypted": encrypted,
+        "pendingSyncCount": pending_sync_count,
         "dirty": session.is_dirty(),
         "generation": generation,
         "access": access,
-        "unconfirmed": "本地文件属性取自 metadata.json 与磁盘文件元数据，不含云端版本数",
     }))
 }
 

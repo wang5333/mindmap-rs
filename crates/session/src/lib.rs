@@ -210,7 +210,39 @@ impl Session {
             if self.recent.len() > 20 {
                 self.recent.truncate(20);
             }
+            self.persist_recent_if_configured();
         }
+    }
+
+    pub(crate) fn persist_recent_if_configured(&self) {
+        if let Some(dir) = cloud_store::peek_store_dir(self) {
+            let _ = std::fs::create_dir_all(&dir);
+            if let Ok(bytes) = serde_json::to_vec_pretty(&self.recent) {
+                let _ = store::write_atomic(&dir.join("recent.json"), &bytes);
+            }
+        }
+    }
+
+    pub(crate) fn load_persisted_recent(&mut self, explicit_dir: Option<&str>) -> Vec<String> {
+        let dir = explicit_dir
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| cloud_store::peek_store_dir(self));
+        if let Some(d) = dir
+            && let Ok(bytes) = std::fs::read(d.join("recent.json"))
+            && let Ok(disk_list) = serde_json::from_slice::<Vec<String>>(&bytes)
+        {
+            for p in disk_list {
+                if !self.recent.contains(&p) {
+                    self.recent.push(p);
+                }
+            }
+            if self.recent.len() > 20 {
+                self.recent.truncate(20);
+            }
+        }
+        self.recent.clone()
     }
     pub fn open(path: &Path) -> Result<Self, CommandError> {
         let mut session = Self::from_bytes(std::fs::read(path)?)?;

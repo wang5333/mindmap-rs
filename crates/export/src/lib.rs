@@ -25,7 +25,7 @@ pub use opml::opml;
 pub use pdf::{
     PdfImagePage, PdfOptions, PrintPageOptions, pdf_from_jpegs, render_print_pages, text_image_page,
 };
-pub use textbundle::{TEXTBUNDLE_INFO, textpack};
+pub use textbundle::{TEXTBUNDLE_INFO, textpack, textpack_with_assets};
 pub use tree::TextExport;
 
 use mm_layout::{Connector, Outline, Placed, Prim, Seg, SheetLayout, marker_art, outline};

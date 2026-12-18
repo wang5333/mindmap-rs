@@ -12,6 +12,14 @@ pub const TEXTBUNDLE_INFO: &str = r#"{"version":2,"type":"net.daringfireball.mar
 
 /// 把 Markdown 文本打成 .textpack（zip 包）：info.json + text.md。
 pub fn textpack(markdown: &str) -> Result<Vec<u8>, String> {
+    textpack_with_assets(markdown, &[])
+}
+
+/// 把 Markdown 文本及 `assets/<文件名>` 资源一起打成 .textpack（zip 包）。
+pub fn textpack_with_assets(
+    markdown: &str,
+    assets: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>, String> {
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (name, data) in [
@@ -19,6 +27,16 @@ pub fn textpack(markdown: &str) -> Result<Vec<u8>, String> {
         ("text.md", markdown.as_bytes()),
     ] {
         out.start_file(name, options).map_err(|e| e.to_string())?;
+        out.write_all(data).map_err(|e| e.to_string())?;
+    }
+    for (asset_name, data) in assets {
+        let entry_name = if asset_name.starts_with("assets/") {
+            asset_name.clone()
+        } else {
+            format!("assets/{asset_name}")
+        };
+        out.start_file(entry_name.as_str(), options)
+            .map_err(|e| e.to_string())?;
         out.write_all(data).map_err(|e| e.to_string())?;
     }
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
