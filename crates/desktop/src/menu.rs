@@ -82,6 +82,7 @@ impl Action {
             Action::CloseWindow => "file.closeWindow",
             Action::New => "file.new",
             Action::ClearRecent => "file.clearRecent",
+            Action::OpenHome => "file.openHome",
             Action::OpenRecent => "file.openRecent",
             Action::Open | Action::OpenPath(_) => "file.open",
             Action::Save => "file.save",
@@ -250,6 +251,20 @@ impl App {
                         true,
                     ),
                     entry("新建标签页", Action::NewTab, key(CMD, Key::T), true, true),
+                    entry(
+                        "打开主页",
+                        Action::OpenHome,
+                        key(
+                            if cfg!(target_os = "windows") {
+                                CMD
+                            } else {
+                                CMD | SHIFT
+                            },
+                            Key::H,
+                        ),
+                        true,
+                        false,
+                    ),
                     entry("最近打开…", Action::OpenRecent, None, true, false),
                     entry("打开…", Action::Open, key(CMD, Key::O), true, true),
                     MenuItem::Separator,

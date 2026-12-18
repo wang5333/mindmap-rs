@@ -4750,3 +4750,44 @@ fn bring_all_front_command_order() {
             .any(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
     );
 }
+
+#[test]
+fn test_home_dialog_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenHome);
+    h.run();
+    h.get_by_label("返回编辑").click();
+    h.run();
+    assert!(h.query_by_label("本地主页").is_none());
+    // 再次打开主页，点最近文件，验证暂无最近文件
+    h.state_mut()
+        .run_for_agent("file.openHome", &Default::default())
+        .unwrap();
+    h.run();
+    h.get_by_label("最近文件").click();
+    h.run();
+    assert!(h.query_by_label("暂无最近文件").is_some());
+}
+
+#[test]
+fn open_home_unsaved_cancel_stays_dirty() {
+    let mut h = harness();
+
+    build_small_tree(&mut h);
+    h.run();
+    assert!(h.state().session().is_dirty());
+
+    h.state_mut().perform(Action::OpenHome);
+    h.run();
+
+    h.get_by_label("新建导图").click();
+    h.run();
+
+    h.get_by_label("取消").click();
+    h.run();
+
+    assert!(h.state().session().is_dirty());
+
+    assert_eq!(titles(&h).len(), 4);
+    assert!(h.query_by_label("返回编辑").is_none());
+}

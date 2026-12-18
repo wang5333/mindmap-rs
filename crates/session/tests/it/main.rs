@@ -3251,3 +3251,15 @@ fn bring_all_front_resets_minimized() {
     assert!(s.tabs().all(|t| t.view().minimized));
     assert_eq!(s.tabs().count(), before);
 }
+
+#[test]
+fn test_open_home() {
+    let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
+    let result = run(&mut s, "file.openHome", json!({})).unwrap();
+    assert_eq!(result["paths"], json!([fixture("unknown-fields.xmind")]));
+    assert_eq!(s.path(), Some(fixture("unknown-fields.xmind").as_path()));
+    assert!(!s.is_dirty());
+    // 未知参数应拒绝
+    let err = run(&mut s, "file.openHome", json!({"extra": 1}));
+    assert!(err.is_err());
+}

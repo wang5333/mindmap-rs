@@ -42,6 +42,7 @@ pub enum Action {
     New,
     Open,
     ClearRecent,
+    OpenHome,
     OpenRecent,
     OpenPath(PathBuf),
     Save,
@@ -303,6 +304,7 @@ pub struct App {
     center_root: bool,
     preview: Option<egui::ColorImage>,
     preview_texture: Option<egui::TextureHandle>,
+    show_home: bool,
     show_recent: bool,
     show_windows: bool,
     show_preferences: bool,
@@ -378,6 +380,7 @@ impl App {
             center_root: true,
             preview: None,
             preview_texture: None,
+            show_home: false,
             show_recent: false,
             show_windows: false,
             show_preferences: false,
@@ -653,6 +656,12 @@ impl App {
             self.view.pan = egui::Vec2::ZERO;
             return Ok(result);
         }
+        if id == "file.openHome" {
+            let result = self.session.run(id, args)?;
+            self.show_home = true;
+            return Ok(result);
+        }
+
         if id == "app.preferences" {
             let result = self.session.run(id, args)?;
             self.show_preferences = true;
@@ -1196,6 +1205,9 @@ impl App {
             Action::New => self.guarded(Pending::New),
             Action::ClearRecent => {
                 self.run("file.clearRecent", json!({}));
+            }
+            Action::OpenHome => {
+                self.run("file.openHome", json!({}));
             }
             Action::OpenRecent => self.show_recent = true,
             Action::Open => self.guarded(Pending::Open(None)),
@@ -1985,6 +1997,7 @@ impl App {
             self.perform(Action::OpenPath(file.path().to_path_buf()));
         }
         if self.note_draft.is_none()
+            && !self.show_home
             && !self.show_recent
             && !self.show_windows
             && !self.show_preferences
@@ -2079,6 +2092,7 @@ impl App {
             });
 
         self.show_preview(&ctx);
+        self.home_dialog(&ctx);
         self.recent_dialog(&ctx);
         self.window_list_dialog(&ctx);
         self.preferences_dialog(&ctx);
@@ -2832,6 +2846,34 @@ impl App {
             .or_else(|| self.preview_texture.as_ref().map(|t| t.resolution()))
     }
 
+    fn home_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_home {
+            return;
+        }
+        let mut action: Option<Action> = None;
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::unique("home")).show(ctx, |ui| {
+            ui.heading("本地主页");
+            if ui.button("新建导图").clicked() {
+                action = Some(Action::New);
+            }
+            if ui.button("打开文件…").clicked() {
+                action = Some(Action::Open);
+            }
+            if ui.button("最近文件").clicked() {
+                action = Some(Action::OpenRecent);
+            }
+            if ui.button("返回编辑").clicked() {
+                close = true;
+            }
+        });
+        if let Some(a) = action {
+            self.show_home = false;
+            self.perform(a);
+        } else if close || response.should_close() {
+            self.show_home = false;
+        }
+    }
     fn recent_dialog(&mut self, ctx: &egui::Context) {
         if !self.show_recent {
             return;

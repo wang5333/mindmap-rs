@@ -970,6 +970,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: file_open,
     },
     CommandSpec {
+        id: "file.openHome",
+        title: "打开本地主页（本窗口本次运行，无窗口返回最近文件路径）",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| Ok(json!({"paths": s.recent})),
+    },
+    CommandSpec {
         id: "file.openRecent",
         title: "最近打开文件列表（仅本窗口本次运行，最新优先，路径交 file.open 打开）",
         effect: Effect::Query,
