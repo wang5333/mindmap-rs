@@ -4,9 +4,11 @@
 //! SVG 同时是画面的参照实现：将来 GPU 画布画出来的位置应该和这里一致，
 //! 因为两者读的是同一份布局结果。
 
+mod bg_remove;
 mod gantt;
 mod raster;
 mod video;
+pub use bg_remove::{ImageInfo, decode_image_info, remove_image_background};
 pub use gantt::{GanttTask, render_gantt_svg};
 pub use raster::{RasterFormat, RasterOptions, rasterize, svg_to_raster};
 pub use video::{PitchSlide, render_pitch_mp4};

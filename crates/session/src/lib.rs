@@ -4,6 +4,7 @@
 //! 里登记的命令，走同一套校验。每条编辑命令是一个事务：要么全部生效并记入
 //! 撤销历史，要么文档保持原样。
 
+mod ai_provider;
 pub mod commands;
 mod error;
 mod focus;

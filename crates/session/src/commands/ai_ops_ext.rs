@@ -6,7 +6,7 @@
 use mm_model::{Op, TopicKey};
 use serde_json::{Value, json};
 
-use super::cloud_ai_ext::{load_ai_state, save_ai_state};
+use super::cloud_ai_ext::{load_ai_state, reject_if_discussion_mode, save_ai_state};
 use super::fields::{Owner, set_extension, set_field};
 use super::{flag, index, required_topic, text};
 use crate::{Args, CommandError, Session};
@@ -407,8 +407,9 @@ fn ai_txn_to_json(summary: &crate::AiTxnSummary) -> Value {
     })
 }
 
-/// 5. `ai.createWithAI`：一键生成导图（新建画布与结构化分支，支持撤销/重做与只读拒绝）。
+/// 5. `ai.createWithAI`：一键生成导图（接入开放 AI 适配层，校验来源与讨论模式，支持撤销/重做与只读拒绝）。
 pub(super) fn ai_create_with_ai(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let source = text(args, "source").unwrap_or("text");
     if !["text", "file", "link", "youtube"].contains(&source) {
         return Err(CommandError::BadArgs(format!(
@@ -419,12 +420,70 @@ pub(super) fn ai_create_with_ai(session: &mut Session, args: &Args) -> Result<Va
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| CommandError::BadArgs("prompt 不能为空".into()))?;
+
+    // 校验非文本来源：无效链接或不存在的本地文件绝不伪造默认大纲
+    let effective_input = match source {
+        "link" | "youtube" => {
+            if !(prompt.starts_with("http://") || prompt.starts_with("https://")) {
+                return Err(CommandError::BadArgs(format!(
+                    "source={source} 必须提供有效的 http:// 或 https:// 链接，收到：{prompt}"
+                )));
+            }
+            if source == "youtube"
+                && !prompt.contains("youtube.com")
+                && !prompt.contains("youtu.be")
+            {
+                return Err(CommandError::BadArgs(format!(
+                    "source=youtube 需要有效的 YouTube 链接，收到：{prompt}"
+                )));
+            }
+            prompt.to_string()
+        }
+        "file" => {
+            let path = std::path::Path::new(prompt);
+            if !path.is_file() {
+                return Err(CommandError::BadArgs(format!(
+                    "source=file 指定的本地文件不存在：{prompt}"
+                )));
+            }
+            let raw = std::fs::read(path)?;
+            let preview: String = String::from_utf8_lossy(&raw).chars().take(4000).collect();
+            if preview.trim().is_empty() {
+                return Err(CommandError::BadArgs("输入文件内容为空".into()));
+            }
+            preview
+        }
+        _ => prompt.to_string(),
+    };
+
     let language = text(args, "language").unwrap_or("zh-CN");
     let structure = text(args, "structure").unwrap_or("org.xmind.ui.map.clockwise");
     let sheet_title = text(args, "title")
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(prompt);
+
+    let (branches, model_used, provider_meta) = if let Some(cfg) =
+        crate::ai_provider::AiProviderConfig::from_session(session)
+    {
+        let sys = format!(
+            "你是思维导图大纲生成专家。请根据用户输入（语言 {language}）返回 JSON 字符串数组，包含 3 到 6 个一级分支标题，不要返回其他多余说明。"
+        );
+        let (items, meta) =
+            crate::ai_provider::generate_items(&cfg, "ai.createWithAI", &sys, &effective_input, 6)?;
+        (
+            items,
+            true,
+            Some(json!({ "protocol": meta.protocol, "model": meta.model, "usage": meta.usage })),
+        )
+    } else {
+        let fallback = split_prompt_items(
+            &effective_input,
+            &["核心目标", "关键路径", "执行计划", "风险与对策"],
+            6,
+        );
+        (fallback, false, None)
+    };
 
     let new_sheet = session.new_sheet(sheet_title.to_string())?;
     let sheet_id = new_sheet.id.clone();
@@ -443,11 +502,6 @@ pub(super) fn ai_create_with_ai(session: &mut Session, args: &Args) -> Result<Va
         structure: Some(structure.to_string()),
     })?;
 
-    let branches = split_prompt_items(
-        prompt,
-        &["核心目标", "关键路径", "执行计划", "风险与对策"],
-        6,
-    );
     let created = attach_children(session, root_key, &branches)?;
     let child_ids: Vec<String> = created.into_iter().map(|(_, id)| id).collect();
 
@@ -457,13 +511,16 @@ pub(super) fn ai_create_with_ai(session: &mut Session, args: &Args) -> Result<Va
         "source": source,
         "language": language,
         "structure": structure,
+        "modelUsed": model_used,
+        "provider": provider_meta,
         "branchCount": child_ids.len(),
         "branchIds": child_ids,
     }))
 }
 
-/// 6. `ai.workBreakdown`：AI 工作分解（在目标主题下追加结构化子任务，可撤销）。
+/// 6. `ai.workBreakdown`：AI 工作分解（接入开放 AI 适配层，可撤销）。
 pub(super) fn ai_work_breakdown(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let target = required_topic(session, args, "topic")?;
     let prompt = text(args, "prompt").unwrap_or("");
     let count = index(args, "count").unwrap_or(4).clamp(1, 10);
@@ -477,21 +534,42 @@ pub(super) fn ai_work_breakdown(session: &mut Session, args: &Args) -> Result<Va
     } else {
         prompt.trim()
     };
-    let steps = split_prompt_items(
-        seed,
-        &["需求梳理", "方案设计", "研发实现", "测试验收", "发布复盘"],
-        count,
-    );
+    let (steps, model_used, provider_meta) = if let Some(cfg) =
+        crate::ai_provider::AiProviderConfig::from_session(session)
+    {
+        let sys =
+            format!("将主题「{base}」拆解为 {count} 个可执行子任务，仅返回 JSON 字符串数组。");
+        let (items, meta) =
+            crate::ai_provider::generate_items(&cfg, "ai.workBreakdown", &sys, seed, count)?;
+        (
+            items,
+            true,
+            Some(json!({ "protocol": meta.protocol, "model": meta.model, "usage": meta.usage })),
+        )
+    } else {
+        (
+            split_prompt_items(
+                seed,
+                &["需求梳理", "方案设计", "研发实现", "测试验收", "发布复盘"],
+                count,
+            ),
+            false,
+            None,
+        )
+    };
     let created = attach_children(session, target, &steps)?;
     let ids: Vec<String> = created.into_iter().map(|(_, id)| id).collect();
     Ok(json!({
         "createdCount": ids.len(),
         "topicIds": ids,
+        "modelUsed": model_used,
+        "provider": provider_meta,
     }))
 }
 
-/// 7. `ai.growIdeas`：AI 扩展想法（在目标主题下追加灵感子主题，可撤销）。
+/// 7. `ai.growIdeas`：AI 扩展想法（接入开放 AI 适配层，可撤销）。
 pub(super) fn ai_grow_ideas(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let target = required_topic(session, args, "topic")?;
     let prompt = text(args, "prompt").unwrap_or("");
     let count = index(args, "count").unwrap_or(3).clamp(1, 10);
@@ -505,21 +583,41 @@ pub(super) fn ai_grow_ideas(session: &mut Session, args: &Args) -> Result<Value,
     } else {
         prompt.trim()
     };
-    let ideas = split_prompt_items(
-        seed,
-        &["反向视角", "场景延伸", "跨界结合", "极简方案", "长期演进"],
-        count,
-    );
+    let (ideas, model_used, provider_meta) = if let Some(cfg) =
+        crate::ai_provider::AiProviderConfig::from_session(session)
+    {
+        let sys = format!("围绕主题「{base}」发散 {count} 个创意方向，仅返回 JSON 字符串数组。");
+        let (items, meta) =
+            crate::ai_provider::generate_items(&cfg, "ai.growIdeas", &sys, seed, count)?;
+        (
+            items,
+            true,
+            Some(json!({ "protocol": meta.protocol, "model": meta.model, "usage": meta.usage })),
+        )
+    } else {
+        (
+            split_prompt_items(
+                seed,
+                &["反向视角", "场景延伸", "跨界结合", "极简方案", "长期演进"],
+                count,
+            ),
+            false,
+            None,
+        )
+    };
     let created = attach_children(session, target, &ideas)?;
     let ids: Vec<String> = created.into_iter().map(|(_, id)| id).collect();
     Ok(json!({
         "createdCount": ids.len(),
         "topicIds": ids,
+        "modelUsed": model_used,
+        "provider": provider_meta,
     }))
 }
 
-/// 8. `ai.todo`：AI 生成待办清单（新建子主题并写入 `org.xmind.ui.task` 待办扩展，可撤销）。
+/// 8. `ai.todo`：AI 生成待办清单（接入开放 AI 适配层，可撤销）。
 pub(super) fn ai_todo(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let target = required_topic(session, args, "topic")?;
     let prompt = text(args, "prompt").unwrap_or("");
     let count = index(args, "count").unwrap_or(3).clamp(1, 10);
@@ -533,16 +631,32 @@ pub(super) fn ai_todo(session: &mut Session, args: &Args) -> Result<Value, Comma
     } else {
         prompt.trim()
     };
-    let todos = split_prompt_items(
-        seed,
-        &[
-            "明确交付标准",
-            "确认负责人与截止时间",
-            "完成首轮评审",
-            "归档结果",
-        ],
-        count,
-    );
+    let (todos, model_used, provider_meta) = if let Some(cfg) =
+        crate::ai_provider::AiProviderConfig::from_session(session)
+    {
+        let sys = format!("为主题「{base}」生成 {count} 条具体待办项，仅返回 JSON 字符串数组。");
+        let (items, meta) = crate::ai_provider::generate_items(&cfg, "ai.todo", &sys, seed, count)?;
+        (
+            items,
+            true,
+            Some(json!({ "protocol": meta.protocol, "model": meta.model, "usage": meta.usage })),
+        )
+    } else {
+        (
+            split_prompt_items(
+                seed,
+                &[
+                    "明确交付标准",
+                    "确认负责人与截止时间",
+                    "完成首轮评审",
+                    "归档结果",
+                ],
+                count,
+            ),
+            false,
+            None,
+        )
+    };
     let created = attach_children(session, target, &todos)?;
     let mut ids = Vec::with_capacity(created.len());
     for (key, id) in created {
@@ -557,11 +671,14 @@ pub(super) fn ai_todo(session: &mut Session, args: &Args) -> Result<Value, Comma
     Ok(json!({
         "createdCount": ids.len(),
         "todoIds": ids,
+        "modelUsed": model_used,
+        "provider": provider_meta,
     }))
 }
 
-/// 9. `ai.explain`：为主题生成解释（写入主题笔记或子主题，可撤销）。
+/// 9. `ai.explain`：为主题生成解释（接入开放 AI 适配层，写入笔记或子主题，可撤销）。
 pub(super) fn ai_explain(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let target = required_topic(session, args, "topic")?;
     let style = text(args, "style").unwrap_or("concise");
     if !["concise", "detailed", "eli5"].contains(&style) {
@@ -580,12 +697,25 @@ pub(super) fn ai_explain(session: &mut Session, args: &Args) -> Result<Value, Co
         .topic(target)
         .map(|t| t.title_str().to_string())
         .unwrap_or_default();
-    let explanation = match style {
-        "detailed" => {
-            format!("「{title}」详细解释：涵盖核心定义、典型应用场景、关键约束与验证方法。")
-        }
-        "eli5" => format!("「{title}」通俗解释：用最直观的方式理解该概念的作用与日常类比。"),
-        _ => format!("「{title}」要点解释：概述核心含义与在当前导图中的作用。"),
+    let (explanation, model_used, provider_meta) = if let Some(cfg) =
+        crate::ai_provider::AiProviderConfig::from_session(session)
+    {
+        let sys = format!("请按 {style} 风格解释该思维导图主题，输出简洁准确的中文说明。");
+        let (text_out, meta) = crate::ai_provider::generate_text(&cfg, "ai.explain", &sys, &title)?;
+        (
+            text_out,
+            true,
+            Some(json!({ "protocol": meta.protocol, "model": meta.model, "usage": meta.usage })),
+        )
+    } else {
+        let fallback = match style {
+            "detailed" => {
+                format!("「{title}」详细解释：涵盖核心定义、典型应用场景、关键约束与验证方法。")
+            }
+            "eli5" => format!("「{title}」通俗解释：用最直观的方式理解该概念的作用与日常类比。"),
+            _ => format!("「{title}」要点解释：概述核心含义与在当前导图中的作用。"),
+        };
+        (fallback, false, None)
     };
 
     if destination == "child" {
@@ -596,6 +726,8 @@ pub(super) fn ai_explain(session: &mut Session, args: &Args) -> Result<Value, Co
             "style": style,
             "explanation": explanation,
             "topicId": child_id,
+            "modelUsed": model_used,
+            "provider": provider_meta,
         }));
     }
 
@@ -609,14 +741,17 @@ pub(super) fn ai_explain(session: &mut Session, args: &Args) -> Result<Value, Co
         "destination": "note",
         "style": style,
         "explanation": explanation,
+        "modelUsed": model_used,
+        "provider": provider_meta,
     }))
 }
 
-/// 10. `ai.generateContent`：使用 AI 生成结构化内容（子主题或笔记，可撤销）。
+/// 10. `ai.generateContent`：使用 AI 生成结构化内容（接入开放 AI 适配层，可撤销）。
 pub(super) fn ai_generate_content(
     session: &mut Session,
     args: &Args,
 ) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let target = required_topic(session, args, "topic")?;
     let prompt = text(args, "prompt")
         .map(str::trim)
@@ -630,7 +765,25 @@ pub(super) fn ai_generate_content(
     }
 
     if mode == "note" {
-        let content = format!("AI 生成内容：{prompt}");
+        let (content, model_used, provider_meta) = if let Some(cfg) =
+            crate::ai_provider::AiProviderConfig::from_session(session)
+        {
+            let (text_out, meta) = crate::ai_provider::generate_text(
+                &cfg,
+                "ai.generateContent",
+                "请为该思维导图主题生成结构化笔记正文。",
+                prompt,
+            )?;
+            (
+                text_out,
+                true,
+                Some(
+                    json!({ "protocol": meta.protocol, "model": meta.model, "usage": meta.usage }),
+                ),
+            )
+        } else {
+            (format!("AI 生成内容：{prompt}"), false, None)
+        };
         set_field(
             session,
             Owner::Topic(target),
@@ -640,16 +793,37 @@ pub(super) fn ai_generate_content(
         return Ok(json!({
             "mode": "note",
             "content": content,
+            "modelUsed": model_used,
+            "provider": provider_meta,
         }));
     }
 
     let count = index(args, "count").unwrap_or(3).clamp(1, 10);
-    let items = split_prompt_items(prompt, &["背景与目标", "核心方案", "落地清单"], count);
+    let (items, model_used, provider_meta) = if let Some(cfg) =
+        crate::ai_provider::AiProviderConfig::from_session(session)
+    {
+        let sys = format!("请根据提示生成 {count} 个子主题标题，仅返回 JSON 字符串数组。");
+        let (gen_items, meta) =
+            crate::ai_provider::generate_items(&cfg, "ai.generateContent", &sys, prompt, count)?;
+        (
+            gen_items,
+            true,
+            Some(json!({ "protocol": meta.protocol, "model": meta.model, "usage": meta.usage })),
+        )
+    } else {
+        (
+            split_prompt_items(prompt, &["背景与目标", "核心方案", "落地清单"], count),
+            false,
+            None,
+        )
+    };
     let created = attach_children(session, target, &items)?;
     let ids: Vec<String> = created.into_iter().map(|(_, id)| id).collect();
     Ok(json!({
         "mode": "children",
         "createdCount": ids.len(),
         "topicIds": ids,
+        "modelUsed": model_used,
+        "provider": provider_meta,
     }))
 }

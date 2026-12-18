@@ -112,5 +112,22 @@
 - **验证证据**：
   - 集成测试：`pitch_video_mp4_writes_real_iso_bmff_video_container_not_json` 验证 `.mp4` 具有合法 `ftyp`/`mdat`/`moov`/`vide`/`jpeg` 容器头与 JPEG 帧，并用本机 `ffprobe` 独立验证视频流可解码、分辨率 1280×720 与精确时长；`audio_note_embeds_real_wav_computes_duration_and_exports_via_save_audio` 验证真实 WAV 1500ms 时长解析、删源重开后 `export.saveAudio` 逐字节还原。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`a5bba4bd`
 - **残余未完成部分**：麦克风实时采集录音与音频硬件回放（`audio.play`）待后续接入纯 Rust 跨平台音频采集/播放驱动（如 cpal）。
+
+### 9. 开放 AI 适配层（`ai.provider`）及 #486 `ai.illustration`、#490 `ai.removeImageBackground`
+- **改前问题**：
+  - 导图内部所有 `ai.*` 命令均无法接入用户自选的本地模型、云端模型、自定义 API 或本地进程 Agent；讨论模式不阻止写入；`ai.createWithAI` 对无效链接仍生成固定模板分支；
+  - `ai.illustration` 仅写入虚构的 `xmind://ai-generated/...` 地址，包内无真实 PNG；
+  - `ai.removeImageBackground` 仅置布尔标志 `backgroundRemoved: true`，未对图片像素做任何透明通道处理。
+- **改后实现**：
+  - 新增纯 Rust 零额外依赖的 `crates/session/src/ai_provider.rs` 与 `ai.provider` 命令（登记入 `ENGINE_ONLY` 供 MCP/CLI 自动发现），支持 4 种开放协议：`openai-compat`（任意 OpenAI 兼容本地/云端网关，文本+图像）、`ollama`（原生本地离线接口）、`anthropic`（Messages 协议）、`command`（本地可执行程序 JSON stdin/stdout，绝不拼 shell，带超时终止）；密钥仅通过 `apiKeyEnv` 环境变量名引用，拒绝明文密钥。
+  - 所有 AI 写操作命令统一接入讨论模式硬保护（`ai.agent.discussion` 开启时禁止修改文档）；`ai.createWithAI` 严格校验 `link`/`youtube` 链接与本地 `file` 路径；配置 `ai.provider` 后全部生成命令 100% 走真实自选模型调用，服务失败/不可达直接报错绝不降级伪造。
+  - `crates/export/src/bg_remove.rs` 实现纯 Rust 像素级背景移除（外边界颜色估计 + BFS 连通域背景分割保护前景内部区域 + 1px Alpha 羽化 + 真实 RGBA PNG 编码）与图像真实性解码校验 `decode_image_info`。
+  - `#486 ai.illustration` 调用自选图像模型（或离线标注 `unconfigured` 的真实 PNG），严格解码校验像素与尺寸后打包入 `.xmind`（`xap:resources/...`）；`#490 ai.removeImageBackground` 真实处理包内图片像素生成透明 RGBA PNG 并打包入包，撤销恢复原图。
+- **验证证据**：
+  - 单测：`crates/export/src/bg_remove.rs` 像素级去背单测通过；
+  - 集成测试：`open_ai_provider_real_http_text_image_bg_removal_and_failure_guards` 起真实回环 HTTP 服务端（文本 + 图像）与真实本地进程适配器双端到端验证，核验真实 PNG 入包与重开导出、去背后四角 `alpha == 0` 且前景中心 `alpha == 255`、撤销恢复原图、讨论模式拦截、无效链接拒绝、服务关闭明确失败不生成假分支、拒绝明文 `apiKey`。
+  - 全量门禁：`cargo xtask parity` 同步清单与 `cargo xtask gate` 全部通过。
+- **残余未完成部分**：桌面端 AI 模型配置面板 UI 与流式 token 逐字渲染待桌面端界面迭代补齐。
 

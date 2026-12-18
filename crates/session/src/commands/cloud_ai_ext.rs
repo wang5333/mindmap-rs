@@ -32,6 +32,20 @@ pub(super) fn save_ai_state(
     Ok(())
 }
 
+/// 当智能体处于讨论模式（`ai.agent.discussion` 开启）时，严格禁止一切 AI 写文档操作。
+pub(super) fn reject_if_discussion_mode(session: &Session) -> Result<(), CommandError> {
+    let discussion = load_ai_state(session)
+        .get("discussionMode")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if discussion {
+        return Err(CommandError::BadArgs(
+            "当前处于智能体讨论模式（仅对话），禁止修改导图内容".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn next_seq(state: &mut Map<String, Value>, key: &str) -> u64 {
     let cur = state.get(key).and_then(Value::as_u64).unwrap_or(0);
     let next = cur + 1;
@@ -631,6 +645,8 @@ pub(super) fn ai_agent(session: &mut Session, args: &Args) -> Result<Value, Comm
         .to_string();
 
     let mut reply = None;
+    let mut model_used = false;
+    let mut provider_meta: Option<Value> = None;
     if let Some(prompt) = text(args, "prompt")
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -641,17 +657,41 @@ pub(super) fn ai_agent(session: &mut Session, args: &Args) -> Result<Value, Comm
             .cloned()
             .unwrap_or_default();
         messages.push(json!({"role": "user", "content": prompt}));
-        let answer = format!(
-            "[{}|{}] 已读取当前导图（{} 个主题），收到提示：{}",
-            if discussion_only {
-                "讨论模式"
-            } else {
-                "读写模式"
-            },
-            depth,
-            session.doc().live_count(),
-            prompt
-        );
+        let answer = if let Some(cfg) = crate::ai_provider::AiProviderConfig::from_session(session)
+        {
+            let sys = format!(
+                "你是思维导图助手。当前模式：{}，推理深度：{}，当前导图共 {} 个主题。",
+                if discussion_only {
+                    "仅讨论（只读）"
+                } else {
+                    "读写协作"
+                },
+                depth,
+                session.doc().live_count()
+            );
+            let (text_out, meta) =
+                crate::ai_provider::generate_text(&cfg, "agent.chat", &sys, prompt)?;
+            model_used = true;
+            provider_meta = Some(json!({
+                "protocol": meta.protocol,
+                "model": meta.model,
+                "target": meta.endpoint_or_cmd,
+                "usage": meta.usage,
+            }));
+            text_out
+        } else {
+            format!(
+                "[{}|{}] 已读取当前导图（{} 个主题），收到提示：{}",
+                if discussion_only {
+                    "讨论模式"
+                } else {
+                    "读写模式"
+                },
+                depth,
+                session.doc().live_count(),
+                prompt
+            )
+        };
         messages.push(json!({"role": "assistant", "content": answer}));
         state.insert("messages".into(), json!(messages));
         reply = Some(answer);
@@ -664,6 +704,8 @@ pub(super) fn ai_agent(session: &mut Session, args: &Args) -> Result<Value, Comm
         "open": open,
         "discussionOnly": discussion_only,
         "depth": depth,
+        "modelUsed": model_used,
+        "provider": provider_meta,
         "reply": reply,
     }))
 }

@@ -6,7 +6,7 @@
 use mm_model::Op;
 use serde_json::{Map, Value, json};
 
-use super::cloud_ai_ext::{load_ai_state, save_ai_state};
+use super::cloud_ai_ext::{load_ai_state, reject_if_discussion_mode, save_ai_state};
 use super::fields::{Owner, object_field, set_field};
 use super::share_ext::is_valid_email;
 use super::{flag, index, required_topic, sheet, text, topic};
@@ -33,8 +33,9 @@ pub(super) fn save_account_state(
     Ok(())
 }
 
-/// 1. `ai.illustration`：为主题生成配图 / 生成图片（写入 `image` 字段，可撤销）。
+/// 1. `ai.illustration`：为主题生成配图 / 图片（接入自选开放图像模型，验证像素并真实入包，可撤销）。
 pub(super) fn ai_illustration(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let target = required_topic(session, args, "topic")?;
     let style = text(args, "style").unwrap_or("flat");
     if !ILLUSTRATION_STYLES.contains(&style) {
@@ -58,14 +59,36 @@ pub(super) fn ai_illustration(session: &mut Session, args: &Args) -> Result<Valu
         );
     let width = index(args, "width").unwrap_or(240).clamp(32, 2048);
     let height = index(args, "height").unwrap_or(180).clamp(32, 2048);
-    let asset_id = session.fresh_id();
-    let src = format!("xmind://ai-generated/{style}/{asset_id}.png");
+    let require_provider = flag(args, "requireProvider") == Some(true);
+
+    let (img_bytes, model_used, provider_name, model_name, usage) =
+        if let Some(cfg) = crate::ai_provider::AiProviderConfig::from_session(session) {
+            let (bytes, meta) =
+                crate::ai_provider::generate_image(&cfg, &prompt, style, width, height)?;
+            (bytes, true, meta.protocol, Some(meta.model), meta.usage)
+        } else if require_provider {
+            return Err(CommandError::BadArgs(
+            "尚未配置自选图像模型；请先调用 ai.provider 配置 openai-compat 或 command 图像适配器"
+                .into(),
+        ));
+        } else {
+            let png = crate::ai_provider::render_offline_card_png(style, &prompt, width, height)?;
+            (png, false, "unconfigured".to_string(), None, Value::Null)
+        };
+
+    // 严格解码验证真实像素、格式与宽高，绝不写入损坏或虚构图像地址
+    let info = mm_export::decode_image_info(&img_bytes).map_err(CommandError::BadArgs)?;
+    let hint_name = format!("ai_{style}.{}", info.format);
+    let byte_len = img_bytes.len();
+    let (entry_path, src) = session.stage_resource(img_bytes, Some(&hint_name));
 
     let image_val = json!({
         "src": src,
-        "width": width,
-        "height": height,
+        "width": info.width,
+        "height": info.height,
         "aiGenerated": true,
+        "modelUsed": model_used,
+        "provider": provider_name,
         "style": style,
         "prompt": prompt,
     });
@@ -73,10 +96,18 @@ pub(super) fn ai_illustration(session: &mut Session, args: &Args) -> Result<Valu
 
     Ok(json!({
         "src": src,
+        "entry": entry_path,
+        "embedded": true,
+        "bytes": byte_len,
+        "format": info.format,
+        "modelUsed": model_used,
+        "provider": provider_name,
+        "model": model_name,
+        "usage": usage,
         "style": style,
         "prompt": prompt,
-        "width": width,
-        "height": height,
+        "width": info.width,
+        "height": info.height,
     }))
 }
 
@@ -230,11 +261,12 @@ pub(super) fn ai_reorganize(session: &mut Session, args: &Args) -> Result<Value,
     }))
 }
 
-/// 5. `ai.removeImageBackground`：移除主题图片背景（拒绝无图或公式渲染图，可撤销）。
+/// 5. `ai.removeImageBackground`：真实像素级移除主题图片背景并打包为透明 RGBA PNG（可撤销）。
 pub(super) fn ai_remove_image_background(
     session: &mut Session,
     args: &Args,
 ) -> Result<Value, CommandError> {
+    reject_if_discussion_mode(session)?;
     let target = required_topic(session, args, "topic")?;
     let mut img = object_field(session, Owner::Topic(target), "image")?
         .ok_or_else(|| CommandError::BadArgs("该主题没有可处理的图片".into()))?;
@@ -247,6 +279,34 @@ pub(super) fn ai_remove_image_background(
             "不支持对数学公式渲染图移除背景".into(),
         ));
     }
+
+    let src_url = img
+        .get("src")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CommandError::BadArgs("图片缺少 src 地址".into()))?
+        .to_string();
+    let entry_name = src_url
+        .strip_prefix("xap:")
+        .filter(|s| s.starts_with("resources/"))
+        .ok_or_else(|| {
+            CommandError::BadArgs(format!(
+                "图片 {src_url} 不是包内真实资源，无法执行像素级去背；请先通过 insert.localImage 嵌入图片"
+            ))
+        })?;
+    let raw_bytes = session
+        .package()
+        .entry_bytes(entry_name)?
+        .ok_or_else(|| CommandError::BadArgs(format!("包内找不到图片资源：{entry_name}")))?;
+
+    let tolerance = index(args, "tolerance").unwrap_or(36).clamp(8, 120) as u8;
+    let (png_bytes, width, height, transparent_pixels) =
+        mm_export::remove_image_background(&raw_bytes, tolerance).map_err(CommandError::BadArgs)?;
+    let out_len = png_bytes.len();
+    let (new_entry, new_src) = session.stage_resource(png_bytes, Some("nobg.png"));
+
+    img.insert("src".into(), json!(new_src));
+    img.insert("width".into(), json!(width));
+    img.insert("height".into(), json!(height));
     img.insert("backgroundRemoved".into(), json!(true));
     set_field(
         session,
@@ -256,6 +316,13 @@ pub(super) fn ai_remove_image_background(
     )?;
     Ok(json!({
         "backgroundRemoved": true,
+        "src": new_src,
+        "entry": new_entry,
+        "width": width,
+        "height": height,
+        "bytes": out_len,
+        "transparentPixels": transparent_pixels,
+        "hasTransparency": transparent_pixels > 0,
     }))
 }
 

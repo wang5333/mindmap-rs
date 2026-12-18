@@ -120,6 +120,11 @@ const ENGINE_ONLY: &[(&str, &str, &str)] = &[
     ("doc.outline", "读取大纲", "Read outline"),
     ("doc.search", "按文字查找主题", "Search topics"),
     ("topic.get", "读取主题详情", "Get topic"),
+    (
+        "ai.provider",
+        "配置开放 AI 模型提供方",
+        "Configure Open AI Provider",
+    ),
 ];
 
 /// 实现某个清单项的命令 ID。

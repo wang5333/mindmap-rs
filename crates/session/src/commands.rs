@@ -6459,8 +6459,42 @@ static REGISTRY: &[CommandSpec] = &[
         run: ai_ops_ext::ai_generate_content,
     },
     CommandSpec {
+        id: "ai.provider",
+        title: "配置开放 AI 模型提供方（本地 Ollama / 自定义 OpenAI 兼容 API / Anthropic / 本地进程，不绑定官方服务）",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "status（默认）/configure/clear"),
+            opt(
+                "protocol",
+                ParamKind::Text,
+                "协议：openai-compat/ollama/anthropic/command",
+            ),
+            opt("endpoint", ParamKind::Text, "HTTP/HTTPS 模型服务地址"),
+            opt("model", ParamKind::Text, "文本/对话模型名称"),
+            opt("imageEndpoint", ParamKind::Text, "可选图像生成接口地址"),
+            opt("imageModel", ParamKind::Text, "可选图像生成模型名称"),
+            opt(
+                "command",
+                ParamKind::Path,
+                "protocol=command 时的本地可执行程序路径",
+            ),
+            opt(
+                "args",
+                ParamKind::Json,
+                "protocol=command 时的参数字符串数组",
+            ),
+            opt(
+                "apiKeyEnv",
+                ParamKind::Text,
+                "读取密钥的环境变量名（绝不存明文密钥）",
+            ),
+            opt("timeoutMs", ParamKind::Index, "请求超时毫秒（500–300000）"),
+        ],
+        run: crate::ai_provider::command_ai_provider,
+    },
+    CommandSpec {
         id: "ai.illustration",
-        title: "为主题生成配图 / 图片（写入 image 字段，可撤销）",
+        title: "为主题生成配图 / 图片（调用自选图像模型或生成真实 PNG 入包，可撤销）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -6472,6 +6506,11 @@ static REGISTRY: &[CommandSpec] = &[
             opt("prompt", ParamKind::Text, "配图描述"),
             opt("width", ParamKind::Index, "宽度 32–2048"),
             opt("height", ParamKind::Index, "高度 32–2048"),
+            opt(
+                "requireProvider",
+                ParamKind::Bool,
+                "true 时必须已配置外部图像模型，未配置则明确报错",
+            ),
         ],
         run: ai_account_ext::ai_illustration,
     },
@@ -6514,9 +6553,12 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.removeImageBackground",
-        title: "移除主题图片背景（拒绝无图或公式渲染图，可撤销）",
+        title: "真实像素级移除主题图片背景并打包为透明 RGBA PNG（拒绝无图或公式渲染图，可撤销）",
         effect: Effect::Edit,
-        params: &[TOPIC],
+        params: &[
+            TOPIC,
+            opt("tolerance", ParamKind::Index, "背景色容差 8–120，默认 36"),
+        ],
         run: ai_account_ext::ai_remove_image_background,
     },
     CommandSpec {
