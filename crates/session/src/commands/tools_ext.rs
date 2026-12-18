@@ -7,7 +7,7 @@ use super::{
     flag, id_of, index, required_topic, sheet, text, topic, write_export,
 };
 use crate::{CommandError, Session};
-use mm_export::{RasterFormat, svg_with_images};
+use mm_export::{GanttTask, RasterFormat, render_gantt_svg, svg_to_raster, svg_with_images};
 use mm_layout::{EstimateMeasurer, Metrics, layout_sheet};
 use mm_model::{Op, TopicKey};
 use serde_json::{Map, Value, json};
@@ -423,75 +423,21 @@ pub(super) fn gantt_export_image(
         },
     };
 
-    let root = session.doc().sheets()[sheet_idx].root;
-    let mut tasks = Vec::new();
-    for key in session.doc().walk(root) {
-        let Some(node) = session.doc().topic(key) else {
-            continue;
-        };
-        let task_ext = node
-            .extra
-            .get("extensions")
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter().find(|e| {
-                    e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task")
-                })
-            });
-        if let Some(ext) = task_ext {
-            let progress = ext
-                .pointer("/content/progress")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            tasks.push((node.title_str().to_string(), progress));
-        }
-    }
+    let sheet_obj = &session.doc().sheets()[sheet_idx];
+    let sheet_title = sheet_obj.title.as_deref().unwrap_or("画布");
+    let tasks = collect_gantt_tasks(session, sheet_idx);
+    let (svg, svg_w, svg_h) = render_gantt_svg(sheet_title, &tasks);
 
     let (width, height, bytes_len) = if fmt == "svg" {
-        let h = (80 + tasks.len() * 36).max(160) as u32;
-        let w = 720u32;
-        let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="#ffffff"/><text x="20" y="34" font-size="18" fill="#111827">Gantt Schedule ({} tasks)</text>"##,
-            tasks.len()
-        );
-        for (i, (title, prog)) in tasks.iter().enumerate() {
-            let y = 60 + i * 36;
-            let bar_w = (260.0 * prog.clamp(0.0, 1.0)).round() as u32;
-            let safe = xml_escape(title);
-            svg.push_str(&format!(
-                r##"<text x="20" y="{}" font-size="13" fill="#374151">{safe}</text><rect x="260" y="{}" width="260" height="18" rx="4" fill="#e5e7eb"/><rect x="260" y="{}" width="{bar_w}" height="18" rx="4" fill="#2563eb"/>"##,
-                y + 13,
-                y,
-                y
-            ));
-        }
-        svg.push_str("</svg>");
         write_export(path, svg.as_bytes(), overwrite)?;
-        (w, h, svg.len())
+        (svg_w, svg_h, svg.len())
     } else {
-        let layout = layout_sheet(
-            session.doc(),
-            sheet_idx,
-            &EstimateMeasurer,
-            &Metrics::default(),
-        )
-        .ok_or_else(|| CommandError::Internal("画布无法排版".into()))?;
         let rf = if fmt == "png" {
             RasterFormat::Png
         } else {
             RasterFormat::Jpeg
         };
-        let image =
-            |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
-        let (bytes, w, h, _) = mm_export::rasterize(
-            &session.view().raster,
-            None,
-            rf,
-            session.doc(),
-            &layout,
-            &image,
-        )
-        .map_err(CommandError::BadArgs)?;
+        let (bytes, w, h) = svg_to_raster(&svg, rf).map_err(CommandError::BadArgs)?;
         write_export(path, &bytes, overwrite)?;
         (w, h, bytes.len())
     };
@@ -505,6 +451,100 @@ pub(super) fn gantt_export_image(
         "height": height,
         "bytes": bytes_len,
     }))
+}
+
+pub(super) fn collect_gantt_tasks(session: &Session, sheet_idx: usize) -> Vec<GanttTask> {
+    let doc = session.doc();
+    let root = doc.sheets()[sheet_idx].root;
+    let mut tasks = Vec::new();
+    let mut stack = vec![(root, 0usize)];
+    while let Some((key, depth)) = stack.pop() {
+        let Some(node) = doc.topic(key) else {
+            continue;
+        };
+        for &child in node.children().iter().rev() {
+            stack.push((child, depth + 1));
+        }
+        let task_ext = node
+            .extra
+            .get("extensions")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find(|e| {
+                    e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task")
+                })
+            });
+        let Some(ext) = task_ext else {
+            continue;
+        };
+        let content = ext.get("content");
+        let start_ms = content
+            .and_then(|c| c.get("start").or_else(|| c.get("startDate")))
+            .and_then(Value::as_i64);
+        let due_ms = content
+            .and_then(|c| c.get("due").or_else(|| c.get("dueDate")))
+            .and_then(Value::as_i64);
+        let duration_ms = content
+            .and_then(|c| c.get("duration"))
+            .and_then(Value::as_i64);
+        let progress = content
+            .and_then(|c| c.get("progress"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let status = content
+            .and_then(|c| c.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("todo")
+            .to_string();
+        let summary = content
+            .and_then(|c| c.get("summary"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let assignees = content
+            .and_then(|c| c.get("assignees"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| {
+                        v.as_str()
+                            .or_else(|| v.get("name").and_then(Value::as_str))
+                            .map(str::to_string)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let dependencies = content
+            .and_then(|c| c.get("dependencies"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|d| {
+                        let id = d.get("id").and_then(Value::as_str)?.to_string();
+                        let ty = d
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("FS")
+                            .to_string();
+                        Some((id, ty))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        tasks.push(GanttTask {
+            id: node.id.clone(),
+            title: node.title_str().to_string(),
+            depth,
+            start_ms,
+            due_ms,
+            duration_ms,
+            progress,
+            status,
+            summary,
+            assignees,
+            dependencies,
+        });
+    }
+    tasks
 }
 
 // ---- 8. tools.mapShot ----
@@ -874,11 +914,4 @@ fn collect_pitch_slides(session: &Session, sheet_idx: usize) -> Vec<Value> {
         }
     }
     slides
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }

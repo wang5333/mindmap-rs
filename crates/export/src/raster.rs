@@ -226,9 +226,9 @@ pub fn rasterize(
     Ok((bytes, w, h, skipped))
 }
 
-/// 把一段独立的 SVG 栅格化为 JPEG 字节（PDF 的大纲、演说文字页用）。
-/// 返回 (jpeg, 宽, 高)。
-pub(crate) fn svg_to_jpeg(svg: &str) -> Result<(Vec<u8>, u32, u32), String> {
+/// 把一段独立的 SVG 栅格化为 PNG 或 JPEG 字节。
+/// 返回 `(图像字节, 宽, 高)`。
+pub fn svg_to_raster(svg: &str, format: RasterFormat) -> Result<(Vec<u8>, u32, u32), String> {
     let fonts = FONT_DB.get_or_init(usvg::FontdbResolver::system);
     let resolvers = usvg::Resolvers {
         font: fonts,
@@ -241,13 +241,22 @@ pub(crate) fn svg_to_jpeg(svg: &str) -> Result<(Vec<u8>, u32, u32), String> {
     let h = size.height().ceil().max(1.0) as u32;
     let mut pixmap =
         tiny_skia::Pixmap::new(w, h).ok_or_else(|| format!("画布创建失败: {w}x{h}"))?;
+    if format == RasterFormat::Jpeg {
+        pixmap.fill(tiny_skia::Color::WHITE);
+    }
     resvg::render(
         &tree,
         tiny_skia::Transform::identity(),
         &mut pixmap.as_mut(),
     );
-    let bytes = RasterFormat::Jpeg.encode(&pixmap)?;
+    let bytes = format.encode(&pixmap)?;
     Ok((bytes, w, h))
+}
+
+/// 把一段独立的 SVG 栅格化为 JPEG 字节（PDF 的大纲、演说文字页用）。
+/// 返回 (jpeg, 宽, 高)。
+pub(crate) fn svg_to_jpeg(svg: &str) -> Result<(Vec<u8>, u32, u32), String> {
+    svg_to_raster(svg, RasterFormat::Jpeg)
 }
 
 fn fit_ratio(width: f32, height: f32, aspect: &str) -> Result<(f32, f32), String> {

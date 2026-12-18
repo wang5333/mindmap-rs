@@ -4,8 +4,10 @@
 //! SVG 同时是画面的参照实现：将来 GPU 画布画出来的位置应该和这里一致，
 //! 因为两者读的是同一份布局结果。
 
+mod gantt;
 mod raster;
-pub use raster::{RasterFormat, RasterOptions, rasterize};
+pub use gantt::{GanttTask, render_gantt_svg};
+pub use raster::{RasterFormat, RasterOptions, rasterize, svg_to_raster};
 mod markdown;
 mod office;
 mod opml;

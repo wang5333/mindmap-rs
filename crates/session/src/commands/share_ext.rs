@@ -6,7 +6,7 @@
 use super::print_ext::{PRINT_CONFIG_KEY, load_print_config, tiles_per_sheet};
 use super::{Args, flag, index, sheet, text, write_export};
 use crate::{CommandError, Session};
-use mm_export::{pdf_from_jpegs, text_image_page};
+use mm_export::pdf_from_jpegs;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -81,41 +81,11 @@ fn doc_slug(session: &Session) -> String {
 pub(super) fn print_gantt(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let sheet_idx = sheet(session, args)?;
     let cfg = load_print_config(session);
-    let doc = session.doc();
-    let page = &doc.sheets()[sheet_idx];
-    let title = format!("甘特图 - {}", page.title.as_deref().unwrap_or("画布"));
-
-    let mut lines: Vec<(usize, String)> = Vec::new();
-    for key in doc.walk(page.root) {
-        let Some(t) = doc.topic(key) else {
-            continue;
-        };
-        let task_ext = t
-            .extra
-            .get("extensions")
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter().find(|e| {
-                    e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task")
-                })
-            });
-        if let Some(ext) = task_ext {
-            let status = ext
-                .pointer("/content/status")
-                .and_then(Value::as_str)
-                .unwrap_or("todo");
-            let progress = ext
-                .pointer("/content/progress")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            let pct = (progress * 100.0).round();
-            lines.push((0, format!("{} [{} {}%]", t.title_str(), status, pct)));
-        }
-    }
-    let task_count = lines.len();
-    if lines.is_empty() {
-        lines.push((0, "(当前画布暂无任务)".into()));
-    }
+    let page = &session.doc().sheets()[sheet_idx];
+    let title = page.title.as_deref().unwrap_or("画布").to_string();
+    let tasks = super::tools_ext::collect_gantt_tasks(session, sheet_idx);
+    let task_count = tasks.len();
+    let (svg, _, _) = mm_export::render_gantt_svg(&title, &tasks);
 
     let overwrite = flag(args, "overwrite") == Some(true);
     let written = if let Some(path_str) = text(args, "path") {
@@ -129,7 +99,13 @@ pub(super) fn print_gantt(session: &mut Session, args: &Args) -> Result<Value, C
                 "打印甘特图输出文件须以 .pdf 结尾".into(),
             ));
         }
-        let img = text_image_page(&title, &lines).map_err(CommandError::BadArgs)?;
+        let (jpeg, width, height) = mm_export::svg_to_raster(&svg, mm_export::RasterFormat::Jpeg)
+            .map_err(CommandError::BadArgs)?;
+        let img = mm_export::PdfImagePage {
+            jpeg,
+            width,
+            height,
+        };
         let bytes = pdf_from_jpegs(&[img])
             .ok_or_else(|| CommandError::BadArgs("无法生成打印页面".into()))?;
         write_export(path, &bytes, overwrite)?;

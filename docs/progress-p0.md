@@ -59,5 +59,17 @@
   - 密码学单测：`crates/format-xmind/src/crypto.rs` 中 `fips_197_aes_128_and_256_vectors` 与 `rfc_4231_hmac_sha512_and_entry_roundtrip` 通过。
   - 集成测试：`crates/session/tests/it/file_ops.rs` 新增 `encrypted_package_hides_plaintext_and_encrypts_attachments_until_unlocked`——验证设密保存后普通 `Session::open` 只读且 `doc.outline` 失败；直接读 ZIP 内 `content.json` 和附件均无明文；`manifest.json` 包含原版规范字段；错误口令拒绝、正确口令完整解密正文和附件；移除密码重存后恢复明文且附件无损。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`6a42abc8`
 - **残余未完成部分**：旧版 XML 一代 PKCS12 密钥派生分支（原版旧格式）与真机 Xmind 27.01 双向打开加密样本互测待真机验证。
+
+### 5. #463 `gantt.exportImage`（连带升级 #93 `print.gantt`）— 真实日期时间轴甘特图渲染与 SVG/PNG/JPEG 导出
+- **改前问题**：`gantt.exportImage` 导出 PNG 和 JPEG 时直接调用普通导图栅格化（字节完全等于普通导图）；SVG 也仅画固定进度条，没有真实起止日期、时间轴刻度、汇总条与依赖连线。
+- **改后实现**：
+  - `crates/export/src/gantt.rs` 实现完整甘特图时间轴渲染器 `render_gantt_svg`：读取每个任务的真实 `start`/`due`/`duration`、`progress`、`status`、`summary`、`assignees`、`dependencies`（FS/SS/FF/SF），通过精确民用日历算法生成日期刻度与网格，绘制左侧任务表列、按日期坐标映射的任务条与进度条、汇总任务横梁以及任务依赖折线箭头。
+  - `crates/export/src/raster.rs` 新增公开 `svg_to_raster`（支持 PNG 与白底 JPEG 栅格化）。
+  - `gantt.exportImage` 统一先生成真实甘特时间轴 SVG，再按格式输出 SVG 或经 `svg_to_raster` 栅格化为真正的甘特图 PNG/JPEG；`print.gantt` 亦复用同一时间轴甘特图渲染器生成 PDF。
+- **验证证据**：
+  - 集成测试：`crates/session/tests/it/tools_ext.rs` 新增 `gantt_export_image_renders_real_timeline_distinct_from_mindmap`——验证真实日期刻度（`05-01`、`05/01-05/04`）、进度（`50%`）、依赖连线与汇总角标；验证导出的甘特图 PNG 和 JPEG 均合法可解码、尺寸与返回值一致，且逐字节不等于同文档普通导图的 PNG 和 JPEG。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：甘特图多页自动切片打印（与 `print.split` 联动分页）待后续补齐。
 
