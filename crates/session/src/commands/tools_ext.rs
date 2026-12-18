@@ -11,6 +11,7 @@ use mm_export::{GanttTask, RasterFormat, render_gantt_svg, svg_to_raster, svg_wi
 use mm_layout::{EstimateMeasurer, Metrics, layout_sheet};
 use mm_model::{Op, TopicKey};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::Path;
 
 const PRESENTER_VIEW_KEY: &str = "pitchPresenterView";
@@ -642,8 +643,10 @@ pub(super) fn merge_files(session: &mut Session, args: &Args) -> Result<Value, C
         source_docs.push((p.to_string(), opened));
     }
 
-    let mut added_sheets = Vec::new();
+    let mut added_sheets: Vec<(String, String, String)> = Vec::new();
     let mut added_topics = 0usize;
+    let mut migrated_resources = 0usize;
+    let mut migrated_relationships = 0usize;
 
     if mode == "sheets" {
         for (_, src) in &source_docs {
@@ -652,26 +655,108 @@ pub(super) fn merge_files(session: &mut Session, args: &Args) -> Result<Value, C
                 let new_sheet = session.new_sheet(sheet_title.clone())?;
                 let new_root = new_sheet.root;
                 let new_sheet_id = new_sheet.id.clone();
+                let new_root_id = session
+                    .doc()
+                    .topic(new_root)
+                    .map(|t| t.id.clone())
+                    .unwrap_or_default();
                 let insert_idx = session.doc().sheets().len();
                 session.apply(Op::InsertSheet {
                     index: insert_idx,
                     sheet: Box::new(new_sheet),
                 })?;
-                if let Some(src_root) = src.doc().topic(src_sheet.root) {
-                    session.apply(Op::SetTitle {
-                        topic: new_root,
-                        title: src_root.title.clone(),
-                    })?;
-                    added_topics +=
-                        1 + clone_subtree(session, src.doc(), src_sheet.root, new_root)?;
+
+                let mut id_map = HashMap::new();
+                if src.doc().topic(src_sheet.root).is_some() {
+                    let (topics, resources) = clone_subtree_rich(
+                        session,
+                        Some(src),
+                        src.doc(),
+                        src_sheet.root,
+                        new_root,
+                        &mut id_map,
+                    )?;
+                    added_topics += topics;
+                    migrated_resources += resources;
                 }
-                added_sheets.push(json!({ "id": new_sheet_id, "title": sheet_title }));
+
+                // 保留源画布的样式/主题等附加字段，并重映射关系线端点 ID
+                for (field_name, field_val) in &src_sheet.extra {
+                    if field_name == "relationships" {
+                        continue;
+                    }
+                    set_field(
+                        session,
+                        Owner::Sheet(insert_idx),
+                        field_name,
+                        Some(field_val.clone()),
+                    )?;
+                }
+                if let Some(rels) = src_sheet
+                    .extra
+                    .get("relationships")
+                    .and_then(Value::as_array)
+                {
+                    let mut remapped = Vec::new();
+                    for rel in rels {
+                        let Some(obj) = rel.as_object() else {
+                            continue;
+                        };
+                        let Some(e1) = obj.get("end1Id").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let Some(e2) = obj.get("end2Id").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let (Some(new_e1), Some(new_e2)) = (id_map.get(e1), id_map.get(e2)) else {
+                            continue;
+                        };
+                        let mut cloned_rel = obj.clone();
+                        cloned_rel.insert("id".into(), json!(session.fresh_id()));
+                        cloned_rel.insert("end1Id".into(), json!(new_e1));
+                        cloned_rel.insert("end2Id".into(), json!(new_e2));
+                        remapped.push(Value::Object(cloned_rel));
+                    }
+                    if !remapped.is_empty() {
+                        migrated_relationships += remapped.len();
+                        let endpoints: Vec<TopicKey> = remapped
+                            .iter()
+                            .flat_map(|rel| {
+                                [
+                                    rel.get("end1Id").and_then(Value::as_str),
+                                    rel.get("end2Id").and_then(Value::as_str),
+                                ]
+                            })
+                            .flatten()
+                            .filter_map(|tid| session.doc().find(tid))
+                            .collect();
+                        session.apply(Op::SetRelationshipList {
+                            sheet: insert_idx,
+                            value: Some(Value::Array(remapped)),
+                        })?;
+                        for ep in endpoints {
+                            if !session.doc().topic(ep).is_some_and(|t| t.pinned) {
+                                session.apply(Op::SetPinned {
+                                    topic: ep,
+                                    pinned: true,
+                                })?;
+                            }
+                        }
+                    }
+                }
+
+                added_sheets.push((new_sheet_id, sheet_title, new_root_id));
             }
         }
         if create_toc && !added_sheets.is_empty() {
             let toc_sheet = session.new_sheet("目录".into())?;
             let toc_root = toc_sheet.root;
             let toc_id = toc_sheet.id.clone();
+            let toc_root_id = session
+                .doc()
+                .topic(toc_root)
+                .map(|t| t.id.clone())
+                .unwrap_or_default();
             session.apply(Op::InsertSheet {
                 index: 0,
                 sheet: Box::new(toc_sheet),
@@ -680,20 +765,23 @@ pub(super) fn merge_files(session: &mut Session, args: &Args) -> Result<Value, C
                 topic: toc_root,
                 title: Some("合并目录".into()),
             })?;
-            for (idx, item) in added_sheets.iter().enumerate() {
-                let title = item
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or("画布")
-                    .to_string();
-                let (k, _) = session.new_topic(title)?;
+            for (idx, (_, title, target_root_id)) in added_sheets.iter().enumerate() {
+                let (k, _) = session.new_topic(title.clone())?;
                 session.apply(Op::Attach {
                     topic: k,
                     parent: toc_root,
                     index: idx,
                 })?;
+                if !target_root_id.is_empty() {
+                    set_field(
+                        session,
+                        Owner::Topic(k),
+                        "href",
+                        Some(json!(format!("xmind:#{target_root_id}"))),
+                    )?;
+                }
             }
-            added_sheets.insert(0, json!({ "id": toc_id, "title": "目录" }));
+            added_sheets.insert(0, (toc_id, "目录".into(), toc_root_id));
         }
     } else {
         let target_sheet = sheet(session, args)?;
@@ -716,7 +804,17 @@ pub(super) fn merge_files(session: &mut Session, args: &Args) -> Result<Value, C
                     index: insert_pos,
                 })?;
                 insert_pos += 1;
-                added_topics += 1 + clone_subtree(session, src.doc(), src_sheet.root, branch_key)?;
+                let mut id_map = HashMap::new();
+                let (topics, resources) = clone_subtree_rich(
+                    session,
+                    Some(src),
+                    src.doc(),
+                    src_sheet.root,
+                    branch_key,
+                    &mut id_map,
+                )?;
+                added_topics += topics;
+                migrated_resources += resources;
             }
         }
     }
@@ -726,35 +824,197 @@ pub(super) fn merge_files(session: &mut Session, args: &Args) -> Result<Value, C
         "mergedFiles": source_docs.len(),
         "addedSheets": added_sheets.len(),
         "addedTopics": added_topics,
+        "migratedResources": migrated_resources,
+        "migratedRelationships": migrated_relationships,
         "totalSheets": session.doc().sheets().len(),
     }))
 }
 
-fn clone_subtree(
+/// 迭代式（显式栈）完整克隆子树：保留标题、结构、折叠、样式、笔记、标签、标记、扩展、
+/// 迁移源包内 `xap:resources/...` 字节到目标包，并重映射子树内部 `xmind:#` 主题引用与任务依赖。
+fn clone_subtree_rich(
     session: &mut Session,
+    src_session: Option<&Session>,
     src_doc: &mm_model::Document,
-    src_parent: TopicKey,
-    dst_parent: TopicKey,
-) -> Result<usize, CommandError> {
-    let Some(parent_node) = src_doc.topic(src_parent) else {
-        return Ok(0);
-    };
-    let children: Vec<TopicKey> = parent_node.children().to_vec();
-    let mut count = 0usize;
-    for (idx, child_key) in children.into_iter().enumerate() {
-        let Some(child_node) = src_doc.topic(child_key) else {
+    src_root: TopicKey,
+    dst_root: TopicKey,
+    id_map: &mut HashMap<String, String>,
+) -> Result<(usize, usize), CommandError> {
+    let mut cloned_keys: Vec<TopicKey> = Vec::new();
+    let mut stack: Vec<(TopicKey, TopicKey)> = vec![(src_root, dst_root)];
+    let mut topics_count = 0usize;
+    let mut resource_map: HashMap<String, String> = HashMap::new();
+
+    while let Some((src_key, dst_key)) = stack.pop() {
+        let Some(src_node) = src_doc.topic(src_key) else {
             continue;
         };
-        let (new_key, _) = session.new_topic(child_node.title_str().to_string())?;
-        session.apply(Op::Attach {
-            topic: new_key,
-            parent: dst_parent,
-            index: idx,
+        let dst_id = session
+            .doc()
+            .topic(dst_key)
+            .map(|t| t.id.clone())
+            .unwrap_or_default();
+        id_map.insert(src_node.id.clone(), dst_id);
+        topics_count += 1;
+        cloned_keys.push(dst_key);
+
+        session.apply(Op::SetTitle {
+            topic: dst_key,
+            title: src_node.title.clone(),
         })?;
-        count += 1;
-        count += clone_subtree(session, src_doc, child_key, new_key)?;
+        if src_node.folded {
+            session.apply(Op::SetFolded {
+                topic: dst_key,
+                folded: true,
+            })?;
+        }
+        if src_node.structure.is_some() {
+            session.apply(Op::SetStructure {
+                topic: dst_key,
+                structure: src_node.structure.clone(),
+            })?;
+        }
+
+        // 复制所有附加字段，并把源包资源真实打包迁移进目标包（按源条目去重）
+        for (k, v) in &src_node.extra {
+            let mut cloned_val = v.clone();
+            if k == "style"
+                && let Some(style_obj) = cloned_val.as_object_mut()
+                && style_obj.get("id").is_some_and(Value::is_string)
+            {
+                style_obj.insert("id".into(), json!(session.fresh_id()));
+            }
+            if let Some(src_s) = src_session {
+                migrate_xap_resources(session, src_s, &mut cloned_val, &mut resource_map);
+            }
+            set_field(session, Owner::Topic(dst_key), k, Some(cloned_val))?;
+        }
+
+        let children: Vec<TopicKey> = src_node.children().to_vec();
+        let mut child_pairs = Vec::with_capacity(children.len());
+        for (idx, child_key) in children.into_iter().enumerate() {
+            let Some(child_node) = src_doc.topic(child_key) else {
+                continue;
+            };
+            let (new_child, _) = session.new_topic(child_node.title_str().to_string())?;
+            session.apply(Op::Attach {
+                topic: new_child,
+                parent: dst_key,
+                index: idx,
+            })?;
+            child_pairs.push((child_key, new_child));
+        }
+        for pair in child_pairs.into_iter().rev() {
+            stack.push(pair);
+        }
     }
-    Ok(count)
+
+    // 重映射子树内部主题链接和任务依赖 ID
+    for dst_key in cloned_keys {
+        let href = session
+            .doc()
+            .topic(dst_key)
+            .and_then(|t| t.extra.get("href"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Some(h) = href
+            && let Some(old_id) = h.strip_prefix("xmind:#")
+            && let Some(new_id) = id_map.get(old_id)
+        {
+            set_field(
+                session,
+                Owner::Topic(dst_key),
+                "href",
+                Some(json!(format!("xmind:#{new_id}"))),
+            )?;
+        }
+        let exts = session
+            .doc()
+            .topic(dst_key)
+            .and_then(|t| t.extra.get("extensions"))
+            .and_then(Value::as_array)
+            .cloned();
+        if let Some(mut arr) = exts {
+            let mut changed = false;
+            for ext in &mut arr {
+                if ext.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task")
+                    && let Some(deps) = ext
+                        .pointer_mut("/content/dependencies")
+                        .and_then(Value::as_array_mut)
+                {
+                    for dep in deps {
+                        let new_dep_id = dep
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .and_then(|old| id_map.get(old))
+                            .cloned();
+                        if let Some(new) = new_dep_id
+                            && let Some(obj) = dep.as_object_mut()
+                        {
+                            obj.insert("id".into(), json!(new));
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                set_field(
+                    session,
+                    Owner::Topic(dst_key),
+                    "extensions",
+                    Some(Value::Array(arr)),
+                )?;
+            }
+        }
+    }
+
+    Ok((topics_count, resource_map.len()))
+}
+
+fn migrate_xap_resources(
+    session: &mut Session,
+    src_session: &Session,
+    value: &mut Value,
+    resource_map: &mut HashMap<String, String>,
+) {
+    fn walk_value(
+        session: &mut Session,
+        src_session: &Session,
+        v: &mut Value,
+        resource_map: &mut HashMap<String, String>,
+    ) {
+        match v {
+            Value::String(s) => {
+                if let Some(entry_name) = s.strip_prefix("xap:resources/")
+                    && !entry_name.is_empty()
+                    && !entry_name.contains(['/', '\\'])
+                {
+                    if let Some(existing) = resource_map.get(entry_name) {
+                        *s = existing.clone();
+                        return;
+                    }
+                    let full_entry = format!("resources/{entry_name}");
+                    if let Ok(Some(bytes)) = src_session.package().entry_bytes(&full_entry) {
+                        let (_, new_uri) = session.stage_resource(bytes, Some(entry_name));
+                        resource_map.insert(entry_name.to_string(), new_uri.clone());
+                        *s = new_uri;
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk_value(session, src_session, item, resource_map);
+                }
+            }
+            Value::Object(map) => {
+                for (_, val) in map.iter_mut() {
+                    walk_value(session, src_session, val, resource_map);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk_value(session, src_session, value, resource_map);
 }
 
 // ---- 10. tools.dataMasking ----
@@ -767,6 +1027,8 @@ pub(super) fn data_masking(session: &mut Session, args: &Args) -> Result<Value, 
         )));
     }
     let in_place = flag(args, "inPlace").unwrap_or(false);
+    let output_path = text(args, "path").map(str::trim).filter(|s| !s.is_empty());
+    let overwrite = flag(args, "overwrite") == Some(true);
     let target_topic = topic(session, args, "topic")?;
     let sheet_idx = match target_topic {
         Some(k) => session
@@ -776,6 +1038,116 @@ pub(super) fn data_masking(session: &mut Session, args: &Args) -> Result<Value, 
         None => sheet(session, args)?,
     };
 
+    // 模式 A：输出为完全独立的脱敏 .xmind 文件（不含原明文画布、不含原敏感附件字节）
+    if let Some(out_path_str) = output_path {
+        let mut isolated = Session::blank();
+        let src_sheet = session.doc().sheets()[sheet_idx].clone();
+        let isolated_root = isolated.doc().sheets()[0].root;
+        let masked_sheet_title = mask_text(src_sheet.title.as_deref().unwrap_or("画布"), level);
+        let mut id_map = HashMap::new();
+        let src_doc = session.doc().clone();
+        isolated.run_in_txn(|iso| {
+            iso.apply(Op::SetSheetTitle {
+                sheet: 0,
+                title: Some(format!("{masked_sheet_title}（脱敏）")),
+            })?;
+            let _ = clone_subtree_rich(
+                iso,
+                None,
+                &src_doc,
+                src_sheet.root,
+                isolated_root,
+                &mut id_map,
+            )?;
+            // 保留无敏感性的画布样式并脱敏关系线标题
+            for (k, v) in &src_sheet.extra {
+                if k == "relationships" {
+                    if let Some(rels) = v.as_array() {
+                        let mut remapped = Vec::new();
+                        for rel in rels {
+                            let Some(obj) = rel.as_object() else {
+                                continue;
+                            };
+                            let (Some(e1), Some(e2)) = (
+                                obj.get("end1Id")
+                                    .and_then(Value::as_str)
+                                    .and_then(|id| id_map.get(id)),
+                                obj.get("end2Id")
+                                    .and_then(Value::as_str)
+                                    .and_then(|id| id_map.get(id)),
+                            ) else {
+                                continue;
+                            };
+                            let mut cloned_rel = obj.clone();
+                            cloned_rel.insert("id".into(), json!(iso.fresh_id()));
+                            cloned_rel.insert("end1Id".into(), json!(e1));
+                            cloned_rel.insert("end2Id".into(), json!(e2));
+                            if let Some(t) = cloned_rel.get("title").and_then(Value::as_str) {
+                                cloned_rel.insert("title".into(), json!(mask_text(t, level)));
+                            }
+                            remapped.push(Value::Object(cloned_rel));
+                        }
+                        if !remapped.is_empty() {
+                            let endpoints: Vec<TopicKey> = remapped
+                                .iter()
+                                .flat_map(|rel| {
+                                    [
+                                        rel.get("end1Id").and_then(Value::as_str),
+                                        rel.get("end2Id").and_then(Value::as_str),
+                                    ]
+                                })
+                                .flatten()
+                                .filter_map(|tid| iso.doc().find(tid))
+                                .collect();
+                            iso.apply(Op::SetRelationshipList {
+                                sheet: 0,
+                                value: Some(Value::Array(remapped)),
+                            })?;
+                            for ep in endpoints {
+                                if !iso.doc().topic(ep).is_some_and(|t| t.pinned) {
+                                    iso.apply(Op::SetPinned {
+                                        topic: ep,
+                                        pinned: true,
+                                    })?;
+                                }
+                            }
+                        }
+                    }
+                } else if k != "extensions" {
+                    set_field(iso, Owner::Sheet(0), k, Some(v.clone()))?;
+                }
+            }
+            Ok(())
+        })?;
+
+        let keys: Vec<TopicKey> = isolated.doc().walk(isolated_root).collect();
+        let mut masked_count = 0usize;
+        let mut stripped_attachments = 0usize;
+        isolated.run_in_txn(|iso| {
+            for key in keys {
+                let (changed, stripped) = mask_topic_all_fields(iso, key, level)?;
+                if changed {
+                    masked_count += 1;
+                }
+                stripped_attachments += stripped;
+            }
+            Ok(())
+        })?;
+
+        isolated.save_to(Path::new(out_path_str), overwrite)?;
+        return Ok(json!({
+            "sheetIndex": 0,
+            "level": level,
+            "inPlace": false,
+            "independentFile": true,
+            "path": out_path_str,
+            "sheets": isolated.doc().sheets().len(),
+            "maskedTopics": masked_count,
+            "strippedAttachments": stripped_attachments,
+        }));
+    }
+
+    // 模式 B：在当前文档中原地脱敏或生成脱敏副本画布（可撤销）
     let (work_sheet, keys): (usize, Vec<TopicKey>) = if in_place || target_topic.is_some() {
         let list = match target_topic {
             Some(k) => session.doc().walk(k).collect(),
@@ -789,7 +1161,7 @@ pub(super) fn data_masking(session: &mut Session, args: &Args) -> Result<Value, 
         let src_sheet = session.doc().sheets()[sheet_idx].clone();
         let copy_title = format!(
             "{}（脱敏副本）",
-            src_sheet.title.as_deref().unwrap_or("画布")
+            mask_text(src_sheet.title.as_deref().unwrap_or("画布"), level)
         );
         let new_sheet = session.new_sheet(copy_title)?;
         let new_root = new_sheet.root;
@@ -798,33 +1170,54 @@ pub(super) fn data_masking(session: &mut Session, args: &Args) -> Result<Value, 
             index: insert_idx,
             sheet: Box::new(new_sheet),
         })?;
-        let src_root_title = session
-            .doc()
-            .topic(src_sheet.root)
-            .map(|t| t.title_str().to_string())
-            .unwrap_or_default();
-        session.apply(Op::SetTitle {
-            topic: new_root,
-            title: Some(src_root_title),
-        })?;
         let snapshot = session.doc().clone();
-        let _ = clone_subtree(session, &snapshot, src_sheet.root, new_root)?;
+        let mut id_map = HashMap::new();
+        let _ = clone_subtree_rich(
+            session,
+            None,
+            &snapshot,
+            src_sheet.root,
+            new_root,
+            &mut id_map,
+        )?;
         let list: Vec<TopicKey> = session.doc().walk(new_root).collect();
         (insert_idx, list)
     };
 
     let mut masked_count = 0usize;
+    let mut stripped_attachments = 0usize;
     for key in keys {
-        let Some(orig) = session.doc().topic(key).map(|t| t.title_str().to_string()) else {
-            continue;
-        };
-        let masked = mask_text(&orig, level);
-        if masked != orig {
-            session.apply(Op::SetTitle {
-                topic: key,
-                title: Some(masked),
-            })?;
+        let (changed, stripped) = mask_topic_all_fields(session, key, level)?;
+        if changed {
             masked_count += 1;
+        }
+        stripped_attachments += stripped;
+    }
+    // 同时脱敏工作画布的关系线标题
+    if let Some(rels) = session.doc().sheets()[work_sheet]
+        .extra
+        .get("relationships")
+        .and_then(Value::as_array)
+        .cloned()
+    {
+        let mut updated = rels.clone();
+        let mut rel_changed = false;
+        for rel in &mut updated {
+            if let Some(obj) = rel.as_object_mut()
+                && let Some(t) = obj.get("title").and_then(Value::as_str)
+            {
+                let m = mask_text(t, level);
+                if m != t {
+                    obj.insert("title".into(), json!(m));
+                    rel_changed = true;
+                }
+            }
+        }
+        if rel_changed {
+            session.apply(Op::SetRelationshipList {
+                sheet: work_sheet,
+                value: Some(Value::Array(updated)),
+            })?;
         }
     }
 
@@ -832,8 +1225,213 @@ pub(super) fn data_masking(session: &mut Session, args: &Args) -> Result<Value, 
         "sheetIndex": work_sheet,
         "level": level,
         "inPlace": in_place,
+        "independentFile": false,
+        "containsOriginalSheet": !in_place && target_topic.is_none(),
         "maskedTopics": masked_count,
+        "strippedAttachments": stripped_attachments,
     }))
+}
+
+/// 深度脱敏单个主题的标题、笔记（含清除富文本副字段）、标签、链接、附件、负责人与评论。
+fn mask_topic_all_fields(
+    session: &mut Session,
+    key: TopicKey,
+    level: &str,
+) -> Result<(bool, usize), CommandError> {
+    let mut changed = false;
+    let mut stripped_attachments = 0usize;
+
+    // 1. 标题
+    if let Some(orig) = session.doc().topic(key).map(|t| t.title_str().to_string()) {
+        let masked = mask_text(&orig, level);
+        if masked != orig {
+            session.apply(Op::SetTitle {
+                topic: key,
+                title: Some(masked),
+            })?;
+            changed = true;
+        }
+    }
+
+    // 2. 笔记（脱敏纯文本并移除可能含原文的 realHTML / ops 副字段）
+    let notes_opt = session
+        .doc()
+        .topic(key)
+        .and_then(|t| t.extra.get("notes"))
+        .cloned();
+    if let Some(mut notes) = notes_opt
+        && let Some(obj) = notes.as_object_mut()
+    {
+        let mut note_changed = false;
+        if let Some(plain_text) = obj
+            .get("plain")
+            .and_then(|p| p.get("content"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        {
+            let masked = mask_text(&plain_text, level);
+            if masked != plain_text {
+                obj.insert("plain".into(), json!({ "content": masked }));
+                obj.remove("realHTML");
+                obj.remove("ops");
+                note_changed = true;
+            }
+        }
+        if note_changed {
+            set_field(session, Owner::Topic(key), "notes", Some(notes))?;
+            changed = true;
+        }
+    }
+
+    // 3. 标签
+    let labels_opt = session
+        .doc()
+        .topic(key)
+        .and_then(|t| t.extra.get("labels"))
+        .and_then(Value::as_array)
+        .cloned();
+    if let Some(labels) = labels_opt {
+        let mut label_changed = false;
+        let masked_labels: Vec<Value> = labels
+            .into_iter()
+            .map(|v| {
+                if let Some(s) = v.as_str() {
+                    let m = mask_text(s, level);
+                    if m != s {
+                        label_changed = true;
+                    }
+                    json!(m)
+                } else {
+                    v
+                }
+            })
+            .collect();
+        if label_changed {
+            set_field(
+                session,
+                Owner::Topic(key),
+                "labels",
+                Some(Value::Array(masked_labels)),
+            )?;
+            changed = true;
+        }
+    }
+
+    // 4. 链接与包内附件（剥离敏感附件引用与本地路径元数据）
+    let href_opt = session
+        .doc()
+        .topic(key)
+        .and_then(|t| t.extra.get("href"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(href) = href_opt {
+        if href.starts_with("xap:resources/") {
+            set_field(session, Owner::Topic(key), "href", None)?;
+            stripped_attachments += 1;
+            changed = true;
+        } else if !href.starts_with("xmind:#") {
+            let masked = mask_text(&href, level);
+            if masked != href {
+                set_field(session, Owner::Topic(key), "href", Some(json!(masked)))?;
+                changed = true;
+            }
+        }
+    }
+    if session
+        .doc()
+        .topic(key)
+        .and_then(|t| t.extra.get("fileAttachmentMeta"))
+        .is_some()
+    {
+        set_field(session, Owner::Topic(key), "fileAttachmentMeta", None)?;
+        changed = true;
+    }
+
+    // 5. 扩展：剥离附件扩展路径、脱敏任务负责人和隐藏评论
+    let exts_opt = session
+        .doc()
+        .topic(key)
+        .and_then(|t| t.extra.get("extensions"))
+        .and_then(Value::as_array)
+        .cloned();
+    if let Some(exts) = exts_opt {
+        let mut ext_changed = false;
+        let mut next_exts = Vec::with_capacity(exts.len());
+        for mut ext in exts {
+            let provider = ext
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            if provider == "org.xmind.ui.attachment" || provider == "org.xmind.ui.attachment-meta" {
+                ext_changed = true;
+                continue;
+            }
+            if provider == "org.xmind.ui.task"
+                && let Some(assignees) = ext
+                    .pointer_mut("/content/assignees")
+                    .and_then(Value::as_array_mut)
+            {
+                for item in assignees {
+                    if let Some(s) = item.as_str() {
+                        let m = mask_text(s, "strict");
+                        if m != s {
+                            *item = json!(m);
+                            ext_changed = true;
+                        }
+                    } else if let Some(obj) = item.as_object_mut()
+                        && let Some(name) = obj.get("name").and_then(Value::as_str)
+                    {
+                        let m = mask_text(name, "strict");
+                        if m != name {
+                            obj.insert("name".into(), json!(m));
+                            ext_changed = true;
+                        }
+                    }
+                }
+            }
+            if provider.contains("comment")
+                && let Some(content) = ext.get_mut("content")
+            {
+                mask_json_strings(content, level, &mut ext_changed);
+            }
+            next_exts.push(ext);
+        }
+        if ext_changed {
+            let val = if next_exts.is_empty() {
+                None
+            } else {
+                Some(Value::Array(next_exts))
+            };
+            set_field(session, Owner::Topic(key), "extensions", val)?;
+            changed = true;
+        }
+    }
+
+    Ok((changed, stripped_attachments))
+}
+
+fn mask_json_strings(v: &mut Value, level: &str, changed: &mut bool) {
+    match v {
+        Value::String(s) => {
+            let m = mask_text(s, level);
+            if m != *s {
+                *s = m;
+                *changed = true;
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                mask_json_strings(item, level, changed);
+            }
+        }
+        Value::Object(map) => {
+            for (_, val) in map.iter_mut() {
+                mask_json_strings(val, level, changed);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn mask_text(input: &str, level: &str) -> String {
@@ -853,39 +1451,51 @@ fn mask_text(input: &str, level: &str) -> String {
         return out;
     }
 
-    let tokens: Vec<String> = input
-        .split_whitespace()
-        .map(|tok| {
-            if let Some(at) = tok.find('@')
-                && at > 0
-                && tok[at + 1..].contains('.')
-            {
-                let first = tok.chars().next().unwrap_or('*');
-                return format!("{first}***{}", &tok[at..]);
-            }
-            let digit_count = tok.chars().filter(|c| c.is_ascii_digit()).count();
-            if digit_count >= 4 {
-                let mut seen = 0usize;
-                return tok
-                    .chars()
-                    .map(|c| {
-                        if c.is_ascii_digit() {
-                            seen += 1;
-                            if seen <= digit_count.saturating_sub(4) {
-                                '*'
-                            } else {
-                                c
-                            }
-                        } else {
-                            c
-                        }
-                    })
-                    .collect();
-            }
-            tok.to_string()
-        })
-        .collect();
+    let tokens: Vec<String> = input.split_whitespace().map(mask_sensitive_token).collect();
     tokens.join(" ")
+}
+
+fn mask_sensitive_token(tok: &str) -> String {
+    // 识别可能紧跟中文/标点前缀的邮箱（如 "内部备注：hr@corp.com"）
+    if let Some(at) = tok.find('@')
+        && at > 0
+        && tok[at + 1..].contains('.')
+    {
+        let before = &tok[..at];
+        let local_start = before
+            .rfind(|c: char| {
+                !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-'))
+            })
+            .map_or(0, |idx| {
+                idx + before[idx..].chars().next().map_or(1, char::len_utf8)
+            });
+        let prefix = &tok[..local_start];
+        let local = &tok[local_start..at];
+        if !local.is_empty() {
+            let first = local.chars().next().unwrap_or('*');
+            return format!("{prefix}{first}***{}", &tok[at..]);
+        }
+    }
+    let digit_count = tok.chars().filter(|c| c.is_ascii_digit()).count();
+    if digit_count >= 4 {
+        let mut seen = 0usize;
+        return tok
+            .chars()
+            .map(|c| {
+                if c.is_ascii_digit() {
+                    seen += 1;
+                    if seen <= digit_count.saturating_sub(4) {
+                        '*'
+                    } else {
+                        c
+                    }
+                } else {
+                    c
+                }
+            })
+            .collect();
+    }
+    tok.to_string()
 }
 
 fn collect_pitch_slides(session: &Session, sheet_idx: usize) -> Vec<Value> {

@@ -264,3 +264,214 @@ fn gantt_export_image_renders_real_timeline_distinct_from_mindmap() {
     assert_eq!(u64::from(dec_jpg.width()), gj["width"].as_u64().unwrap());
     assert_eq!(u64::from(dec_jpg.height()), gj["height"].as_u64().unwrap());
 }
+
+#[test]
+fn merge_files_preserves_styles_resources_relationships_and_toc_links() {
+    let dir = TempDir::new("merge-rich");
+
+    // 1. 构造含样式、真实附件、真实图片与关系线的源 .xmind
+    let att_file = dir.path("spec.dat");
+    let att_bytes = b"MERGE_ATTACHMENT_BYTES_2026".to_vec();
+    std::fs::write(&att_file, &att_bytes).unwrap();
+
+    let img_file = dir.path("logo.png");
+    let png_bytes = {
+        let mut buf = Vec::new();
+        let img = image::RgbaImage::from_pixel(6, 6, image::Rgba([200, 50, 80, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
+        buf
+    };
+    std::fs::write(&img_file, &png_bytes).unwrap();
+
+    let mut src = Session::blank_seeded(301);
+    let sr = root(&mut src, 0);
+    let n1 = add(&mut src, &sr, "带附件节点");
+    let n2 = add(&mut src, &sr, "带图片节点");
+    ok(
+        &mut src,
+        "style.fillColor",
+        json!({ "topic": n1, "value": "#112233" }),
+    );
+    ok(
+        &mut src,
+        "insert.attachment",
+        json!({ "topic": n1, "path": att_file }),
+    );
+    ok(
+        &mut src,
+        "insert.localImage",
+        json!({ "topic": n2, "path": img_file }),
+    );
+    let rel_id = ok(&mut src, "rel.add", json!({ "topic": [n1, n2] }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &mut src,
+        "rel.editTitle",
+        json!({ "relationship": rel_id, "title": "依赖关系" }),
+    );
+    let src_xmind = dir.path("src.xmind");
+    ok(&mut src, "file.saveAs", json!({ "path": src_xmind }));
+
+    // 2. 合并到目标会话（生成目录画布），保存后删除源文件
+    let mut dst = Session::blank_seeded(302);
+    let merged = ok(
+        &mut dst,
+        "tools.mergeFiles",
+        json!({ "paths": [src_xmind], "mode": "sheets", "createToc": true }),
+    );
+    assert_eq!(merged["migratedResources"], 2);
+    assert_eq!(merged["migratedRelationships"], 1);
+    assert_eq!(dst.doc().sheets().len(), 3);
+
+    let merged_xmind = dir.path("merged.xmind");
+    ok(&mut dst, "file.saveAs", json!({ "path": merged_xmind }));
+    std::fs::remove_file(&src_xmind).unwrap();
+    std::fs::remove_file(&att_file).unwrap();
+    std::fs::remove_file(&img_file).unwrap();
+
+    // 3. 重开合并后的文件：核对目录跳转、样式、关系线和资源逐字节无损
+    let mut reopened = Session::open(PathBuf::from(&merged_xmind).as_path()).unwrap();
+    // 画布 0 是目录画布，其子主题 href 应指向画布 2（合并画布）的根主题 ID
+    let toc_root = reopened.doc().sheets()[0].root;
+    let toc_item_key = reopened.doc().topic(toc_root).unwrap().children()[0];
+    let merged_root_id = reopened
+        .doc()
+        .topic(reopened.doc().sheets()[2].root)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        reopened
+            .doc()
+            .topic(toc_item_key)
+            .unwrap()
+            .extra
+            .get("href")
+            .and_then(Value::as_str),
+        Some(format!("xmind:#{merged_root_id}").as_str())
+    );
+
+    // 画布 2 中保留样式与映射后的关系线
+    let merged_n1 = id(&mut reopened, "带附件节点");
+    let merged_n2 = id(&mut reopened, "带图片节点");
+    assert_eq!(
+        field(&reopened, &merged_n1, "style").unwrap()["properties"]["svg:fill"],
+        "#112233"
+    );
+    let rels = reopened.doc().sheets()[2]
+        .extra
+        .get("relationships")
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(rels.len(), 1);
+    assert_eq!(rels[0]["end1Id"], merged_n1);
+    assert_eq!(rels[0]["end2Id"], merged_n2);
+    assert_eq!(rels[0]["title"], "依赖关系");
+
+    // 迁移过来的附件与图片均能完整导出并逐字节一致
+    let out_att = dir.path("merged-att.dat");
+    ok(
+        &mut reopened,
+        "export.saveAttachment",
+        json!({ "topic": merged_n1, "path": out_att }),
+    );
+    assert_eq!(std::fs::read(&out_att).unwrap(), att_bytes);
+
+    let out_img = dir.path("merged-img.png");
+    ok(
+        &mut reopened,
+        "export.saveTopicImage",
+        json!({ "topic": merged_n2, "path": out_img }),
+    );
+    assert_eq!(std::fs::read(&out_img).unwrap(), png_bytes);
+}
+
+#[test]
+fn data_masking_outputs_independent_file_without_original_sheet_notes_or_attachments() {
+    let dir = TempDir::new("mask-independent");
+    let secret_file = dir.path("payroll.txt");
+    std::fs::write(&secret_file, b"CEO_SALARY_999999").unwrap();
+
+    let mut s = Session::blank_seeded(303);
+    let r = root(&mut s, 0);
+    let t1 = add(&mut s, &r, "联系 boss@corp.com 13800138000");
+    let t2 = add(&mut s, &r, "客户资料");
+    ok(
+        &mut s,
+        "insert.note",
+        json!({ "topic": t1, "text": "内部备注：hr@corp.com 账号 6222021234567890" }),
+    );
+    ok(
+        &mut s,
+        "insert.label",
+        json!({ "topic": t1, "label": "13912345678" }),
+    );
+    ok(
+        &mut s,
+        "gantt.editByPanel",
+        json!({ "topic": t1, "assignees": ["王小明"] }),
+    );
+    ok(
+        &mut s,
+        "insert.attachment",
+        json!({ "topic": t1, "path": secret_file }),
+    );
+    let rel_id = ok(&mut s, "rel.add", json!({ "topic": [t1, t2] }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &mut s,
+        "rel.editTitle",
+        json!({ "relationship": rel_id, "title": "汇报给 cfo@corp.com" }),
+    );
+
+    let out_xmind = dir.path("sanitized.xmind");
+    let res = ok(
+        &mut s,
+        "tools.dataMasking",
+        json!({ "level": "sensitive", "path": out_xmind, "overwrite": true }),
+    );
+    assert_eq!(res["independentFile"], true);
+    assert_eq!(res["sheets"], 1);
+    assert_eq!(res["strippedAttachments"], 1);
+
+    // 检查独立脱敏文件：只有 1 张脱敏画布、无任何机密附件条目、content.json 不含敏感原文
+    let sanitized = Session::open(PathBuf::from(&out_xmind).as_path()).unwrap();
+    assert_eq!(sanitized.doc().sheets().len(), 1);
+    assert!(
+        sanitized
+            .package()
+            .entries()
+            .iter()
+            .all(|e| !e.name.starts_with("resources/")),
+        "独立脱敏包不应携带原敏感附件字节"
+    );
+    let raw_content = String::from_utf8(
+        sanitized
+            .package()
+            .entry_bytes("content.json")
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    for leak in [
+        "boss@corp.com",
+        "13800138000",
+        "hr@corp.com",
+        "6222021234567890",
+        "13912345678",
+        "王小明",
+        "cfo@corp.com",
+        "payroll.txt",
+    ] {
+        assert!(!raw_content.contains(leak), "脱敏文件中仍泄露原文：{leak}");
+    }
+    assert!(raw_content.contains("b***@corp.com"));
+    assert!(raw_content.contains("h***@corp.com"));
+    assert!(raw_content.contains("c***@corp.com"));
+}

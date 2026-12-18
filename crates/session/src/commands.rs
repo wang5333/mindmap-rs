@@ -4988,7 +4988,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "tools.dataMasking",
-        title: "对敏感信息或全文进行隐私打码（默认生成脱敏副本画布，可撤销）",
+        title: "对敏感信息或全文进行隐私打码（支持输出独立脱敏 .xmind 文件，可撤销）",
         effect: Effect::Edit,
         params: &[
             opt("topic", ParamKind::Topic, "可选单个分支主题 ID"),
@@ -5002,6 +5002,12 @@ static REGISTRY: &[CommandSpec] = &[
                 ParamKind::Bool,
                 "true 原地脱敏，默认 false 生成脱敏副本",
             ),
+            opt(
+                "path",
+                ParamKind::Path,
+                "可选：直接输出为独立的脱敏 .xmind 文件（不含原明文画布与敏感附件）",
+            ),
+            opt("overwrite", ParamKind::Bool, "输出路径已存在时是否允许覆盖"),
             SHEET,
         ],
         run: tools_ext::data_masking,

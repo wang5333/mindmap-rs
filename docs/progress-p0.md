@@ -71,5 +71,18 @@
 - **验证证据**：
   - 集成测试：`crates/session/tests/it/tools_ext.rs` 新增 `gantt_export_image_renders_real_timeline_distinct_from_mindmap`——验证真实日期刻度（`05-01`、`05/01-05/04`）、进度（`50%`）、依赖连线与汇总角标；验证导出的甘特图 PNG 和 JPEG 均合法可解码、尺寸与返回值一致，且逐字节不等于同文档普通导图的 PNG 和 JPEG。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`c3926dad`
 - **残余未完成部分**：甘特图多页自动切片打印（与 `print.split` 联动分页）待后续补齐。
+
+### 6. #468 `tools.mergeFiles`、#470 `tools.dataMasking` — 合并文件全要素保真与独立深度脱敏输出
+- **改前问题**：
+  - `tools.mergeFiles` 仅拷贝标题树，丢失主题样式、结构、笔记、标签、包内图片/附件字节与关系线，目录画布无跳转链接。
+  - `tools.dataMasking` 仅在同文件内增加副本画布且只脱敏标题，未脱敏原画布仍在文件里，笔记、标签、附件名、任务负责人与关系线标题均残留原文。
+- **改后实现**：
+  - `tools.mergeFiles` 引入显式栈非递归 `clone_subtree_rich`：完整保留样式、折叠、结构、笔记、标签、标记与扩展，将源包中 `xap:resources/...` 真实字节迁移入目标包并更新引用，重映射子树内部主题链接与任务依赖，保留画布样式和映射后的关系线（`relationships`），并为 `createToc: true` 目录项写入 `xmind:#<根主题ID>` 真实跳转链接。
+  - `tools.dataMasking` 实现全字段深度脱敏（标题、笔记并清除富文本副字段 `realHTML`/`ops`、标签、外链、剥离敏感附件与路径元数据、任务负责人、隐藏评论、关系线标题）；新增可选 `path` / `overwrite` 参数，可直接导出不含未脱敏原画布与敏感附件字节的独立脱敏 `.xmind` 文件。
+- **验证证据**：
+  - 集成测试：`crates/session/tests/it/tools_ext.rs` 新增 `merge_files_preserves_styles_resources_relationships_and_toc_links`（验证合并后删源文件重开、目录 `xmind:#` 跳转、主题填充色、关系线两端重映射及附件/图片逐字节导出）与 `data_masking_outputs_independent_file_without_original_sheet_notes_or_attachments`（验证独立脱敏包仅含 1 张画布、无 `resources/` 附件、整份 `content.json` 零敏感原文泄露）。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：脱敏规则当前覆盖邮箱、连续数字、负责人及 strict 全文打码，自定义正则规则词典待后续扩展。
 

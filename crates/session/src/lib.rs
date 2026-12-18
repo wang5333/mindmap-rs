@@ -489,6 +489,33 @@ impl Session {
         Ok(())
     }
 
+    /// 在独立临时会话上运行一个内部事务闭包（供 `tools.dataMasking` 输出独立脱敏文件使用）。
+    pub(crate) fn run_in_txn<F>(&mut self, f: F) -> Result<(), CommandError>
+    where
+        F: FnOnce(&mut Self) -> Result<(), CommandError>,
+    {
+        self.txn = Some(Txn::default());
+        let res = f(self);
+        let txn = self.txn.take().unwrap_or_default();
+        match res {
+            Ok(()) => {
+                if !txn.forward.is_empty() {
+                    self.history
+                        .push("internal.txn", "内部事务", TxnOrigin::User, txn);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                for op in txn.backward.into_iter().rev() {
+                    self.doc
+                        .apply(op)
+                        .map_err(|e| CommandError::Internal(format!("回滚失败：{e}")))?;
+                }
+                Err(err)
+            }
+        }
+    }
+
     /// 分配一个还没接入文档的新主题。
     pub(crate) fn new_topic(&mut self, title: String) -> Result<(TopicKey, String), CommandError> {
         let id = self.ids.next(&self.doc);
