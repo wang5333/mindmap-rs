@@ -1468,7 +1468,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "export.png",
-        title: "导出当前画布为 PNG",
+        title: "导出当前画布为 PNG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
         effect: Effect::File,
         params: &[
             req("path", ParamKind::Path, "输出 .png 图片路径"),
@@ -1479,7 +1479,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "export.jpeg",
-        title: "导出当前画布为 JPEG",
+        title: "导出当前画布为 JPEG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
         effect: Effect::File,
         params: &[
             req("path", ParamKind::Path, "输出 .jpeg 图片路径"),
@@ -1490,7 +1490,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.export.svg",
-        title: "导出 SVG",
+        title: "导出 SVG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
         effect: Effect::File,
         params: &[req("path", ParamKind::Path, "保存位置"), SHEET, OVERWRITE],
         run: file_export_svg,
@@ -3051,6 +3051,27 @@ fn sheet(session: &Session, args: &Args) -> Result<usize, CommandError> {
     found.ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))
 }
 
+/// 导出时没有画出来的联系线与联系标题条数。图片类导出目前不渲染联系线，
+/// 必须在返回里如实报告，不能和没有联系线的画布给出一样的返回。
+fn skipped_relationships(session: &Session, sheet: usize) -> (usize, usize) {
+    let Some(sheet) = session.doc().sheets().get(sheet) else {
+        return (0, 0);
+    };
+    let Some(rels) = sheet.extra.get("relationships").and_then(Value::as_array) else {
+        return (0, 0);
+    };
+    let titled = rels
+        .iter()
+        .filter(|r| {
+            r.get("title")
+                .and_then(Value::as_str)
+                .is_some_and(|t| !t.is_empty())
+                || r.get("attributedTitle").is_some_and(|v| !v.is_null())
+        })
+        .count();
+    (rels.len(), titled)
+}
+
 fn position(session: &Session, parent: TopicKey, child: TopicKey) -> Option<usize> {
     session
         .doc()
@@ -3120,6 +3141,7 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
         package.entry_bytes(entry).ok().flatten()
     });
     store::write_atomic(path, image.as_bytes())?;
+    let (skipped_rel, skipped_rel_titles) = skipped_relationships(session, sheet);
     Ok(json!({
         "path": path.display().to_string(),
         "topics": layout.nodes.len(),
@@ -3128,6 +3150,9 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
         // 以下两项不为空时，画面和原版会有出入。
         "unsupportedStructure": layout.unsupported_structure,
         "skippedTopics": layout.skipped_aux,
+        // 联系线还没有实现渲染，有多少条、多少条带标题必须如实报告。
+        "skippedRelationships": skipped_rel,
+        "skippedRelationshipTitles": skipped_rel_titles,
     }))
 }
 

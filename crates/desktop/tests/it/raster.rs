@@ -134,3 +134,24 @@ fn test_export_image_date_checkbox() {
     h.run();
     assert!(h.state().session().view().raster.date);
 }
+
+#[test]
+fn desktop_export_png_reports_skipped_relationships() {
+    let path = std::env::temp_dir().join(format!("export_rel_{}.png", std::process::id()));
+    let sample = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmind-converter-example-v8-relationships.xmind");
+    let mut h = harness_with(App::new(
+        Session::open(&sample).unwrap(),
+        Box::new(FakeDialogs {
+            open: None,
+            save: Some(path.clone()),
+        }),
+    ));
+    h.state_mut().perform(Action::ExportPng);
+    h.run();
+    let status = h.state().status().unwrap_or("").to_string();
+    assert!(
+        status.contains("联系线"),
+        "状态栏要说明联系线没有绘制：{status}"
+    );
+}
