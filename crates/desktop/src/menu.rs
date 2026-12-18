@@ -159,6 +159,7 @@ impl Action {
             Action::WindowList => "window.list",
             Action::ZoomWindow => "window.zoom",
             Action::Minimize => "window.minimize",
+            Action::MinimizeAll => "window.minimizeAll",
             Action::ToggleFullScreen => "view.fullScreen",
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
@@ -618,6 +619,13 @@ impl App {
                         true,
                     ),
                     entry("最小化", Action::Minimize, key(CMD, Key::M), true, true),
+                    entry(
+                        "全部最小化",
+                        Action::MinimizeAll,
+                        key(CMD | Modifiers::ALT, Key::M),
+                        true,
+                        true,
+                    ),
                     entry(
                         "上一个标签页",
                         Action::PrevTab,

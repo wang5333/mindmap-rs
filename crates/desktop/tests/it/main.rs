@@ -4656,3 +4656,44 @@ fn desktop_rel_reset_points() {
             .is_some()
     );
 }
+
+#[test]
+fn test_desktop_minimize_all() {
+    let mut h = harness();
+    assert_eq!(Action::MinimizeAll.command(), Some("window.minimizeAll"));
+    h.state_mut().perform(Action::NewTab);
+    h.run();
+    // 每个排队事件单独出帧，必须在按下当帧核对发出的窗口指令。
+    let mods = Modifiers::ALT | Modifiers::COMMAND;
+    h.event(egui::Event::ModifiersChanged(mods));
+    h.step();
+    h.event(egui::Event::Key {
+        key: egui::Key::M,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            alt: true,
+            command: true,
+            ..Default::default()
+        },
+    });
+    h.step();
+    let cmds = &h.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert_eq!(
+        cmds.iter()
+            .filter(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+            .count(),
+        1
+    );
+    assert!(h.state().session().tabs().all(|t| t.view().minimized));
+    h.step();
+    let cmds2 = &h.output().viewport_output[&egui::ViewportId::ROOT].commands;
+    assert_eq!(
+        cmds2
+            .iter()
+            .filter(|c| matches!(c, egui::ViewportCommand::Minimized(true)))
+            .count(),
+        0
+    );
+}

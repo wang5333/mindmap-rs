@@ -3222,3 +3222,16 @@ fn reset_rejects_unknown_point_data() {
     assert!(s.doc().content_eq(&original));
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn test_minimize_all() {
+    let mut s = Session::blank();
+    ok(&mut s, "file.newTab", json!({}));
+    assert_eq!(ok(&mut s, "window.minimizeAll", json!({}))["tabs"], 2);
+    assert!(s.tabs().all(|t| t.view().minimized));
+    ok(&mut s, "file.newTab", json!({}));
+    assert!(s.tabs().all(|t| t.view().minimized));
+    s.sync_minimized(false);
+    assert!(s.tabs().all(|t| !t.view().minimized));
+    assert!(s.tabs().all(|t| !t.is_dirty()));
+}

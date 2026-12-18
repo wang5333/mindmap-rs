@@ -216,6 +216,9 @@ impl Session {
     /// 系统从任务栏或程序坞恢复窗口后也要更新状态。
     pub fn sync_minimized(&mut self, minimized: bool) {
         self.view.minimized = minimized;
+        for inactive in &mut self.inactive {
+            inactive.view.minimized = minimized;
+        }
     }
 
     pub fn zoom(&self) -> f32 {
@@ -500,6 +503,7 @@ impl Session {
 
     fn inherit_window_settings(&mut self, mut next: Session) -> Session {
         next.view.maximized = self.view.maximized;
+        next.view.minimized = self.view.minimized;
         next.recent = std::mem::take(&mut self.recent);
         next.prefs = self.prefs.clone();
         next.tab_bar = self.tab_bar;

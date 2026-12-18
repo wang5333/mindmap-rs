@@ -120,6 +120,7 @@ pub enum Action {
     WindowList,
     ZoomWindow,
     Minimize,
+    MinimizeAll,
     ToggleFullScreen,
     ToggleStatusBar,
     ToggleNotes,
@@ -684,7 +685,7 @@ impl App {
             self.pending_maximized = Some(self.maximized);
             return Ok(result);
         }
-        if id == "window.minimize" {
+        if matches!(id, "window.minimize" | "window.minimizeAll") {
             let value = self.session.run(id, args)?;
             self.pending_minimize = self.session.view().minimized;
             return Ok(value);
@@ -1443,6 +1444,9 @@ impl App {
             }
             Action::ZoomWindow => {
                 self.run("window.zoom", json!({}));
+            }
+            Action::MinimizeAll => {
+                self.run("window.minimizeAll", json!({}));
             }
             Action::Minimize => {
                 self.run("window.minimize", json!({}));

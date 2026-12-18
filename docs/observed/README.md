@@ -155,3 +155,5 @@
 - summary.resize 根据格式说明 02 §6、xmindparser-2026-clockwise-summary 和 x2case-jira-demo-two-sheets 的闭区间，在选中概要时提供起止滑块。01 §5 的插入概要记录有矛盾，未提供调整范围实测。原版手柄位置和交叠规则待复测，不计一致。
 
 - rel.resetPoints 的原版命令 editor.resetRelationshipPointPositions 只有 01 §4.1 的 C 档记录。按 sdk-swift-example0-two-sheets-image 的坐标和 xmindparser-2026-clockwise-summary 的无控制点形式恢复默认，拒绝含未知属性或极坐标的控制点。重设后原版保存形式及曲线外观待复测，不计一致。
+
+- 01 未提供 window.minimizeAll 的可靠行为。按系统菜单的 ⌥⌘M 最小化当前进程所有文件共享的主窗口，恢复时同步每个标签。多独立窗口及系统快捷键实机效果待复测，不计一致。
