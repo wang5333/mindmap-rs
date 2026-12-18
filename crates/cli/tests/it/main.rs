@@ -210,3 +210,175 @@ fn cli_cloud_persists_real_package_across_process_restarts() {
     let reopened = Session::open(Path::new(&downloaded)).unwrap();
     assert_eq!(reopened.doc().live_count(), 2);
 }
+
+/// P1 #493 佐证：真实 `mm mcp` 进程经 stdio 完成 JSON-RPC 握手、工具发现、
+/// 导图写入、读取验证与错误路径——全部真实进程间交互，不依赖外网。
+#[test]
+fn p1_mm_mcp_stdio_end_to_end_real_process() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mm"))
+        .args(["mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+
+    let send = |stdin: &mut dyn Write, msg: Value| {
+        writeln!(stdin, "{}", msg).unwrap();
+        stdin.flush().unwrap();
+    };
+    let mut lines = stdout.lines();
+    let recv = |lines: &mut std::io::Lines<BufReader<std::process::ChildStdout>>| -> Value {
+        let line = lines.next().unwrap().unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+
+    // 1. initialize 握手：真实协议版本与工具能力
+    send(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "clientInfo": {"name": "test", "version": "0"}, "capabilities": {}}}),
+    );
+    let init = recv(&mut lines);
+    assert_eq!(init["id"], 1);
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    assert_eq!(init["result"]["serverInfo"]["name"], "mindmap");
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("mindmap_run")
+    );
+
+    // 2. tools/list：恰好两个工具，schema 真实完整
+    send(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
+    let tools = recv(&mut lines);
+    let list = tools["result"]["tools"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"mindmap_commands"));
+    assert!(names.contains(&"mindmap_run"));
+
+    // 3. 经 mindmap_commands 发现真实命令注册表
+    send(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "mindmap_commands", "arguments": {"filter": "topic.addChild"}}}),
+    );
+    let cmds = recv(&mut lines);
+    let text = cmds["result"]["content"][0]["text"].as_str().unwrap();
+    let discovered: Value = serde_json::from_str(text).unwrap();
+    assert!(
+        discovered["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "topic.addChild"),
+        "命令发现必须返回真实注册表条目：{text}"
+    );
+
+    // 4. mindmap_run：新建→取大纲→加子主题→读回验证真实文档状态
+    send(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "mindmap_run", "arguments": {"commands": [
+            {"id": "doc.stats"},
+            {"id": "doc.outline"}
+        ]}}}),
+    );
+    let ran = recv(&mut lines);
+    let text = ran["result"]["content"][0]["text"].as_str().unwrap();
+    let results: Value = serde_json::from_str(text).unwrap();
+    let root_id = results["results"][1]["result"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!root_id.is_empty());
+    assert_eq!(results["results"][1]["ok"], true);
+
+    send(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "mindmap_run", "arguments": {"commands": [
+            {"id": "topic.addChild", "args": {"parent": root_id, "title": "MCP新增分支"}},
+            {"id": "doc.outline"}
+        ]}}}),
+    );
+    let ran2 = recv(&mut lines);
+    let text2 = ran2["result"]["content"][0]["text"].as_str().unwrap();
+    let results2: Value = serde_json::from_str(text2).unwrap();
+    let outline = results2["results"][1]["result"].as_array().unwrap();
+    assert!(
+        outline.iter().any(|row| row["title"] == "MCP新增分支"),
+        "真实写入必须可读回：{text2}"
+    );
+
+    // 5. 错误路径：未知命令真实报错且批次停止
+    send(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "mindmap_run", "arguments": {"commands": [
+            {"id": "no.suchCommand", "args": {}},
+            {"id": "doc.stats"}
+        ]}}}),
+    );
+    let err_resp = recv(&mut lines);
+    assert!(
+        err_resp["result"]["isError"] == true
+            || err_resp.get("error").is_some_and(Value::is_object),
+        "未知命令必须报错：{err_resp}"
+    );
+
+    // 6. 未知工具名与畸形 JSON 的真实协议错误
+    send(
+        &mut stdin,
+        json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "nope", "arguments": {}}}),
+    );
+    let bad_tool = recv(&mut lines);
+    assert!(
+        bad_tool.get("error").is_some_and(Value::is_object),
+        "未知工具必须协议级报错"
+    );
+
+    writeln!(stdin, "not-json").unwrap();
+    stdin.flush().unwrap();
+    let parse_err = recv(&mut lines);
+    assert_eq!(
+        parse_err["error"]["code"], -32700,
+        "畸形 JSON 必须是 -32700"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+/// P1 #493 佐证：`mm commands --json` 真实导出注册表，供 Agent 使用包离线发现。
+#[test]
+fn p1_mm_commands_json_export_is_real_registry() {
+    let out = mm(&["commands", "--json"]);
+    assert!(out.status.success(), "mm commands --json 必须成功");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let parsed: Value = serde_json::from_str(&text).expect("输出必须是合法 JSON");
+    let arr = parsed.as_array().unwrap();
+    assert!(arr.len() > 100, "注册表必须有 100+ 条命令：{}", arr.len());
+    let spec = arr
+        .iter()
+        .find(|c| c["id"] == "topic.addChild")
+        .expect("必须包含 topic.addChild");
+    assert!(spec["title"].as_str().unwrap().len() > 4);
+    assert!(
+        spec["params"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "parent"),
+        "参数文档必须真实完整：{spec}"
+    );
+    // ai.* 开放命令也真实存在（Agent 可发现开放 AI 管线）
+    assert!(arr.iter().any(|c| c["id"] == "ai.provider"));
+    assert!(arr.iter().any(|c| c["id"] == "ai.agent"));
+}
