@@ -35,6 +35,7 @@ mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
 mod media_elements;
+mod prefs_ext;
 mod structure_ext;
 mod style;
 mod task;
@@ -5434,6 +5435,99 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::View,
         params: &[ENABLED],
         run: window_pref_ext::pref_spell_check,
+    },
+    CommandSpec {
+        id: "pref.quickEntryAtLogin",
+        title: "设置登录系统后是否自动启动快捷输入",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: prefs_ext::pref_quick_entry_at_login,
+    },
+    CommandSpec {
+        id: "pref.autoUpdate",
+        title: "设置是否自动安装应用更新",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: prefs_ext::pref_auto_update,
+    },
+    CommandSpec {
+        id: "pref.usageStats",
+        title: "设置是否自动发送使用统计",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: prefs_ext::pref_usage_stats,
+    },
+    CommandSpec {
+        id: "pref.lastTheme",
+        title: "设置新建空白导图是否使用上次的骨架和配色",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: prefs_ext::pref_last_theme,
+    },
+    CommandSpec {
+        id: "pref.cjkFont",
+        title: "设置默认中日韩字体，空串或省略恢复系统默认",
+        effect: Effect::View,
+        params: &[opt("font", ParamKind::Text, "字体名称，空串清除")],
+        run: prefs_ext::pref_cjk_font,
+    },
+    CommandSpec {
+        id: "pref.shareItems",
+        title: "设置分享菜单项显示/隐藏及印象笔记连接状态",
+        effect: Effect::View,
+        params: &[
+            opt("items", ParamKind::Json, "启用的分享项字符串数组"),
+            opt("toggle", ParamKind::Text, "切换单个分享项的显隐"),
+            opt("evernoteConnected", ParamKind::Bool, "印象笔记连接状态"),
+        ],
+        run: prefs_ext::pref_share_items,
+    },
+    CommandSpec {
+        id: "pref.calendars",
+        title: "管理项目日历（list/create/duplicate/rename/delete/setWorkingDays/setExceptions）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "action",
+                ParamKind::Text,
+                "list（默认）/create/duplicate/rename/delete/setWorkingDays/setExceptions",
+            ),
+            opt("id", ParamKind::Text, "日历 ID"),
+            opt("name", ParamKind::Text, "日历名称"),
+            opt("workingDays", ParamKind::Json, "周工作日 0–6 整数数组"),
+            opt("exceptions", ParamKind::Json, "例外日期规则数组"),
+        ],
+        run: prefs_ext::pref_calendars,
+    },
+    CommandSpec {
+        id: "pref.shortcuts",
+        title: "管理自定义快捷键（list/search/set/reset/resetAll，带冲突检测）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "action",
+                ParamKind::Text,
+                "list（默认）/search/set/reset/resetAll",
+            ),
+            opt("query", ParamKind::Text, "搜索关键词"),
+            opt("command", ParamKind::Text, "命令 ID"),
+            opt("shortcut", ParamKind::Text, "快捷键字符串"),
+        ],
+        run: prefs_ext::pref_shortcuts,
+    },
+    CommandSpec {
+        id: "pref.watermark",
+        title: "设置在文件中是否显示水印",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: prefs_ext::pref_watermark,
+    },
+    CommandSpec {
+        id: "pref.themeChangeAction",
+        title: "设置修改风格时的处理方式（overwrite 覆盖 / keepCustom 保留自定义 / ask 每次询问）",
+        effect: Effect::View,
+        params: &[req("action", ParamKind::Text, "overwrite/keepCustom/ask")],
+        run: prefs_ext::pref_theme_change_action,
     },
     CommandSpec {
         id: "style.rel.shape",
