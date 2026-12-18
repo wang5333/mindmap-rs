@@ -105,3 +105,10 @@
 - `drag_boundary_edge_handle_resizes_range` 增强（#200）：落库终点与按指针位置换算的参考下标
   完全一致，且范围真实扩大（非恒等）。
 - desktop 247 项测试全绿。
+
+## 批次四：resize 实时预览证据
+
+- `drag_zone_corner_handle_resizes` 增强（#206）：拖动中（未松手）文档尺寸保持 200 不变，
+  实时预览只是画面层矩形；松手后一次性落库放大的宽高。
+- 最终全量：976 项测试全绿（session 668+、desktop 247、layout/export 全数），
+  clippy -D warnings 零警告。

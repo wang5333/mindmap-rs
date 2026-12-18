@@ -150,7 +150,36 @@ fn drag_zone_corner_handle_resizes() {
     let handle = egui::pos2(center.x + 300.0, center.y + 220.0);
     if canvas.contains(handle) {
         let target = egui::pos2(handle.x + 80.0, handle.y + 60.0);
-        drag_canvas(&mut harness, handle, target, Modifiers::NONE);
+        // 实时预览证据：拖动中（未松手）文档尺寸不变，预览只是画面层的矩形。
+        harness.hover_at(handle);
+        harness.event(egui::Event::PointerButton {
+            pos: handle,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+        for i in 1..=3 {
+            let t = i as f32 / 5.0;
+            harness.hover_at(handle + t * (target - handle));
+            harness.run();
+        }
+        let mid_state = zones(&harness)
+            .into_iter()
+            .find(|z| z["id"].as_str() == Some(zid.as_str()))
+            .expect("专区应存在");
+        assert_eq!(
+            mid_state["size"]["width"].as_f64().unwrap(),
+            200.0,
+            "拖动中（预览阶段）文档尺寸不应变化"
+        );
+        // 松手后一次性落库。
+        harness.event(egui::Event::PointerButton {
+            pos: target,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
         harness.run();
         let z = zones(&harness)
             .into_iter()
