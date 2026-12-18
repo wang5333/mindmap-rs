@@ -4821,3 +4821,80 @@ fn test_home_recent_desktop() {
 
     assert!(h.query_by_label("关闭列表").is_none());
 }
+
+#[test]
+fn test_home_search_desktop() {
+    let mut h = harness();
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    h.state_mut().perform(Action::OpenPath(p.clone()));
+    h.run();
+
+    h.state_mut()
+        .run_for_agent(
+            "home.search",
+            serde_json::json!({"query": "zzzz"}).as_object().unwrap(),
+        )
+        .unwrap();
+    h.run();
+
+    h.get_by_label("未找到匹配项");
+    assert!(h.query_by_label(p.to_str().unwrap()).is_none());
+
+    // 点清除搜索恢复
+    h.get_by_label("清除搜索").click();
+    h.run();
+    assert!(h.query_by_label(p.to_str().unwrap()).is_some());
+}
+
+#[test]
+fn agent_grid_toggle_back_clears() {
+    let mut h = harness();
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    h.state_mut().perform(Action::OpenPath(p.clone()));
+    h.run();
+    // 切到栅格
+    h.state_mut()
+        .run_for_agent(
+            "home.recent",
+            serde_json::json!({"grid":true}).as_object().unwrap(),
+        )
+        .unwrap();
+    h.run();
+    // 切回列表
+    h.get_by_label("列表").click();
+    h.run();
+    h.get_by_label(p.to_str().unwrap());
+    // 清空最近打开
+    h.get_by_label("清空最近打开").click();
+    h.run();
+    // 断言：暂无最近文件
+    h.get_by_label("暂无最近文件");
+    assert!(h.query_by_label(p.to_str().unwrap()).is_none());
+}
+
+#[test]
+fn test_home_search_recent_switch() {
+    let mut h = harness();
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/synthetic/unknown-fields.xmind");
+    h.state_mut().perform(Action::OpenPath(p.clone()));
+    h.run();
+    h.state_mut()
+        .run_for_agent(
+            "home.search",
+            serde_json::json!({"query": "zzzz"}).as_object().unwrap(),
+        )
+        .unwrap();
+    h.run();
+    h.get_by_label("栅格").click();
+    h.run();
+    h.get_by_label("未找到匹配项");
+    h.state_mut()
+        .run_for_agent("home.recent", &Default::default())
+        .unwrap();
+    h.run();
+    h.get_by_label(p.to_str().unwrap());
+    assert!(h.query_by_label("清除搜索").is_none());
+}

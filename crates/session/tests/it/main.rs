@@ -3285,3 +3285,41 @@ fn test_home_recent() {
     // 无脏数据
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn test_home_search() {
+    let p = fixture("unknown-fields.xmind");
+    let mut s = Session::open(&p).unwrap();
+    let q = fixture("plan-7-sheets.xmind");
+    ok(&mut s, "file.open", json!({"path":q}));
+
+    // 空查询返回全部最近文件
+    let r = ok(&mut s, "home.search", json!({"query": ""}));
+    assert_eq!(r["paths"], json!([q, p]));
+    assert!(
+        r.get("folders")
+            .and_then(Value::as_array)
+            .unwrap()
+            .is_empty()
+    );
+
+    // 按文件名搜索
+    let r = ok(&mut s, "home.search", json!({"query": " UnKnoWN "}));
+    assert_eq!(r["paths"], json!([p]));
+    // 按文件夹名搜索，folders 去重且有序
+    let r = ok(&mut s, "home.search", json!({"query": "synthetic"}));
+    assert_eq!(r["folders"], json!([p.parent().unwrap()]));
+    assert_eq!(r["paths"], json!([q, p]));
+    // 无匹配
+    let r = ok(&mut s, "home.search", json!({"query": "zzzzz"}));
+    assert!(r.get("paths").and_then(Value::as_array).unwrap().is_empty());
+    assert!(
+        r.get("folders")
+            .and_then(Value::as_array)
+            .unwrap()
+            .is_empty()
+    );
+
+    assert_eq!(s.path(), Some(q.as_path()));
+    assert!(!s.is_dirty());
+}

@@ -305,6 +305,7 @@ pub struct App {
     preview: Option<egui::ColorImage>,
     preview_texture: Option<egui::TextureHandle>,
     show_home: bool,
+    recent_query: String,
     recent_grid: bool,
     show_recent: bool,
     show_windows: bool,
@@ -382,6 +383,7 @@ impl App {
             preview: None,
             preview_texture: None,
             show_home: false,
+            recent_query: String::new(),
             recent_grid: false,
             show_recent: false,
             show_windows: false,
@@ -658,14 +660,27 @@ impl App {
             self.view.pan = egui::Vec2::ZERO;
             return Ok(result);
         }
+        if id == "home.search" {
+            let result = self.session.run(id, args)?;
+            self.show_home = false;
+            self.show_recent = true;
+            self.recent_query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            return Ok(result);
+        }
         if id == "home.recent" {
             let result = self.session.run(id, args)?;
+            self.show_home = false;
             self.show_recent = true;
             self.recent_grid = result.get("grid").and_then(Value::as_bool).unwrap_or(false);
             return Ok(result);
         }
         if id == "file.openHome" {
             let result = self.session.run(id, args)?;
+            self.show_recent = false;
             self.show_home = true;
             return Ok(result);
         }
@@ -1218,6 +1233,7 @@ impl App {
                 self.run("file.openHome", json!({}));
             }
             Action::OpenRecent => {
+                self.recent_query.clear();
                 self.run("home.recent", json!({}));
             }
             Action::Open => self.guarded(Pending::Open(None)),
@@ -1926,6 +1942,9 @@ impl App {
             );
         }
         let result = self.run_window(id, args)?;
+        if id == "home.recent" {
+            self.recent_query.clear();
+        }
         if matches!(id, "file.new" | "file.open") {
             self.document_replaced();
         }
@@ -2873,6 +2892,9 @@ impl App {
             if ui.button("最近文件").clicked() {
                 action = Some(Action::OpenRecent);
             }
+            if ui.button("搜索导图与文件夹").clicked() {
+                self.run("home.search", json!({}));
+            }
             if ui.button("返回编辑").clicked() {
                 close = true;
             }
@@ -2890,20 +2912,52 @@ impl App {
         }
         let mut selected: Option<String> = None;
         let mut should_close = false;
-        let paths: Vec<String> = match self.session.run("file.openRecent", &Args::new()) {
-            Ok(v) => v
-                .get("paths")
-                .and_then(|a| a.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
         let response = egui::Modal::new(egui::Id::unique("recent")).show(ctx, |ui| {
             ui.heading("最近文件");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.recent_query)
+                        .hint_text("搜索导图与文件夹"),
+                );
+                if !self.recent_query.is_empty() && ui.button("清除搜索").clicked() {
+                    self.recent_query.clear();
+                }
+            });
+            let mut args = Args::new();
+            args.insert("query".into(), json!(self.recent_query));
+            let search = if self.recent_query.is_empty() {
+                self.session.run("file.openRecent", &Args::new())
+            } else {
+                self.session.run("home.search", &args)
+            };
+            let result = match search {
+                Ok(v) => v,
+                Err(e) => {
+                    ui.label(format!("搜索失败，{e}"));
+                    return;
+                }
+            };
+            let folders: Vec<String> = result
+                .get("folders")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let paths: Vec<String> = result
+                .get("paths")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
             ui.horizontal(|ui| {
                 if ui.selectable_label(!self.recent_grid, "列表").clicked() {
                     self.run("home.recent", json!({"grid": false}));
@@ -2917,8 +2971,15 @@ impl App {
             egui::ScrollArea::vertical()
                 .max_height(350.0)
                 .show(ui, |ui| {
+                    for folder in &folders {
+                        ui.label(format!("文件夹　{folder}"));
+                    }
                     if paths.is_empty() {
-                        ui.label("暂无最近文件");
+                        ui.label(if self.recent_query.trim().is_empty() {
+                            "暂无最近文件"
+                        } else {
+                            "未找到匹配项"
+                        });
                     } else if self.recent_grid {
                         egui::Grid::new("recent_grid").show(ui, |ui| {
                             for (i, path) in paths.iter().enumerate() {
@@ -2946,7 +3007,10 @@ impl App {
                         }
                     }
                 });
-            if !paths.is_empty() && ui.button("清空最近打开").clicked() {
+            if self.recent_query.trim().is_empty()
+                && !paths.is_empty()
+                && ui.button("清空最近打开").clicked()
+            {
                 self.perform(Action::ClearRecent);
             }
             if ui.button("关闭列表").clicked() {

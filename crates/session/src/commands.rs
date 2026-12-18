@@ -990,6 +990,43 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "home.search",
+        title: "按文件名或所在文件夹名搜索本窗口最近记录，返回 paths 和 folders",
+        effect: Effect::View,
+        params: &[opt("query", ParamKind::Text, "忽略大小写，空列全部文件")],
+        run: |s, args| {
+            let input = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let query = input.trim().to_lowercase();
+            let mut paths: Vec<String> = Vec::new();
+            let mut folders: Vec<&str> = Vec::new();
+            for entry in &s.recent {
+                let p = Path::new(entry);
+                let file_name = p
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let parent = p.parent().and_then(|d| d.to_str()).unwrap_or_default();
+                let dir_name = p
+                    .parent()
+                    .and_then(|d| d.file_name())
+                    .and_then(|f| f.to_str())
+                    .unwrap_or_default()
+                    .to_lowercase();
+                if query.is_empty() || file_name.contains(&query) || dir_name.contains(&query) {
+                    paths.push(entry.clone());
+                }
+                if !query.is_empty() && dir_name.contains(&query) && !folders.contains(&parent) {
+                    folders.push(parent);
+                }
+            }
+            Ok(json!({"paths": paths, "folders": folders, "query": input}))
+        },
+    },
+    CommandSpec {
         id: "file.openRecent",
         title: "最近打开文件列表（仅本窗口本次运行，最新优先，路径交 file.open 打开）",
         effect: Effect::Query,
