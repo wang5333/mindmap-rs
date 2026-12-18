@@ -112,6 +112,28 @@ pub(crate) fn peek_store_dir(session: &Session) -> Option<PathBuf> {
     session.ephemeral_cloud_dir().map(Path::to_path_buf)
 }
 
+/// 需要跨重启保留的用户数据（最近打开列表等）使用的持久化目录。
+/// 与 [`peek_store_dir`] 的关键差别：**绝不回落到会话级临时目录**
+/// （`ephemeral_cloud_dir` 进程退出即被删除，写进去等于没写）。
+/// 依次为：显式云存储偏好 → `MINDMAP_CLOUD_ROOT` 环境变量 → 偏好目录下 cloud-store。
+pub(crate) fn persistent_store_dir(session: &Session) -> Option<PathBuf> {
+    if let Some(pref) = session
+        .preference(CLOUD_STORE_ROOT_PREF)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(PathBuf::from(pref));
+    }
+    if let Ok(env_dir) = std::env::var("MINDMAP_CLOUD_ROOT") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    session.prefs_dir().map(|d| d.join("cloud-store"))
+}
+
 /// 判断云端后端是否可用（显式配置了可写目录/HTTP 端点，或默认持久化目录可写）。
 pub(crate) fn is_cloud_available(session: &Session) -> bool {
     if configured_endpoint(session).is_some() {

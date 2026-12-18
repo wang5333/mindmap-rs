@@ -454,3 +454,173 @@ fn p1_48_drag_folder_builds_real_folder_link() {
     ok(&mut s, "edit.undo", json!({}));
     assert!(s.doc().find(&child_id).is_none());
 }
+
+// ---------- #22 file.openRecent 跨重启保留真实缺口 ----------
+
+#[test]
+fn p1_22_recent_persists_across_restart_without_cloud_config() {
+    // 未配置云存储时，打开文件写入的最近记录也必须跨「重启」（全新会话）保留：
+    // 持久化落在偏好目录下 cloud-store/recent.json，而不是会话级临时目录。
+    let dir = TempDir::new("p1-22-recent");
+    let prefs_path = dir.path("settings/preferences.json");
+    let doc_path = dir.path("doc.xmind");
+
+    // 第一段会话（绑定偏好目录）：创建并保存文件，再经 file.open 命令打开它
+    let mut first = Session::blank();
+    first
+        .load_preferences(std::path::PathBuf::from(&prefs_path))
+        .unwrap();
+    ok(&mut first, "file.saveAs", json!({"path": doc_path}));
+    ok(&mut first, "file.open", json!({"path": doc_path}));
+    drop(first); // 会话结束（模拟退出重启）
+
+    // recent.json 必须真实存在于偏好目录的持久化存储中
+    let recent_file = std::path::Path::new(&prefs_path)
+        .parent()
+        .unwrap()
+        .join("cloud-store")
+        .join("recent.json");
+    assert!(
+        recent_file.exists(),
+        "recent.json 必须持久化到偏好目录，而不是会话级临时目录"
+    );
+    let on_disk: Vec<String> =
+        serde_json::from_slice(&std::fs::read(&recent_file).unwrap()).unwrap();
+    assert!(
+        on_disk.iter().any(|p| p.ends_with("doc.xmind")),
+        "磁盘 recent.json 必须包含打开过的文件，实际：{on_disk:?}"
+    );
+
+    // 第二段全新会话（模拟重启）绑定同一偏好目录：不传 storeDir 也能查到记录
+    let mut second = Session::blank();
+    second
+        .load_preferences(std::path::PathBuf::from(&prefs_path))
+        .unwrap();
+    let rec = ok(&mut second, "file.openRecent", json!({}));
+    let paths: Vec<&str> = rec["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        paths.iter().any(|p| p.ends_with("doc.xmind")),
+        "跨重启后最近列表必须保留打开过的文件，实际：{paths:?}"
+    );
+    // 删除文件后如实汇报失效，pruneMissing 清理后跨会话保持
+    std::fs::remove_file(&doc_path).unwrap();
+    let rec2 = ok(&mut second, "file.openRecent", json!({}));
+    assert_eq!(rec2["missingCount"], 1);
+    let pruned = ok(
+        &mut second,
+        "file.openRecent",
+        json!({"pruneMissing": true}),
+    );
+    assert_eq!(pruned["prunedCount"], 1);
+    let mut third = Session::blank();
+    third
+        .load_preferences(std::path::PathBuf::from(&prefs_path))
+        .unwrap();
+    let rec3 = ok(&mut third, "file.openRecent", json!({}));
+    assert!(
+        rec3["paths"].as_array().unwrap().is_empty(),
+        "清理后跨会话必须保持空"
+    );
+}
+
+// ---------- #36 file.properties 真实版本数核对 ----------
+
+#[test]
+fn p1_36_properties_reports_real_versions_and_encryption() {
+    let dir = TempDir::new("p1-36-props");
+    let store_dir = dir.path("store");
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    add(&mut s, &r, "甲");
+    // 无版本时 versionCount 为 0
+    let p0 = ok(&mut s, "file.properties", json!({}));
+    assert_eq!(p0["versionCount"], 0);
+    assert_eq!(p0["encrypted"], false);
+    // 创建两个持久化版本后为 2，删除无关统计不干扰
+    ok(
+        &mut s,
+        "file.versionHistory",
+        json!({"action":"create","label":"v一","storeDir":store_dir}),
+    );
+    ok(
+        &mut s,
+        "file.versionHistory",
+        json!({"action":"create","label":"v二","storeDir":store_dir}),
+    );
+    let p2 = ok(&mut s, "file.properties", json!({}));
+    assert_eq!(p2["versionCount"], 2, "真实版本数");
+    // 加密文档如实汇报 encrypted
+    let enc_dir = TempDir::new("p1-36-enc");
+    let enc_path = enc_dir.path("enc.xmind");
+    let mut enc_src = Session::blank();
+    ok(
+        &mut enc_src,
+        "file.setPassword",
+        json!({ "password": "p1test密码" }),
+    );
+    ok(&mut enc_src, "file.saveAs", json!({"path": enc_path}));
+    let mut enc =
+        Session::open_with_password(std::path::Path::new(&enc_path), "p1test密码").unwrap();
+    let pe = ok(&mut enc, "file.properties", json!({}));
+    assert_eq!(pe["encrypted"], true, "加密文档必须如实汇报");
+}
+
+// ---------- #37 file.openAttachment 系统打开管线与失败反馈 ----------
+
+#[test]
+fn p1_37_open_attachment_launches_system_opener_and_reports() {
+    let dir = TempDir::new("p1-37-open");
+    let content = r#"[{"id":"s","rootTopic":{"id":"r","children":{"attached":[
+        {"id":"a","title":"带附件","href":"xap:resources/note.txt"}
+    ]}}}]"#;
+    let mut s = Session::from_bytes(stored_zip(&[
+        ("content.json", content.as_bytes()),
+        ("metadata.json", b"{}"),
+        (
+            "manifest.json",
+            br#"{"file-entries":{"content.json":{},"metadata.json":{},"resources/note.txt":{}}}"#,
+        ),
+        ("resources/note.txt", b"attachment-bytes"),
+    ]))
+    .unwrap();
+    let out = dir.path("note.txt");
+    // saveAndOpen：提取-保存-真实发起系统打开并反馈回执
+    let v = ok(
+        &mut s,
+        "file.openAttachment",
+        json!({"topic": "a", "path": out, "mode": "saveAndOpen", "confirmed": true, "opener": "/usr/bin/true"}),
+    );
+    assert_eq!(v["openRequested"], true);
+    assert_eq!(v["openAttempted"], true, "必须真实发起系统打开");
+    assert_eq!(v["openSpawned"], true);
+    assert_eq!(std::fs::read(&out).unwrap(), b"attachment-bytes");
+    // opener 明确不存在时反馈失败而不是假装成功
+    let v2 = ok(
+        &mut s,
+        "file.openAttachment",
+        json!({
+            "topic": "a",
+            "path": dir.path("note2.txt"),
+            "mode": "saveAndOpen",
+            "overwrite": true,
+            "confirmed": true,
+            "opener": "/nonexistent/definitely-not-a-real-opener"
+        }),
+    );
+    assert_eq!(v2["openAttempted"], true);
+    assert_eq!(v2["openSpawned"], false, "启动失败必须如实反馈");
+    assert!(v2["openError"].as_str().is_some());
+    // saveOnly 不发起打开
+    let v3 = ok(
+        &mut s,
+        "file.openAttachment",
+        json!({"topic": "a", "path": dir.path("note3.txt"), "mode": "saveOnly"}),
+    );
+    assert_eq!(v3["openRequested"], false);
+    assert_eq!(v3["openAttempted"], false);
+}

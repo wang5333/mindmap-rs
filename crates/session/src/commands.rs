@@ -1471,7 +1471,7 @@ static REGISTRY: &[CommandSpec] = &[
                     .map(str::trim)
                     .filter(|v| !v.is_empty())
                     .map(std::path::PathBuf::from)
-                    .or_else(|| crate::cloud_store::peek_store_dir(s))
+                    .or_else(|| crate::cloud_store::persistent_store_dir(s))
                 {
                     let _ = std::fs::create_dir_all(&dir);
                     if let Ok(bytes) = serde_json::to_vec_pretty(&s.recent) {
@@ -4572,7 +4572,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.openAttachment",
-        title: "将主题包内附件保存到本地并可选请求打开（saveAndOpen 前强制安全检查）",
+        title: "将主题包内附件提取保存到本地，saveAndOpen 时真实经平台层发起系统打开（macOS open / Windows start / xdg-open）并反馈启动结果，启动失败如实返回 openError；目标应用是否完成打开属系统行为无法核实时 openVerifiedInGui 恒为 false",
         effect: Effect::File,
         params: &[
             TOPIC,
@@ -4580,6 +4580,11 @@ static REGISTRY: &[CommandSpec] = &[
             opt("mode", ParamKind::Text, "saveAndOpen（默认）或 saveOnly"),
             opt("confirmed", ParamKind::Bool, "确认高危附件风险并放行打开"),
             opt("trust", ParamKind::Bool, "同时将该目标加入可信白名单"),
+            opt(
+                "opener",
+                ParamKind::Text,
+                "显式指定打开器可执行文件路径（测试/集成用），缺省按平台选择 open/start/xdg-open",
+            ),
             OVERWRITE,
         ],
         run: file_ops::open_attachment,

@@ -219,7 +219,8 @@ impl Session {
     }
 
     pub(crate) fn persist_recent_if_configured(&self) {
-        if let Some(dir) = cloud_store::peek_store_dir(self) {
+        // 最近打开列表必须跨重启保留：只用持久化目录，绝不写会话级临时目录（P1 #22）。
+        if let Some(dir) = cloud_store::persistent_store_dir(self) {
             let _ = std::fs::create_dir_all(&dir);
             if let Ok(bytes) = serde_json::to_vec_pretty(&self.recent) {
                 let _ = store::write_atomic(&dir.join("recent.json"), &bytes);
@@ -232,7 +233,7 @@ impl Session {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-            .or_else(|| cloud_store::peek_store_dir(self));
+            .or_else(|| cloud_store::persistent_store_dir(self));
         if let Some(d) = dir
             && let Ok(bytes) = std::fs::read(d.join("recent.json"))
             && let Ok(disk_list) = serde_json::from_slice::<Vec<String>>(&bytes)
