@@ -12,6 +12,7 @@ pub use elements::marker_groups;
 mod fields;
 mod find_replace;
 mod raster;
+mod relationship;
 mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
 mod palette;
@@ -1706,6 +1707,17 @@ static REGISTRY: &[CommandSpec] = &[
             ),
         ],
         run: boundary::resize,
+    },
+    CommandSpec {
+        id: "rel.add",
+        title: "在两个主题之间插入一条联系（关系线），返回联系 ID",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "恰好两个同一画布上的主题 ID：第一个是起点 end1，第二个是终点 end2",
+        )],
+        run: relationship::add,
     },
     CommandSpec {
         id: "rel.resetPoints",
