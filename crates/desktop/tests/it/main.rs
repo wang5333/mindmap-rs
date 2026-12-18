@@ -4620,3 +4620,39 @@ fn summary_resize_desktop() {
     let end = doc(&h).summary_range(doc(&h).find(id).unwrap()).unwrap().2;
     assert_eq!(end, 0);
 }
+
+#[test]
+fn desktop_rel_reset_points() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/sdk-swift-example0-two-sheets-image.xmind");
+
+    let mut h = harness();
+
+    // 打开文件
+    h.state_mut().perform(Action::OpenPath(path));
+    h.run();
+
+    // 选中 relationships 面板
+    h.state_mut().perform(Action::SelectRelationships);
+    h.run();
+
+    // 点击"重设控制点"按钮
+    h.get_by_label("重设控制点").click();
+    h.run();
+
+    // 核对 controlPoints 已被移除
+    assert!(
+        doc(&h).sheets()[0].extra["relationships"][0]
+            .get("controlPoints")
+            .is_none()
+    );
+
+    // Undo 恢复
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert!(
+        doc(&h).sheets()[0].extra["relationships"][0]
+            .get("controlPoints")
+            .is_some()
+    );
+}

@@ -3150,3 +3150,75 @@ fn summary_resize_session() {
         assert!(snapshot.content_eq(s.doc()));
     }
 }
+
+#[test]
+fn rel_reset_points() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/sdk-swift-example0-two-sheets-image.xmind");
+    let mut s = Session::open(&path).unwrap();
+
+    let original = s.doc().clone();
+    let id = "8efd1fe9-5cf2-4c48-a615-8d8a09ab38b5";
+
+    // 前置断言：该联系确实有 controlPoints
+    assert!(
+        s.doc().sheets()[0].extra["relationships"][0]
+            .get("controlPoints")
+            .is_some()
+    );
+
+    // 首次执行：移除 controlPoints，changed = true
+    assert_eq!(
+        ok(&mut s, "rel.resetPoints", json!({ "relationship": id }))["changed"],
+        true
+    );
+    assert!(
+        s.doc().sheets()[0].extra["relationships"][0]
+            .get("controlPoints")
+            .is_none()
+    );
+
+    // 重复执行：无变更，changed = false
+    assert_eq!(
+        ok(&mut s, "rel.resetPoints", json!({ "relationship": id }))["changed"],
+        false
+    );
+
+    // undo 恢复 controlPoints
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(
+        s.doc().sheets()[0].extra["relationships"][0]
+            .get("controlPoints")
+            .is_some()
+    );
+
+    assert!(s.doc().content_eq(&original));
+    // redo 再次删除
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(
+        s.doc().sheets()[0].extra["relationships"][0]
+            .get("controlPoints")
+            .is_none()
+    );
+
+    // 无效 id 返回错误
+    assert!(
+        run(
+            &mut s,
+            "rel.resetPoints",
+            json!({ "relationship": "bad-id" })
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn reset_rejects_unknown_point_data() {
+    let mut s = from_content(
+        r#"[{"id":"page","rootTopic":{"id":"root"},"relationships":[{"id":"r","controlPoints":{"0":{"x":0,"y":2,"other":4}}}]}]"#,
+    );
+    let original = s.doc().clone();
+    assert!(run(&mut s, "rel.resetPoints", json!({"relationship":"r"})).is_err());
+    assert!(s.doc().content_eq(&original));
+    assert!(!s.is_dirty());
+}

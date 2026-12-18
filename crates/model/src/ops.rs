@@ -18,6 +18,12 @@ const SHEET_RESERVED: [&str; 4] = ["id", "title", "rootTopic", "relationships"];
 /// 原子操作。每个操作成功后都返回能把文档恢复原状的逆操作。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+    SetRelationshipPoints {
+        sheet: usize,
+        id: String,
+        value: Option<Value>,
+        position: Option<usize>,
+    },
     SetSummaryRange {
         topic: TopicKey,
         start: usize,
@@ -109,6 +115,28 @@ pub enum Op {
 }
 
 impl Document {
+    fn relationship_mut(&mut self, sheet: usize, id: &str) -> Result<&mut Extra, ModelError> {
+        let arr = self
+            .sheets
+            .get_mut(sheet)
+            .ok_or(ModelError::NoSuchSheet)?
+            .extra
+            .get_mut("relationships")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| ModelError::ReservedField("relationships".into()))?;
+        let mut matches = arr
+            .iter_mut()
+            .filter(|v| v.get("id").and_then(Value::as_str) == Some(id));
+        let map = matches
+            .next()
+            .ok_or_else(|| ModelError::ReservedField(id.to_owned()))?
+            .as_object_mut()
+            .ok_or_else(|| ModelError::ReservedField(id.to_owned()))?;
+        if id.is_empty() || matches.next().is_some() {
+            return Err(ModelError::ReservedField(id.to_owned()));
+        }
+        Ok(map)
+    }
     pub fn summary_range(
         &self,
         topic: TopicKey,
@@ -165,6 +193,51 @@ impl Document {
     /// 应用一个操作并返回逆操作。失败时文档不变。
     pub fn apply(&mut self, op: Op) -> Result<Op, ModelError> {
         let inverse = match op {
+            Op::SetRelationshipPoints {
+                sheet,
+                id,
+                value,
+                position,
+            } => {
+                let map = self.relationship_mut(sheet, &id)?;
+
+                // 校验新旧 controlPoints：只允许缺失或非空对象
+                for old in map.get("controlPoints").into_iter().chain(value.as_ref()) {
+                    let obj = old
+                        .as_object()
+                        .ok_or(ModelError::ReservedField("controlPoints".into()))?;
+                    if obj.is_empty() {
+                        return Err(ModelError::ReservedField("controlPoints".into()));
+                    }
+                    for (k, v) in obj {
+                        if k != "0" && k != "1" {
+                            return Err(ModelError::ReservedField("controlPoints".into()));
+                        }
+                        let pt = v
+                            .as_object()
+                            .ok_or(ModelError::ReservedField("controlPoints".into()))?;
+                        if pt.len() != 2
+                            || !pt.contains_key("x")
+                            || !pt.contains_key("y")
+                            || !pt["x"].is_number()
+                            || !pt["y"].is_number()
+                        {
+                            return Err(ModelError::ReservedField("controlPoints".into()));
+                        }
+                    }
+                }
+
+                // 委托 set_field 完成实际写入并返回 (旧值, 位置) 用于逆操作
+                let (old_value, pos) = set_field(map, "controlPoints", value, position);
+
+                // 尾表达式：构造逆 Op
+                Op::SetRelationshipPoints {
+                    sheet,
+                    id,
+                    value: old_value,
+                    position: pos,
+                }
+            }
             Op::SetSummaryRange { topic, start, end } => {
                 let (parent, idx, old_s, old_e) = self.summary_range(topic)?;
                 let p = self.require_live(parent)?;
@@ -198,25 +271,8 @@ impl Document {
                 value,
                 position,
             } => {
-                let arr = self
-                    .sheets
-                    .get_mut(sheet)
-                    .ok_or(ModelError::NoSuchSheet)?
-                    .extra
-                    .get_mut("relationships")
-                    .and_then(Value::as_array_mut)
-                    .ok_or_else(|| ModelError::ReservedField("relationships".into()))?;
-                let mut matches = arr
-                    .iter_mut()
-                    .filter(|v| v.get("id").and_then(Value::as_str) == Some(id.as_str()));
-                let map = matches
-                    .next()
-                    .ok_or_else(|| ModelError::ReservedField(id.clone()))?
-                    .as_object_mut()
-                    .ok_or_else(|| ModelError::ReservedField(id.clone()))?;
-                if id.is_empty()
-                    || matches.next().is_some()
-                    || map.contains_key("attributedTitle")
+                let map = self.relationship_mut(sheet, &id)?;
+                if map.contains_key("attributedTitle")
                     || map.get("title").is_some_and(|v| !v.is_string())
                     || map.get("titleUnedited").is_some_and(|v| !v.is_boolean())
                 {

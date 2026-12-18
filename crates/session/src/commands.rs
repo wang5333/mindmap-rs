@@ -1175,6 +1175,24 @@ static REGISTRY: &[CommandSpec] = &[
         run: resize_summary,
     },
     CommandSpec {
+        id: "rel.resetPoints",
+        title: "移除联系的自定义控制点，恢复默认连线。仅支持已核实的 x、y 坐标",
+        effect: Effect::Edit,
+        params: &[
+            opt(
+                "sheet",
+                ParamKind::Sheet,
+                "画布 ID 或序号，窗口默认当前画布，无窗口默认第一张",
+            ),
+            req(
+                "relationship",
+                ParamKind::Text,
+                "select.relationships 返回的联系 ID",
+            ),
+        ],
+        run: reset_relationship_points,
+    },
+    CommandSpec {
         id: "rel.editTitle",
         title: "修改单条联系的纯文本标题，保留端点和控制点，拒绝覆盖富文本",
         effect: Effect::Edit,
@@ -2723,11 +2741,29 @@ fn resize_summary(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     }
     Ok(json!({"changed": changed}))
 }
-fn edit_relationship_title(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+/// 重设联系的控制点：移除 controlPoints 字段
+fn reset_relationship_points(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let sheet = sheet(s, args)?;
     let id =
-        text(args, "relationship").ok_or_else(|| CommandError::BadArgs("relationship".into()))?;
-    let title = text(args, "title").ok_or_else(|| CommandError::BadArgs("title".into()))?;
+        text(args, "relationship").ok_or_else(|| CommandError::BadArgs("缺少联系 ID".into()))?;
+
+    // 读取联系对象，确认存在
+    let obj = relationship(s, sheet, id)?;
+
+    // 仅当 controlPoints 存在时才执行删除
+    let changed = obj.get("controlPoints").is_some();
+    if changed {
+        s.apply(Op::SetRelationshipPoints {
+            sheet,
+            id: id.into(),
+            value: None,
+            position: None,
+        })?;
+    }
+
+    Ok(json!({ "changed": changed }))
+}
+fn relationship<'a>(s: &'a Session, sheet: usize, id: &str) -> Result<&'a Value, CommandError> {
     if id.is_empty() {
         return Err(CommandError::BadArgs("联系 ID 不能为空".into()));
     }
@@ -2742,10 +2778,19 @@ fn edit_relationship_title(s: &mut Session, args: &Args) -> Result<Value, Comman
     let obj = matches
         .next()
         .ok_or_else(|| CommandError::BadArgs(format!("找不到联系 {}", id)))?;
-    if matches.next().is_some() || obj.get("attributedTitle").is_some() {
-        return Err(CommandError::BadArgs(
-            "联系 ID 重复或含富文本，不能覆盖".into(),
-        ));
+    if matches.next().is_some() {
+        return Err(CommandError::BadArgs("联系 ID 重复".into()));
+    }
+    Ok(obj)
+}
+fn edit_relationship_title(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet = sheet(s, args)?;
+    let id =
+        text(args, "relationship").ok_or_else(|| CommandError::BadArgs("relationship".into()))?;
+    let title = text(args, "title").ok_or_else(|| CommandError::BadArgs("title".into()))?;
+    let obj = relationship(s, sheet, id)?;
+    if obj.get("attributedTitle").is_some() {
+        return Err(CommandError::BadArgs("联系含富文本，不能覆盖".into()));
     }
     let has_title = obj.get("title").and_then(Value::as_str) == Some(title);
     let no_placeholder = obj.get("titleUnedited").is_none();

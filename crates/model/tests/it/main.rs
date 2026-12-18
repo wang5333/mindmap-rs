@@ -561,6 +561,16 @@ fn random_relationship_text_edits_are_reversible() {
     let mut rng = Rng(2148);
     let mut backward = Vec::new();
     for i in 0..100 {
+        let points = (rng.below(2) == 1).then(|| serde_json::json!({"0":{"x":i,"y":-i}}));
+        backward.push(
+            doc.apply(Op::SetRelationshipPoints {
+                sheet: 0,
+                id: "line".into(),
+                value: points,
+                position: None,
+            })
+            .unwrap(),
+        );
         let placeholder = rng.below(2) == 1;
         let value = (rng.below(3) > 0).then(|| {
             if placeholder {

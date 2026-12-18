@@ -546,7 +546,7 @@ impl App {
         if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
         }
-        if id == "rel.editTitle" {
+        if matches!(id, "rel.editTitle" | "rel.resetPoints") {
             let mut args = args.clone();
             args.entry("sheet").or_insert(json!(self.sheet));
             return self.session.run(id, &args);
@@ -2547,6 +2547,7 @@ impl App {
         let mut clear = false;
         let mut selected_id: Option<String> = None;
         let mut edit = false;
+        let mut reset = None;
         egui::Panel::top("rel_sel").show(ui, |panel_ui| {
             panel_ui.horizontal(|h| {
                 if h.button("取消选择").clicked() {
@@ -2555,6 +2556,9 @@ impl App {
                 h.label(format!("已选联系 {}", n));
                 if n == 1 && matches!(self.session.access(), Access::Editable) {
                     edit = h.button("编辑联系标题").clicked();
+                    if h.button("重设控制点").clicked() {
+                        reset = self.relationships.first().cloned();
+                    }
                 }
                 egui::ScrollArea::horizontal().show(h, |sa| {
                     sa.horizontal(|row| {
@@ -2563,6 +2567,10 @@ impl App {
                             let button = row.button(title);
                             if matches!(self.session.access(), Access::Editable) {
                                 button.context_menu(|ui| {
+                                    if ui.button("重设控制点").clicked() {
+                                        reset = Some(id.clone());
+                                        ui.close();
+                                    }
                                     if ui.button("编辑联系文字").clicked() {
                                         selected_id = Some(id.clone());
                                         edit = true;
@@ -2582,6 +2590,9 @@ impl App {
             self.relationships.clear();
         } else if let Some(id) = selected_id {
             self.relationships = vec![id];
+        }
+        if let Some(id) = reset {
+            self.run("rel.resetPoints", json!({"relationship":id}));
         }
         if edit {
             self.begin_relationship_edit();
