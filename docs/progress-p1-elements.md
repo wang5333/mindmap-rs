@@ -137,3 +137,9 @@
   - `p1_ics_export_serializes_count_until_exdate_roundtrip` —— 导出文件真实读回断言 COUNT=8/UNTIL=20261231/EXDATE 行与 20260508，完整导入往返后 count/until/excludeDates/repeat 四字段逐一保留。
 - **批次验证**：`cargo test -p mm-session --test it --locked` **539/539** 全绿；clippy 0 错误；fmt 干净。
 - **如实标注**：`step_forward` 对 Yearly 2 月 29 日锚定在平年回落到 2 月 28 日（本软件语义，docs 未定义）；`occurrence_index` 迭代步进上限 36600 次，超出范围的极端配置规则静默不命中（防御性上限，防畸形输入死循环）。
+
+## 补证批（commit 见 git log）：任务画布设置的 .xmind 包往返证据
+
+- **补证动机**：规格核心要求是「写字段必须随真实 .xmind 包往返」。前两批对任务面板字段（#230）与笔记（#218）已有包往返测试；本批补齐画布级设置的原版字段与扩展往返证据。
+- **验证证据**：`p1_task_sheet_settings_roundtrip_through_xmind_package` —— `file.saveAs` 写出真实包 → `Session::open` 重开 → 逐一断言：`nonWorkingDaysSkipping="skip"`、`topicTasksCreatorVisibility="hidden"` 两个原版画布字段；`org.xmind.ui.task.calendar` 扩展的 name/例外 count/until；`org.xmind.ui.task.highlight` 扩展的 filter 与主题集合。
+- **批次验证**：`cargo test -p mm-session --test it --locked` **540/540** 全绿；`cargo test --workspace --locked` 880/880 全绿（32 个测试二进制）；clippy 0 错误；fmt 干净。
