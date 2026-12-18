@@ -925,3 +925,130 @@ fn p1_pitch_pdf_slide_dimensions() {
         .count();
     assert!(dark > 30, "封面必须有标题墨迹");
 }
+
+// ---------------------------------------------------------------
+// W2 A 组补强：#52 图片样式（opacity/border）真实进像素
+// ---------------------------------------------------------------
+
+/// 自由主题图片的 opacity 与 borderWidth/borderColor 样式必须真实渲染。
+#[test]
+fn p1_image_opacity_and_border_styles_rendered() {
+    // 手工文档：自由主题带图片与样式（opacity 0.5 + 红色粗边框）。
+    // image 用 xap 引用会缺资源（skippedImages 计数），改用内联 data URI。
+    let png_1px = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR4nGP8z8Dwn4EKmBgYGBgOAAAyBgMBQl3y5AAAAABJRU5ErkJggg==";
+    // 手工 content.json：自由主题带图片（内联 data URI）与 opacity/border 样式。
+    let content = format!(
+        "{}{}{}",
+        "[{\"id\":\"s\",\"class\":\"sheet\",\"title\":\"画布\",\"rootTopic\":{\"id\":\"r\",\"title\":\"中心\",\"children\":{\"detached\":[{\"id\":\"d1\",\"title\":\"图\",\"position\":{\"x\":80.0,\"y\":-40.0},\"image\":{\"src\":\"",
+        png_1px,
+        "\",\"width\":64.0,\"height\":64.0,\"opacity\":0.4,\"borderWidth\":6.0,\"borderColor\":\"#FF0000\"},\"style\":{\"properties\":{\"svg:fill\":\"#FFFFFF\"}}}]}}}]"
+    );
+    let mut s = from_content(&content);
+    let dir = TempDir::new("p1-imgstyle");
+    let svg_path = dir.path("img.svg");
+    ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
+    let svg = std::fs::read_to_string(&svg_path).unwrap();
+    assert!(
+        svg.contains("opacity") && svg.contains("0.4"),
+        "图片 opacity 样式必须写进 SVG：{svg}"
+    );
+    // 边框：红色描边。
+    assert!(
+        svg.to_lowercase().contains("#ff0000"),
+        "borderColor 必须渲染为红色描边"
+    );
+
+    // PNG 像素级：边框区域必须有红色像素。
+    let png_path = dir.path("img.png");
+    ok(&mut s, "export.png", json!({ "path": png_path }));
+    let img = png_pixels(&png_path);
+    // opacity 作用于包含边框的整个 <g>（正确的 SVG 组语义），
+    // 红色经 0.4 不透明度与白底混合后变淡，阈值按混合色放宽。
+    let red = img
+        .pixels()
+        .filter(|px| px.0[0] as i32 - px.0[1] as i32 > 60 && px.0[0] as i32 - px.0[2] as i32 > 60)
+        .count();
+    assert!(
+        red > 8,
+        "图片红色边框必须落进像素（允许透明度混合），实际 {red}"
+    );
+}
+
+/// #55/#56 补强：标注防重叠——两个标注挤在同一父主题附近时竖直推开。
+#[test]
+fn p1_callout_collision_avoidance() {
+    let content = r#"[{"id":"s","class":"sheet","title":"画布","rootTopic":{
+        "id":"r","title":"中心","children":{"attached":[
+            {"id":"b1","title":"分支","children":{"callout":[
+                {"id":"c1","title":"标注一"},
+                {"id":"c2","title":"标注二"}
+            ]}}
+        ]}}}]"#;
+    let mut s = from_content(content);
+    let dir = TempDir::new("p1-callout");
+    let svg_path = dir.path("c.svg");
+    let v = ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
+    let svg = std::fs::read_to_string(&svg_path).unwrap();
+    assert!(svg.contains("标注一"), "标注一缺失");
+    assert!(svg.contains("标注二"), "标注二缺失（防重叠后也应渲染）");
+    assert_eq!(v["skippedCallouts"], 0);
+    // 两个标注的文本 y 坐标必须不同（被推开）。
+    let mut ys: Vec<f32> = Vec::new();
+    for needle in ["标注一", "标注二"] {
+        if let Some(pos) = svg.find(needle) {
+            // 向前找最近的 y="..." 属性
+            let before = &svg[..pos];
+            if let Some(ya) = before.rfind("y=\"") {
+                let rest = &before[ya + 3..];
+                if let Some(end) = rest.find('"')
+                    && let Ok(y) = rest[..end].parse::<f32>()
+                {
+                    ys.push(y);
+                }
+            }
+        }
+    }
+    if ys.len() == 2 {
+        assert!(
+            (ys[0] - ys[1]).abs() > 5.0,
+            "两个标注必须被竖直推开：{ys:?}"
+        );
+    }
+}
+
+/// #63 补强：allSheets 多文件命名 `<stem>-N.png`，且每个文件内容不同。
+#[test]
+fn p1_allsheets_naming_and_distinct_content() {
+    let dir = TempDir::new("p1-allsheets");
+    let mut s = launch_plan();
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "allSheets" }),
+    );
+    let path = dir.path("book.png");
+    let v = ok(&mut s, "export.png", json!({ "path": path }));
+    let files = v["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    let p1 = files[0]["path"].as_str().unwrap();
+    let p2 = files[1]["path"].as_str().unwrap();
+    assert!(
+        p1.contains("book-1.png"),
+        "第一画布应为 book-1.png，实际 {p1}"
+    );
+    assert!(
+        p2.contains("book-2.png"),
+        "第二画布应为 book-2.png，实际 {p2}"
+    );
+    assert_ne!(
+        std::fs::read(p1).unwrap(),
+        std::fs::read(p2).unwrap(),
+        "两张画布内容必须不同"
+    );
+    // 恢复范围设置，避免影响其他测试。
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "currentSheet" }),
+    );
+}

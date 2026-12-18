@@ -887,9 +887,10 @@ fn callouts_for(
     let parent_rect = parent_node.rect;
     let parent_cx = parent_rect.x + parent_rect.w / 2.0;
     let parent_cy = parent_rect.center_y();
-    // 障碍：父节点 + 全部可见后代（docs/format/06 §3.4）。
+    // 障碍：父节点 + 全部可见后代（docs/format/06 §3.4）；
+    // 已放置的标注也计入障碍，否则同父多个标注会叠在一起。
     let end = subtree_end(&layout.nodes, parent_index);
-    let obstacles: Vec<Rect> = layout.nodes[parent_index..end]
+    let mut obstacles: Vec<Rect> = layout.nodes[parent_index..end]
         .iter()
         .map(|n| n.rect)
         .collect();
@@ -960,6 +961,7 @@ fn callouts_for(
         } else {
             (cx, node.rect.y)
         };
+        obstacles.push(node.rect);
         out.callouts.push(CalloutDraw {
             node,
             tail: (from, (parent_cx, parent_cy)),
