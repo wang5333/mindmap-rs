@@ -3693,3 +3693,11 @@ fn svg_export_reports_skipped_relationships() {
     assert_eq!(v["skippedRelationships"], 2);
     assert_eq!(v["skippedRelationshipTitles"], 2);
 }
+
+// P1 攻坚并行批次测试模块（占位，各批次在其中追加真实行为测试）。
+mod p1_ai;
+mod p1_edit;
+mod p1_elements;
+mod p1_export;
+mod p1_layout;
+mod p1_media;
