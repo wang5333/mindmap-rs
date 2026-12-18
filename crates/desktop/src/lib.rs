@@ -18,6 +18,7 @@ mod overview;
 mod panel;
 mod pitch;
 mod raster;
+pub mod relzone_canvas;
 mod search;
 mod toolbar;
 mod zen;
@@ -71,6 +72,8 @@ pub enum Action {
     DistributeH,
     AlignBottom,
     AddFloating,
+    /// W8：切换专区创建工具（激活后空白拖拽创建专区）。
+    ZoneTool,
     AddChild,
     AddSibling {
         before: bool,
@@ -381,6 +384,10 @@ pub struct App {
     typing: bool,
     blank_click: Option<(u64, usize, egui::Pos2)>,
     drag: Option<canvas::Drag>,
+    /// W8：画布上选中的专区 id（点击专区本体/标题），用于显示 resize 手柄。
+    zone_selected: Option<String>,
+    /// W8：专区创建工具是否激活（激活时空白拖拽创建专区而非平移）。
+    zone_tool: bool,
     /// 画布上一帧在窗口里的位置。
     canvas_area: egui::Rect,
     close_window: bool,
@@ -456,6 +463,8 @@ impl App {
             typing: false,
             blank_click: None,
             drag: None,
+            zone_selected: None,
+            zone_tool: false,
             canvas_area: egui::Rect::NOTHING,
             close_window: false,
             quit: false,
@@ -1367,6 +1376,14 @@ impl App {
                 if !self.session.view().outliner {
                     self.add_floating(self.floating_menu_point());
                 }
+            }
+            Action::ZoneTool => {
+                self.zone_tool = !self.zone_tool;
+                self.status = Some(if self.zone_tool {
+                    "专区创建：在空白处拖出矩形".to_string()
+                } else {
+                    "已退出专区创建".to_string()
+                });
             }
             Action::AddChild => self.add_child(),
             Action::AddSibling { before } => self.add_sibling(before),

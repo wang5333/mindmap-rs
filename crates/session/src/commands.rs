@@ -49,6 +49,8 @@ mod selection;
 mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
+// zone.autoFit 持续重算尾钩（P1 #208，供 Session::run_internal 事务收尾调用）。
+pub(crate) use zone::autofit_continuous_pass;
 mod account_help_ext;
 mod ai_account_ext;
 mod ai_ops_ext;

@@ -12,6 +12,45 @@ pub(crate) struct Tree {
     /// 每个节点可见的子主题在 `nodes` 里的下标。
     pub children: Vec<Vec<usize>>,
     pub skipped_aux: usize,
+    /// 因专区折叠（zones[].folded）而隐藏的成员主题及其后代数量。
+    pub zone_hidden: usize,
+}
+
+/// 画布 `sheet.extra["zones"]` 里折叠专区引用的主题 id 集合。
+/// 依据 docs/format/02 §7：专区 items 是主题 id 数组，folded 为真时原版画布
+/// 隐藏成员；隐藏范围按成员整棵子树处理（成员一藏其后代无法排版，未经原版确认，
+/// 审计条目 zone.fold 要求「成员不排版不绘制，验证坐标不存在」）。
+pub(crate) fn folded_zone_items(
+    doc: &Document,
+    root: TopicKey,
+) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    let Some(page) = doc.sheet_of(root) else {
+        return out;
+    };
+    let Some(zones) = doc
+        .sheets()
+        .get(page)
+        .and_then(|sheet| sheet.extra.get("zones"))
+        .and_then(|v| v.as_array())
+    else {
+        return out;
+    };
+    for zone in zones {
+        if zone.get("folded").and_then(|v| v.as_bool()) != Some(true) {
+            continue;
+        }
+        if let Some(items) = zone.get("items").and_then(|v| v.as_array()) {
+            for item in items {
+                if let Some(id) = item.as_str()
+                    && !id.is_empty()
+                {
+                    out.insert(id.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn floating_position(topic: &mm_model::Topic) -> Option<(f32, f32)> {
@@ -36,7 +75,10 @@ pub(crate) fn measure(
         nodes: Vec::new(),
         children: Vec::new(),
         skipped_aux: 0,
+        zone_hidden: 0,
     };
+    // 专区折叠：folded 专区的成员 id 集合（02 §7）。命中者整棵子树不排版。
+    let folded_zone_items = folded_zone_items(doc, root);
     // 画布级笔记/任务显示设置与 task.highlight 集合（见 docs/format/02 §1、§13.1）。
     let mut sheet_notes_display = "icon";
     let mut sheet_tasks_display = "block";
@@ -108,6 +150,13 @@ pub(crate) fn measure(
         let Some(topic) = doc.topic(key) else {
             continue;
         };
+        // 专区折叠消费点：成员（及其整棵子树）不排版、不绘制，数量如实计入
+        // zone_hidden。根主题即使被 items 引用也绝不隐藏——否则整张画布消失，
+        // 画布上不再有任何可交互对象，与专区「圈起一批主题」的语义不符。
+        if key != root && folded_zone_items.contains(topic.id.as_str()) {
+            tree.zone_hidden += doc.walk(key).count();
+            continue;
+        }
         let Some(style) = styles.topic(key).cloned() else {
             continue;
         };

@@ -516,6 +516,12 @@ impl Session {
             }
             _ => (spec.run)(self, args),
         };
+        // 专区 autoFitContent 持续重算（P1 #208）：命令成功且事务内已有修改时，
+        // 把 autoFit 专区的几何适配并入同一事务，撤销时与成员修改原子还原。
+        // 失败不升级：重算只是布局几何刷新，排版临时失败不应拖垮原命令。
+        if result.is_ok() {
+            commands::autofit_continuous_pass(self, id);
+        }
         let txn = self.txn.take().unwrap_or_default();
         let result = result.and_then(|value| {
             commands::clipboard::check_removed(self, &txn.backward)?;

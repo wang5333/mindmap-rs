@@ -242,7 +242,42 @@ fn render_svg(scene: &SceneInput, spec: &SvgFrame) -> String {
     let _ = write!(out, r#"<g transform="translate({dx:.1} {dy:.1})">"#);
 
     if let Some(ads) = adornments {
-        // 外框在最底层（被框的内容之上再加主题节点）。
+        // 专区在最底层：按 zones 数组顺序（层序）依次画，后画者压先画者（P1 #214-217）。
+        // 主题与附加物全部画在专区之上——专区是内容的「地板」，不是遮挡物。
+        for zone in &ads.zones {
+            let dash = if zone.dashed {
+                r#" stroke-dasharray="6 4""#
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                r#"<rect class="zone-body" data-zone-id="{}" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="4" fill="{}" fill-opacity="{:.2}" stroke="{}" stroke-width="{:.1}"{dash}/>"#,
+                escape(&zone.id),
+                zone.body.x,
+                zone.body.y,
+                zone.body.w,
+                zone.body.h,
+                zone.fill.0.to_hex(),
+                zone.fill.1,
+                zone.stroke.to_hex(),
+                zone.stroke_width,
+            );
+            if let (Some((tx, ty, text, color)), Some(tr)) = (&zone.title, &zone.title_rect) {
+                let _ = write!(
+                    out,
+                    r#"<rect class="zone-title-bg" x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="3" fill="{}" fill-opacity="0.85"/><text class="zone-title" x="{tx:.1}" y="{ty:.1}" font-size="14" fill="{}">{}</text>"#,
+                    tr.x,
+                    tr.y,
+                    tr.w,
+                    tr.h,
+                    zone.stroke.to_hex(),
+                    color.to_hex(),
+                    escape(text)
+                );
+            }
+        }
+        // 外框在专区之上、主题节点之下。
         for boundary in &ads.boundaries {
             let fill_attr = match boundary.fill {
                 Some((color, opacity)) => {

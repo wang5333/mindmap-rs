@@ -814,3 +814,170 @@ pub(super) fn arrange_forward(session: &mut Session, args: &Args) -> Result<Valu
 pub(super) fn arrange_backward(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     arrange_zone(session, args, LayerMove::Backward)
 }
+
+// ---- #208 zone.autoFit 持续重算（W8 追加）----
+//
+// 语义（audit #208：「成员变化后自动持续重算」）：
+// 任何非几何类编辑命令成功后，引擎在本命令的事务内重算所有
+// `autoFitContent = true` 且未折叠的专区几何，使其包围成员主题的布局包围盒
+// （padding 与 zone.resizeToFit 一致取 24）。重算产出的 Op 并入同一事务，
+// 撤销时成员修改与专区几何原子还原。
+//
+// 坐标约定：专区 position/size 按布局坐标系解读（未经原版确认，
+// docs/observed/03 只固定了字段形态，未逆向坐标原点；本仓库导出裁切
+// zone_rect_in_layout 已按布局坐标使用，这里保持一致）。
+
+/// 不参与持续重算的命令：显式几何类命令（用户意图优先，不被尾钩覆盖）、
+/// 创建类（初始几何是用户/拖拽给定）与撤销重做。
+const AUTOFIT_SKIP_COMMANDS: &[&str] = &[
+    "edit.undo",
+    "edit.redo",
+    "zone.create",
+    "zone.fromSelection",
+    "zone.createByDrag",
+    "zone.resize",
+    "zone.resizeToFit",
+    "zone.autoFit",
+    "zone.duplicate",
+];
+
+/// autoFit 适配的成员包围盒留白（与 zone.resizeToFit 默认一致）。
+const AUTOFIT_PADDING: f64 = 24.0;
+
+/// 布局先序序列中 `nodes[i]` 整棵子树的包围盒（成员主题的可见后代一并算入，
+/// 否则孙主题会伸出专区外）。子树是先序连续段：遇到 depth 回退即结束。
+fn subtree_bbox(layout: &mm_layout::SheetLayout, i: usize) -> (f64, f64, f64, f64) {
+    let depth = layout.nodes[i].depth;
+    let mut end = i + 1;
+    while end < layout.nodes.len() && layout.nodes[end].depth > depth {
+        end += 1;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for node in &layout.nodes[i..end] {
+        let x = f64::from(node.rect.x);
+        let y = f64::from(node.rect.y);
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x + f64::from(node.rect.w));
+        max_y = max_y.max(y + f64::from(node.rect.h));
+    }
+    (min_x, min_y, max_x, max_y)
+}
+
+/// 计算一张画布里某专区成员主题（含各自可见子树）的布局包围盒（布局坐标）。
+/// 成员缺失或不在布局里（例如父分支被折叠）时跳过。
+fn member_bbox(
+    doc: &mm_model::Document,
+    layout: &mm_layout::SheetLayout,
+    items: &[String],
+) -> Option<(f64, f64, f64, f64)> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut found = false;
+    for id in items {
+        let Some(key) = doc.find(id) else { continue };
+        let Some(at) = layout.nodes.iter().position(|n| n.topic == key) else {
+            continue;
+        };
+        found = true;
+        let (sx0, sy0, sx1, sy1) = subtree_bbox(layout, at);
+        min_x = min_x.min(sx0);
+        min_y = min_y.min(sy0);
+        max_x = max_x.max(sx1);
+        max_y = max_y.max(sy1);
+    }
+    found.then_some((min_x, min_y, max_x, max_y))
+}
+
+/// 编辑命令事务内的专区持续适配。失败不致命：无法排版时跳过（如实放弃本轮），
+/// 因为临时中间态（如批处理中的引用缺失）不应使整条命令失败。
+/// 返回是否有专区几何被重算（供测试与诊断）。
+pub(crate) fn autofit_continuous_pass(session: &mut Session, command_id: &str) -> bool {
+    if AUTOFIT_SKIP_COMMANDS.contains(&command_id) {
+        return false;
+    }
+    let sheet_count = session.doc().sheets().len();
+    let mut touched = false;
+    for sheet_idx in 0..sheet_count {
+        let zones = session.doc().sheets()[sheet_idx]
+            .extra
+            .get(ZONES_FIELD)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        // 快速通道：本画布没有任何 autoFit 且未折叠的专区就不用排版。
+        let needs_fit = zones.iter().any(|z| {
+            z.get("autoFitContent").and_then(Value::as_bool) == Some(true)
+                && z.get("folded").and_then(Value::as_bool) != Some(true)
+        });
+        if !needs_fit {
+            continue;
+        }
+        let Some(layout) = mm_layout::layout_sheet(
+            session.doc(),
+            sheet_idx,
+            &mm_layout::EstimateMeasurer,
+            &mm_layout::Metrics::default(),
+        ) else {
+            continue;
+        };
+        let mut next = zones.clone();
+        let mut sheet_changed = false;
+        for (idx, zone) in zones.iter().enumerate() {
+            if zone.get("autoFitContent").and_then(Value::as_bool) != Some(true)
+                || zone.get("folded").and_then(Value::as_bool) == Some(true)
+            {
+                continue;
+            }
+            let items: Vec<String> = zone
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some((min_x, min_y, max_x, max_y)) = member_bbox(session.doc(), &layout, &items)
+            else {
+                continue;
+            };
+            let nx = min_x - AUTOFIT_PADDING;
+            let ny = min_y - AUTOFIT_PADDING;
+            let nw = (max_x - min_x) + AUTOFIT_PADDING * 2.0;
+            let nh = (max_y - min_y) + AUTOFIT_PADDING * 2.0;
+            let cur_x = zone.pointer("/position/x").and_then(Value::as_f64);
+            let cur_y = zone.pointer("/position/y").and_then(Value::as_f64);
+            let cur_w = zone.pointer("/size/width").and_then(Value::as_f64);
+            let cur_h = zone.pointer("/size/height").and_then(Value::as_f64);
+            let same = matches!((cur_x, cur_y, cur_w, cur_h), (Some(x), Some(y), Some(w), Some(h))
+                if (x - nx).abs() < 0.5 && (y - ny).abs() < 0.5 && (w - nw).abs() < 0.5 && (h - nh).abs() < 0.5);
+            if same {
+                continue;
+            }
+            if nx.abs() > MAX_ABS_COORD
+                || ny.abs() > MAX_ABS_COORD
+                || nw > MAX_ABS_COORD
+                || nh > MAX_ABS_COORD
+            {
+                continue;
+            }
+            let Some(obj) = next.get_mut(idx).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            write_pos_xy(obj, nx, ny).ok();
+            write_size_wh(obj, nw, nh).ok();
+            sheet_changed = true;
+        }
+        if sheet_changed && set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, next).is_ok() {
+            touched = true;
+        }
+    }
+    touched
+}

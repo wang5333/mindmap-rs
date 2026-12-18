@@ -666,6 +666,8 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         Action::FitScreen,
         Action::ToggleOutline,
         Action::TogglePanel,
+        // W8：专区创建工具是纯窗口交互（激活画布拖拽手势），同缩放类一样不进引擎。
+        Action::ZoneTool,
     ];
     let mut shortcuts = Vec::new();
     for menu in &menus {
@@ -5234,3 +5236,14 @@ fn zen_popovers_without_selection() {
 mod pitch;
 
 mod raster;
+
+mod relzone;
+
+/// W8：菜单动作常量（Action 是 pub 枚举，测试直接构造）。
+pub(crate) fn zone_tool_action() -> Action {
+    Action::ZoneTool
+}
+
+pub(crate) fn undo_action() -> Action {
+    Action::Undo
+}

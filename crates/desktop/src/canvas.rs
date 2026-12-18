@@ -69,6 +69,33 @@ pub(crate) enum Drag {
         key: mm_model::TopicKey,
         origin: Vec2,
     },
+    /// W8：拖拽创建专区（文档坐标）。
+    ZoneCreate {
+        origin: (f32, f32),
+        current: (f32, f32),
+    },
+    /// W8：拖动专区手柄调整大小（文档坐标）。
+    ZoneResize {
+        zone: String,
+        handle: crate::relzone_canvas::ZoneHandle,
+        /// 锁定的纵横比（lockRatio 开启时的原宽高比）。
+        ratio: Option<f32>,
+        current: (f32, f32, f32, f32),
+    },
+    /// W8：拖动关系线控制点（文档坐标）。
+    RelControl {
+        rel: String,
+        point: &'static str,
+        anchor: (f32, f32),
+        live: (f32, f32),
+    },
+    /// W8：拖动外框范围手柄。
+    BoundaryEdge {
+        parent: mm_model::TopicKey,
+        parent_id: String,
+        boundary: String,
+        is_start: bool,
+    },
 }
 
 /// 概要范围的两个拖动手柄：一个改起点，一个改终点。
@@ -240,6 +267,11 @@ impl App {
             painter.rect_filled(area, 0.0, Color32::WHITE);
             return;
         };
+        // W8：关系线/专区/外框的画布几何（与导出同规则，纯读文档与布局）。
+        let rz_rels =
+            crate::relzone_canvas::sheet_relationships(self.session.doc(), self.sheet, &layout);
+        let rz_zones = crate::relzone_canvas::sheet_zones(self.session.doc(), self.sheet);
+        let rz_boundaries = crate::relzone_canvas::sheet_boundaries(self.session.doc(), &layout);
         self.load_textures(ui.ctx(), &layout);
         let center = area.center();
 
@@ -288,6 +320,15 @@ impl App {
                     && !response.double_clicked()
                     && next.is_some()
                     && self.selected() == next.as_deref();
+                // W8：未命中主题时按层序命中专区（标题框或本体），选中用于显示手柄。
+                self.zone_selected = if next.is_none() {
+                    pointer.and_then(|pos| {
+                        let w = (pos - center - view.pan) / view.zoom;
+                        crate::relzone_canvas::zone_hit_at(&rz_zones, w.x, w.y).map(|(id, _)| id)
+                    })
+                } else {
+                    None
+                };
                 self.select_one(next);
                 self.toolbar_reclicked = reclicked;
             }
@@ -330,21 +371,119 @@ impl App {
                     self.drag = Some(Drag::BoxSelect { origin: pos });
                 }
             } else {
-                self.commit_edit();
-                self.drag = Some(match node {
-                    Some(node)
-                        if node > 0
-                            && editable
-                            && response.drag_started_by(egui::PointerButton::Primary) =>
-                    {
-                        Drag::Topic {
-                            node,
-                            key: layout.nodes[node].topic,
-                            origin: (pos - center - view.pan) / view.zoom,
+                // W8：relzone 手势判定（纯加法）——优先级：控制点 > 选中专区手柄 > 外框手柄 > 专区工具创建。
+                // 全部换算成文档坐标判定；命中其一就不再落入主题拖动/平移。
+                let wpos = (pos - center - view.pan) / view.zoom;
+                let wp = (wpos.x, wpos.y);
+                let primary = response.drag_started_by(egui::PointerButton::Primary);
+                let rel_drag = (editable && primary)
+                    .then(|| crate::relzone_canvas::rel_control_handle_at(&rz_rels, wp.0, wp.1))
+                    .flatten()
+                    .and_then(|(rel, point)| {
+                        let (_, geo) = rz_rels.iter().find(|(id, _)| *id == rel)?;
+                        let anchor = if point == "0" { geo.end1 } else { geo.end2 };
+                        Some(Drag::RelControl {
+                            rel,
+                            point,
+                            anchor,
+                            live: wp,
+                        })
+                    });
+                let zone_resize_drag = rel_drag
+                    .is_none()
+                    .then(|| {
+                        if !(editable && primary) || node.is_some() {
+                            return None;
                         }
-                    }
-                    _ => Drag::Pan,
+                        let zsel = self.zone_selected.as_deref()?;
+                        let zone = rz_zones.iter().find(|z| z.id == zsel)?;
+                        let (hit_id, handle) = crate::relzone_canvas::zone_handle_at(
+                            std::slice::from_ref(zone),
+                            wp.0,
+                            wp.1,
+                        )?;
+                        if hit_id != zsel {
+                            return None;
+                        }
+                        let ratio = self
+                            .session
+                            .doc()
+                            .sheets()
+                            .get(self.sheet)?
+                            .extra
+                            .get("zones")?
+                            .as_array()?
+                            .iter()
+                            .find(|z| z.get("id").and_then(serde_json::Value::as_str) == Some(zsel))
+                            .and_then(|z| z.get("lockRatio"))
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false)
+                            .then_some(zone.body.w / zone.body.h.max(0.001));
+                        let geo = crate::relzone_canvas::zone_resize_geometry(
+                            zone.body,
+                            handle,
+                            wp,
+                            ratio.is_some(),
+                        );
+                        Some(Drag::ZoneResize {
+                            zone: zsel.to_string(),
+                            handle,
+                            ratio,
+                            current: geo,
+                        })
+                    })
+                    .flatten();
+                let boundary_drag = (rel_drag.is_none()
+                    && zone_resize_drag.is_none()
+                    && editable
+                    && primary)
+                    .then(|| crate::relzone_canvas::boundary_handle_at(&rz_boundaries, wp.0, wp.1))
+                    .flatten()
+                    .and_then(|(parent, boundary, is_start)| {
+                        let parent_id = self.id_of(parent)?;
+                        Some(Drag::BoundaryEdge {
+                            parent,
+                            parent_id,
+                            boundary,
+                            is_start,
+                        })
+                    });
+                let zone_create_drag = (rel_drag.is_none()
+                    && zone_resize_drag.is_none()
+                    && boundary_drag.is_none()
+                    && editable
+                    && primary
+                    && self.zone_tool
+                    && node.is_none())
+                .then_some(Drag::ZoneCreate {
+                    origin: wp,
+                    current: wp,
                 });
+
+                if let Some(drag) = rel_drag
+                    .or(zone_resize_drag)
+                    .or(boundary_drag)
+                    .or(zone_create_drag)
+                {
+                    self.commit_edit();
+                    self.drag = Some(drag);
+                } else {
+                    self.commit_edit();
+                    self.drag = Some(match node {
+                        Some(node)
+                            if node > 0
+                                && editable
+                                && response.drag_started_by(egui::PointerButton::Primary) =>
+                        {
+                            Drag::Topic {
+                                node,
+                                key: layout.nodes[node].topic,
+                                origin: (pos - center - view.pan) / view.zoom,
+                            }
+                        }
+                        _ => Drag::Pan,
+                    });
+                }
             }
         }
         let mut drop = None;
@@ -370,6 +509,38 @@ impl App {
                     preview = Some((*node, delta, floating));
                 }
             }
+            // W8：拖动过程中的实时状态更新（预览在绘制阶段按状态画出）。
+            Some(Drag::ZoneCreate { origin: _, current }) => {
+                if let Some(pos) = pointer {
+                    let w = (pos - center - self.view.pan) / self.view.zoom;
+                    *current = (w.x, w.y);
+                }
+            }
+            Some(Drag::ZoneResize {
+                zone,
+                handle,
+                ratio,
+                current,
+            }) => {
+                if let Some(pos) = pointer
+                    && let Some(z) = rz_zones.iter().find(|z| z.id == *zone)
+                {
+                    let w = (pos - center - self.view.pan) / self.view.zoom;
+                    *current = crate::relzone_canvas::zone_resize_geometry(
+                        z.body,
+                        *handle,
+                        (w.x, w.y),
+                        ratio.is_some(),
+                    );
+                }
+            }
+            Some(Drag::RelControl { live, .. }) => {
+                if let Some(pos) = pointer {
+                    let w = (pos - center - self.view.pan) / self.view.zoom;
+                    *live = (w.x, w.y);
+                }
+            }
+            Some(Drag::BoundaryEdge { .. }) => {}
             None => {}
         }
         if let Some(drag) = self.summary_edge_drag.as_mut()
@@ -429,6 +600,89 @@ impl App {
                 json!({"topic": id, "start": drag.start, "end": drag.end}),
             );
             ui.ctx().request_repaint();
+        }
+        // W8：relzone 拖动的松手执行（纯加法）——全部走命令注册表，撤销重做一致。
+        if response.drag_stopped_by(egui::PointerButton::Primary) {
+            match self.drag.take() {
+                Some(Drag::ZoneCreate { origin, current }) => {
+                    if let Some(mut args) =
+                        crate::relzone_canvas::zone_drag_create_args(origin, current)
+                    {
+                        // 成员 = 中心落入矩形的主题（纯函数换算，与布局一致）。
+                        let items = crate::relzone_canvas::topics_in_rect(
+                            self.session.doc(),
+                            &layout,
+                            (origin.0, origin.1, current.0, current.1),
+                        );
+                        if let Some(obj) = args.as_object_mut() {
+                            obj.insert("items".into(), serde_json::json!(items));
+                        }
+                        let ran = self.run("zone.createByDrag", args);
+                        if ran.is_some() {
+                            self.zone_tool = false;
+                            ui.ctx().request_repaint();
+                        }
+                    } else {
+                        // 形不成有效矩形：恢复拖动状态机为空。
+                    }
+                }
+                Some(Drag::ZoneResize { zone, current, .. }) => {
+                    let args = crate::relzone_canvas::zone_resize_args(&zone, current);
+                    if self.run("zone.resize", args).is_some() {
+                        ui.ctx().request_repaint();
+                    }
+                }
+                Some(Drag::RelControl {
+                    rel,
+                    point,
+                    anchor,
+                    live,
+                }) => {
+                    let args = crate::relzone_canvas::rel_drag_control_point_args(
+                        &rel, point, anchor, live,
+                    );
+                    if self.run("rel.dragControlPoint", args).is_some() {
+                        ui.ctx().request_repaint();
+                    }
+                }
+                Some(Drag::BoundaryEdge {
+                    parent,
+                    parent_id,
+                    boundary,
+                    is_start,
+                }) => {
+                    if let Some(pos) = pointer {
+                        let w = (pos - center - view.pan) / view.zoom;
+                        if let Some(index) = crate::relzone_canvas::boundary_drag_index(
+                            self.session.doc(),
+                            &layout,
+                            parent,
+                            (w.x, w.y),
+                        ) {
+                            // 读当前范围，只改被拖的一端。
+                            if let Some(b) = rz_boundaries.iter().find(|b| b.file_id == boundary)
+                                && let Some((cur_start, cur_end)) = b.range
+                            {
+                                let (start, end) = if is_start {
+                                    (index.min(cur_end), cur_end)
+                                } else {
+                                    (cur_start, index.max(cur_start))
+                                };
+                                let args = crate::relzone_canvas::boundary_resize_args(
+                                    &parent_id, &boundary, start, end,
+                                );
+                                if self.run("boundary.resize", args).is_some() {
+                                    ui.ctx().request_repaint();
+                                }
+                            }
+                        }
+                    }
+                }
+                other => {
+                    // 非 relzone 拖动：物归原主（后续逻辑不依赖它，平移/框选无需处理）。
+                    self.drag = other;
+                }
+            }
         }
         if !response.dragged() {
             self.drag = None;
@@ -527,6 +781,45 @@ impl App {
         });
 
         self.paint(ui, &painter, &layout, area, drop);
+        // W8：关系线 + 控制点/手柄 + 拖动预览画在主题节点之上。
+        {
+            let point = |x: f32, y: f32| center + self.view.pan + Vec2::new(x, y) * self.view.zoom;
+            let live_rel = match &self.drag {
+                Some(Drag::RelControl {
+                    rel, point, live, ..
+                }) => Some((rel.as_str(), *point, *live)),
+                _ => None,
+            };
+            let create_preview = match &self.drag {
+                Some(Drag::ZoneCreate { origin, current }) => {
+                    let r = crate::relzone_canvas::zone_drag_preview_rect(*origin, *current);
+                    Some(egui::Rect::from_min_max(
+                        point(r.x, r.y),
+                        point(r.right(), r.bottom()),
+                    ))
+                }
+                _ => None,
+            };
+            let resize_preview = match &self.drag {
+                Some(Drag::ZoneResize { current, .. }) => Some(*current),
+                _ => None,
+            };
+            if self.zen_colors().is_none() {
+                crate::relzone_canvas::paint_overlay(
+                    &painter,
+                    self.session.doc(),
+                    self.sheet,
+                    &layout,
+                    point,
+                    self.view.zoom,
+                    self.zone_selected.as_deref(),
+                    &rz_rels,
+                    live_rel,
+                    create_preview,
+                    resize_preview,
+                );
+            }
+        }
         let summary_preview = self.summary_edge_drag.and_then(|drag| {
             summary_geometry(
                 self.session.doc(),
@@ -934,6 +1227,17 @@ impl App {
         let zen = self.zen_colors();
         painter.rect_filled(area, 0.0, zen.map_or(color32(layout.background), |p| p[0]));
         let to_pos = |p: (f32, f32)| point(p.0, p.1);
+        // W8：专区（按层序）与外框体画在最底层，主题节点之前（与 SVG 导出同序）。
+        if zen.is_none() {
+            crate::relzone_canvas::paint_underlay(
+                painter,
+                self.session.doc(),
+                self.sheet,
+                layout,
+                point,
+                view.zoom,
+            );
+        }
 
         for link in &layout.links {
             let stroke = Stroke::new(
