@@ -138,6 +138,7 @@ impl App {
             }
             self.appearance_menu(ui);
             self.floating_toolbar_menu(ui);
+            self.raster_menu(ui);
         });
     }
 }

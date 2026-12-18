@@ -5,7 +5,7 @@
 //! 因为两者读的是同一份布局结果。
 
 mod raster;
-pub use raster::{RasterFormat, rasterize};
+pub use raster::{RasterFormat, RasterOptions, rasterize};
 mod markdown;
 mod opml;
 mod tree;

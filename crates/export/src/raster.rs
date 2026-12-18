@@ -50,12 +50,23 @@ impl RasterFormat {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct RasterOptions {
+    pub scale: u32,
+}
+impl Default for RasterOptions {
+    fn default() -> Self {
+        Self { scale: 1 }
+    }
+}
+
 /// 把文档渲染为图片字节流，同时返回像素宽高。
 ///
 /// * `doc`    — 文档模型。
 /// * `layout` — 已计算好的画布布局。
 /// * `image`  — 按路径查找嵌入图片的回调。
 pub fn rasterize(
+    options: &RasterOptions,
     format: RasterFormat,
     doc: &Document,
     layout: &SheetLayout,
@@ -113,18 +124,28 @@ pub fn rasterize(
         .map_err(|e| format!("SVG 解析失败: {e}"))?;
 
     let size = tree.size().to_int_size();
-    const MAX_SIDE: u32 = 16384;
-    const MAX_PIXELS: u32 = 32_000_000;
-
-    if size.width() > MAX_SIDE
-        || size.height() > MAX_SIDE
-        || size.width().saturating_mul(size.height()) > MAX_PIXELS
-    {
-        return Err("图片过大，单边最多 16384 像素，总计最多 3200 万像素".into());
+    let scale = options.scale;
+    if scale == 0 || scale > 3 {
+        return Err(format!("非法倍数: {scale}"));
     }
-    let w = size.width();
-    let h = size.height();
-
+    let w = size
+        .width()
+        .checked_mul(scale)
+        .ok_or_else(|| "宽度溢出".to_string())?;
+    let h = size
+        .height()
+        .checked_mul(scale)
+        .ok_or_else(|| "高度溢出".to_string())?;
+    if w > 16384 || h > 16384 {
+        return Err(format!("边长超限: {w}x{h}"));
+    }
+    let pixels = (w as u64)
+        .checked_mul(h as u64)
+        .ok_or_else(|| "像素总数溢出".to_string())?;
+    if pixels > 32_000_000 {
+        return Err(format!("像素总数超限: {pixels}"));
+    }
+    let transform = tiny_skia::Transform::from_scale(scale as f32, scale as f32);
     let mut pixmap =
         tiny_skia::Pixmap::new(w, h).ok_or_else(|| format!("画布创建失败: {w}x{h}"))?;
 
@@ -132,11 +153,7 @@ pub fn rasterize(
     if format == RasterFormat::Jpeg {
         pixmap.fill(tiny_skia::Color::WHITE);
     }
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::identity(),
-        &mut pixmap.as_mut(),
-    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
 
     let bytes = format.encode(&pixmap)?;
 

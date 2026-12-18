@@ -31,3 +31,14 @@ fn desktop_export_jpeg() {
     assert_eq!(&raw[0..2], &[0xFF, 0xD8], "是 JPEG");
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn image_scale_from_toolbar() {
+    let mut h = harness();
+    h.get_by_label("图片导出").click();
+    h.run();
+    h.get_by_label("200%").click();
+    h.run();
+    assert_eq!(h.state().session().view().raster.scale, 2);
+    assert!(!h.state().session().is_dirty());
+}

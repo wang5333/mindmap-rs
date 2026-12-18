@@ -16,6 +16,7 @@ mod outliner;
 mod overview;
 mod panel;
 mod pitch;
+mod raster;
 mod search;
 mod toolbar;
 mod zen;

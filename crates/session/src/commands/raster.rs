@@ -34,9 +34,14 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
     let image =
         |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
 
-    let (bytes, width, height, skipped) =
-        mm_export::rasterize(format, session.doc(), &layout, &image)
-            .map_err(CommandError::BadArgs)?;
+    let (bytes, width, height, skipped) = mm_export::rasterize(
+        &session.view().raster,
+        format,
+        session.doc(),
+        &layout,
+        &image,
+    )
+    .map_err(CommandError::BadArgs)?;
 
     store::write_atomic(path, &bytes)?;
 
@@ -49,4 +54,18 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
         "unsupportedStructure": layout.unsupported_structure,
         "skippedTopics": layout.skipped_aux,
     }))
+}
+
+pub(super) fn scale(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let n = args
+        .get("scale")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| CommandError::BadArgs("缺少 scale 参数".into()))?;
+    if !(1..=3).contains(&n) {
+        return Err(CommandError::BadArgs(format!(
+            "scale 仅支持 1、2、3，收到 {n}"
+        )));
+    }
+    s.view.raster.scale = n as u32;
+    Ok(json!({"scale": n}))
 }

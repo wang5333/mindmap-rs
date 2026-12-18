@@ -1379,6 +1379,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: resources::save_topic_image,
     },
     CommandSpec {
+        id: "export.image.scale",
+        title: "设置当前文档图片导出的缩放",
+        effect: Effect::View,
+        params: &[req(
+            "scale",
+            ParamKind::Index,
+            "倍数 1、2、3，默认 1，应用于 PNG 与 JPEG",
+        )],
+        run: raster::scale,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,

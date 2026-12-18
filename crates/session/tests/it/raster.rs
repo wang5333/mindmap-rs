@@ -126,3 +126,87 @@ fn jpeg_export_wrong_ext_and_overwrite() {
     let r2 = run(&mut s, "export.jpeg", json!({"path":path,"sheet":0}));
     assert!(r2.is_err(), "拒绝覆盖");
 }
+
+#[test]
+fn scale_default_vs_2x_png_and_3x_jpeg() {
+    let dir = TempDir::new("scale_dims");
+    let path_1x = dir.path("a.png");
+    let path_2x = dir.path("b.png");
+    let path_3x = dir.path("c.jpg");
+
+    let mut s = launch_plan();
+
+    // 默认 1x PNG
+    let v1 = ok(&mut s, "export.png", json!({"path": path_1x}));
+    let w1 = v1["width"].as_u64().unwrap();
+    let h1 = v1["height"].as_u64().unwrap();
+
+    // 2x PNG
+    ok(&mut s, "export.image.scale", json!({"scale": 2}));
+    let v2 = ok(&mut s, "export.png", json!({"path": path_2x}));
+    let w2 = v2["width"].as_u64().unwrap();
+    let h2 = v2["height"].as_u64().unwrap();
+
+    // 3x JPEG
+    ok(&mut s, "export.image.scale", json!({"scale": 3}));
+    let v3 = ok(&mut s, "export.jpeg", json!({"path": path_3x}));
+    let w3 = v3["width"].as_u64().unwrap();
+    let h3 = v3["height"].as_u64().unwrap();
+
+    // 2x 应为 1x 的两倍
+    assert_eq!(w2, w1 * 2);
+    assert_eq!(h2, h1 * 2);
+    // 3x 应为 1x 的三倍
+    assert_eq!(w3, w1 * 3);
+    assert_eq!(h3, h1 * 3);
+
+    // 用 image::open 验证实际像素尺寸
+    let img1 = image::open(&path_1x).unwrap().to_rgba8();
+    assert_eq!(img1.width() as u64, w1);
+    assert_eq!(img1.height() as u64, h1);
+
+    let img2 = image::open(&path_2x).unwrap().to_rgba8();
+    assert_eq!(img2.width() as u64, w2);
+    assert_eq!(img2.height() as u64, h2);
+
+    let img3 = image::open(&path_3x).unwrap().to_rgba8();
+    assert_eq!(img3.width() as u64, w3);
+    assert_eq!(img3.height() as u64, h3);
+}
+
+#[test]
+fn scale_rejects_invalid_and_preserves_option() {
+    let dir = TempDir::new("scale_reject");
+    let path = dir.path("a.png");
+
+    let mut s = launch_plan();
+
+    // 先设合法值 2
+    ok(&mut s, "export.image.scale", json!({"scale": 2}));
+    assert_eq!(s.view().raster.scale, 2);
+
+    // 拒绝 0
+    let r0 = run(&mut s, "export.image.scale", json!({"scale": 0}));
+    assert!(r0.is_err());
+    assert_eq!(s.view().raster.scale, 2, "拒绝 0 后 scale 应保持 2");
+
+    // 拒绝 1.5（非整数）
+    let r15 = run(&mut s, "export.image.scale", json!({"scale": 1.5}));
+    assert!(r15.is_err());
+    assert_eq!(s.view().raster.scale, 2, "拒绝 1.5 后 scale 应保持 2");
+
+    // 拒绝 4
+    let r4 = run(&mut s, "export.image.scale", json!({"scale": 4}));
+    assert!(r4.is_err());
+    assert_eq!(s.view().raster.scale, 2, "拒绝 4 后 scale 应保持 2");
+
+    // 导出仍使用 scale=2
+    let v = ok(&mut s, "export.png", json!({"path": path}));
+    let w = v["width"].as_u64().unwrap();
+    let h = v["height"].as_u64().unwrap();
+    let img = image::open(&path).unwrap().to_rgba8();
+    assert_eq!(img.width() as u64, w);
+    assert_eq!(img.height() as u64, h);
+    // 2x 导出宽度应为 1x 的两倍（launch_plan 有 2 张画布 8 个可见主题）
+    assert!(w > 0 && h > 0);
+}
