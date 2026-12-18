@@ -1913,6 +1913,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: sheet_add,
     },
     CommandSpec {
+        id: "sheet.copy",
+        title: "拷贝整张画布到窗口内独立快照，返回 id、title 和主题数 count。拒绝未建模的范围、关系、层序及缺失资源",
+        effect: Effect::View,
+        params: &[opt(
+            "sheet",
+            ParamKind::Sheet,
+            "源画布 ID 或序号，连接窗口默认当前画布，无窗口默认第一张",
+        )],
+        run: clipboard::copy_sheet,
+    },
+    CommandSpec {
         id: "sheet.duplicate",
         title: "复制画布并插在原画布之后，返回新画布 id、sheetIndex 和 rootTopic。受保护的引用和未建模范围不支持复制",
         effect: Effect::Edit,

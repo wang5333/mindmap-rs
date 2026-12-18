@@ -95,6 +95,7 @@ pub enum Action {
     PreviousSheet,
     NextSheet,
     AddSheet,
+    CopySheet(usize),
     DuplicateSheet(usize),
     RemoveSheet(usize),
     RenameSheet(usize),
@@ -837,6 +838,7 @@ impl App {
             id,
             "edit.goToCentral"
                 | "topic.addFloating"
+                | "sheet.copy"
                 | "sheet.duplicate"
                 | "sheet.prev"
                 | "sheet.next"
@@ -1213,6 +1215,11 @@ impl App {
             Action::AddSheet => {
                 if self.run("sheet.add", json!({})).is_some() {
                     self.switch_sheet(self.session.doc().sheets().len().saturating_sub(1));
+                }
+            }
+            Action::CopySheet(index) => {
+                if let Some(result) = self.run("sheet.copy", json!({"sheet":index})) {
+                    self.status = Some(format!("已拷贝画布，共 {} 个主题", result["count"]));
                 }
             }
             Action::DuplicateSheet(index) => {
@@ -2104,6 +2111,10 @@ impl App {
                         chosen = Some(Action::RenameSheet(index));
                     }
                     tab.context_menu(|ui| {
+                        if ui.button("拷贝画布").clicked() {
+                            chosen = Some(Action::CopySheet(index));
+                            ui.close();
+                        }
                         if ui
                             .add_enabled(
                                 matches!(self.session.access(), Access::Editable),

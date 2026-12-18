@@ -131,6 +131,7 @@ impl Action {
             Action::StartEdit => "topic.setTitle",
             Action::PreviousSheet => "sheet.prev",
             Action::NextSheet => "sheet.next",
+            Action::CopySheet(_) => "sheet.copy",
             Action::DuplicateSheet(_) => "sheet.duplicate",
             Action::AddSheet => "sheet.add",
             Action::RemoveSheet(_) => "sheet.remove",
@@ -723,6 +724,7 @@ impl App {
                         sheet + 1 < self.session.doc().sheets().len(),
                         true,
                     ),
+                    entry("拷贝当前画布", Action::CopySheet(sheet), None, true, true),
                     entry(
                         "复制当前画布",
                         Action::DuplicateSheet(sheet),

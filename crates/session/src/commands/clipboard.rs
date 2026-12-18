@@ -1,4 +1,4 @@
-//! 窗口内的主题快照，不读写系统剪贴板。
+//! 窗口内的主题与画布快照，不读写系统剪贴板。
 use super::{Args, CommandError, Session};
 use crate::TopicClipboard;
 use mm_model::Op;
@@ -8,7 +8,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 fn snapshot(s: &Session, args: &Args) -> Result<TopicClipboard, CommandError> {
-    let targets = super::topic_edit::targets(s, args)?;
+    snapshot_keys(s, super::topic_edit::targets(s, args)?)
+}
+
+fn snapshot_keys(s: &Session, targets: Vec<TopicKey>) -> Result<TopicClipboard, CommandError> {
     if targets.is_empty() {
         return Err(CommandError::BadArgs(String::from("请先选择主题")));
     }
@@ -134,7 +137,11 @@ pub(super) fn cut(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
 }
 
 fn strings(t: &Topic) -> impl Iterator<Item = &str> {
-    let mut stack: Vec<_> = t.extra.values().collect();
+    extra_strings(&t.extra)
+}
+
+fn extra_strings(extra: &mm_model::Extra) -> impl Iterator<Item = &str> {
+    let mut stack: Vec<_> = extra.values().collect();
     std::iter::from_fn(move || {
         while let Some(v) = stack.pop() {
             match v {
@@ -149,6 +156,14 @@ fn strings(t: &Topic) -> impl Iterator<Item = &str> {
 }
 
 fn validate(s: &Session, clip: &TopicClipboard) -> Result<(), CommandError> {
+    validate_with_extra(s, clip, None)
+}
+
+fn validate_with_extra(
+    s: &Session,
+    clip: &TopicClipboard,
+    extra: Option<&mm_model::Extra>,
+) -> Result<(), CommandError> {
     let same = Arc::ptr_eq(&s.document_token, &clip.source);
     for id in &clip.external {
         if !same || s.doc().find(id).is_none() {
@@ -158,16 +173,20 @@ fn validate(s: &Session, clip: &TopicClipboard) -> Result<(), CommandError> {
         }
     }
     let mut checked = HashSet::new();
-    for (_, t) in &clip.nodes {
-        for path in strings(t).filter_map(|v| v.strip_prefix("xap:")) {
-            if !same {
-                return Err(CommandError::BadArgs(
-                    "含包内资源的主题只能在原文档内粘贴".into(),
-                ));
-            }
-            if checked.insert(path) && s.package().entry_bytes(path)?.is_none() {
-                return Err(CommandError::BadArgs(format!("缺少包内资源 {path}")));
-            }
+    for path in clip
+        .nodes
+        .iter()
+        .flat_map(|(_, t)| strings(t))
+        .chain(extra.into_iter().flat_map(extra_strings))
+        .filter_map(|v| v.strip_prefix("xap:"))
+    {
+        if !same {
+            return Err(CommandError::BadArgs(
+                "含包内资源的主题只能在原文档内粘贴".into(),
+            ));
+        }
+        if checked.insert(path) && s.package().entry_bytes(path)?.is_none() {
+            return Err(CommandError::BadArgs(format!("缺少包内资源 {path}")));
         }
     }
     Ok(())
@@ -288,4 +307,35 @@ pub(crate) fn check_removed(s: &Session, inverses: &[Op]) -> Result<(), CommandE
     }
 
     Ok(())
+}
+
+fn check_sheet(s: &Session, sheet: &mm_model::Sheet) -> Result<(), CommandError> {
+    super::sheet_fields::check_copyable(sheet)?;
+
+    for text in extra_strings(&sheet.extra) {
+        if text.starts_with("xmind:#") || s.doc().find(text).is_some() {
+            return Err(CommandError::BadArgs(format!(
+                "暂不支持画布级引用 {}",
+                text
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+pub(super) fn copy_sheet(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = super::sheet(s, args)?;
+    let sheet = s.doc().sheets()[index].clone();
+    check_sheet(s, &sheet)?;
+    let topics = snapshot_keys(s, vec![sheet.root])?;
+    validate_with_extra(s, &topics, Some(&sheet.extra))?;
+    let clip = Arc::new(crate::SheetClipboard { sheet, topics });
+    let val = json!({
+        "id": clip.sheet.id,
+        "title": clip.sheet.title,
+        "count": clip.topics.nodes.len(),
+    });
+    s.sheet_clipboard = Some(clip);
+    Ok(val)
 }

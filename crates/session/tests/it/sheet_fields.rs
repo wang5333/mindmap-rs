@@ -237,3 +237,82 @@ fn sheet_duplicate_refuses_opaque_ranges_and_protected_references_atomically() {
         assert!(!s.is_dirty() && !s.can_undo());
     }
 }
+
+#[test]
+fn copy_default_sheet() {
+    let mut s = from_content(
+        r#"[{"id":"sheet-1","title":"默认画布","rootTopic":{"id":"root-1","title":"根主题","children":{"attached":[{"id":"child-1","title":"子主题 A"},{"id":"child-2","title":"子主题 B"}]}}}]"#,
+    );
+    let before = s.doc().clone();
+
+    let val = ok(&mut s, "sheet.copy", json!({}));
+    assert_eq!(val["id"], json!("sheet-1"));
+    assert_eq!(val["title"], json!("默认画布"));
+    assert_eq!(val["count"], json!(3));
+
+    assert!(s.has_copied_sheet());
+    assert!(!s.has_copied_topics());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+    assert!(s.doc().content_eq(&before));
+}
+
+#[test]
+fn copy_non_first_sheet_by_id_with_internal_link() {
+    let mut s = from_content(
+        r#"[{"id":"sheet-1","title":"第一张","rootTopic":{"id":"root-1","title":"根一"}},{"id":"sheet-2","title":"第二张","rootTopic":{"id":"root-2","title":"根二","children":{"attached":[{"id":"child-2a","title":"子主题","href":"xmind:#root-2"}]}}}]"#,
+    );
+    let before = s.doc().clone();
+
+    let val = ok(&mut s, "sheet.copy", json!({ "sheet": "sheet-2" }));
+    assert_eq!(val["id"], json!("sheet-2"));
+    assert_eq!(val["count"], json!(2));
+
+    assert!(s.has_copied_sheet());
+    assert!(!s.has_copied_topics());
+    assert!(s.doc().content_eq(&before));
+}
+
+#[test]
+fn copy_sheet_not_found() {
+    let mut s = from_content(
+        r#"[{"id":"sheet-1","title":"画布一","rootTopic":{"id":"root-1","title":"根"}}]"#,
+    );
+
+    let result = run(&mut s, "sheet.copy", json!({ "sheet": "nonexistent" }));
+    assert!(result.is_err());
+    assert!(!s.has_copied_sheet());
+}
+
+#[test]
+fn copy_sheet_with_relationships_rejected() {
+    let mut s = from_content(
+        r#"[{"id":"sheet-1","title":"画布","rootTopic":{"id":"root-1","title":"根"},"relationships":[{"id":"rel-1","end1Id":"root-1","end2Id":"root-1","title":"关系"}]}]"#,
+    );
+
+    let result = run(&mut s, "sheet.copy", json!({}));
+    assert!(result.is_err());
+    assert!(!s.has_copied_sheet());
+}
+
+#[test]
+fn copy_sheet_with_boundaries_rejected() {
+    let mut s = from_content(
+        r#"[{"id":"sheet-1","title":"画布","rootTopic":{"id":"root-1","title":"根","children":{"attached":[{"id":"child-1","title":"子","boundaries":[{"range":"(0,0)"}]}]}}}]"#,
+    );
+
+    let result = run(&mut s, "sheet.copy", json!({}));
+    assert!(result.is_err());
+    assert!(!s.has_copied_sheet());
+}
+
+#[test]
+fn copy_sheet_with_missing_resource_rejected() {
+    let mut s = from_content(
+        r#"[{"id":"sheet-1","title":"画布","rootTopic":{"id":"root-1","title":"根","image":{"src":"xap:resources/missing.png"}}}]"#,
+    );
+
+    let result = run(&mut s, "sheet.copy", json!({}));
+    assert!(result.is_err());
+    assert!(!s.has_copied_sheet());
+}

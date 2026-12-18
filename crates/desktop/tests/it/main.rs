@@ -4217,3 +4217,21 @@ fn move_right_shortcut() {
     h.run();
     assert_eq!(children_of(&h, "中心主题"), ["B", "A"]);
 }
+
+#[test]
+fn copy_sheet_keeps_active() {
+    let mut h = harness();
+    h.state_mut().perform(Action::AddSheet);
+    h.run();
+    h.state_mut().perform(Action::CopySheet(0));
+    h.run();
+    assert_eq!(h.state().sheet(), 1);
+    assert!(h.state().session().has_copied_sheet());
+
+    let result = h
+        .state_mut()
+        .run_for_agent("sheet.copy", serde_json::json!({}).as_object().unwrap())
+        .unwrap();
+    assert_eq!(result["id"], doc(&h).sheets()[1].id);
+    assert_eq!(doc(&h).sheets().len(), 2);
+}

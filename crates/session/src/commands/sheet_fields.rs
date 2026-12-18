@@ -192,12 +192,7 @@ pub(super) fn topic_count(session: &mut Session, args: &Args) -> Result<Value, C
     )
 }
 
-/// 复制的命名、插入位置及样式 ID 的处理未经原版确认。
-/// 画布上的关系和层序可能引用主题或区域，尚不能安全重建这些引用。
-pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let index = sheet(session, args)?;
-    let doc = session.doc();
-    let source = &doc.sheets()[index];
+pub(super) fn check_copyable(source: &mm_model::Sheet) -> Result<(), CommandError> {
     for field in ["relationships", "zones", "arrangeableLayerOrder"] {
         if source
             .extra
@@ -209,6 +204,16 @@ pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, Com
             )));
         }
     }
+    Ok(())
+}
+
+/// 复制的命名、插入位置及样式 ID 的处理未经原版确认。
+/// 画布上的关系和层序可能引用主题或区域，尚不能安全重建这些引用。
+pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let doc = session.doc();
+    let source = &doc.sheets()[index];
+    check_copyable(source)?;
     // 插入操作的逆操作会移除整张画布。不能让副本绕过被引用主题的删除保护。
     if doc
         .walk(source.root)

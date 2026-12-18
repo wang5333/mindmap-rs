@@ -65,6 +65,11 @@ struct TopicClipboard {
     nodes: Vec<(TopicKey, Topic)>,
 }
 
+struct SheetClipboard {
+    sheet: Sheet,
+    topics: TopicClipboard,
+}
+
 pub struct Session {
     // 只有活动页持有其他会话，按标签顺序存放，跳过自身位置。
     inactive: Vec<Session>,
@@ -73,6 +78,7 @@ pub struct Session {
     tab_bar: Option<bool>,
     prefs: Preferences,
     document_token: Arc<()>,
+    sheet_clipboard: Option<Arc<SheetClipboard>>,
     topic_clipboard: Option<Arc<TopicClipboard>>,
     style_clipboard: Option<serde_json::Map<String, Value>>,
     toolbar_text: bool,
@@ -125,6 +131,7 @@ impl Session {
             prefs: Preferences::default(),
             toolbar_text: false,
             document_token: Arc::new(()),
+            sheet_clipboard: None,
             topic_clipboard: None,
             style_clipboard: None,
         }
@@ -160,6 +167,7 @@ impl Session {
             prefs: Preferences::default(),
             toolbar_text: false,
             document_token: Arc::new(()),
+            sheet_clipboard: None,
             topic_clipboard: None,
             style_clipboard: None,
         })
@@ -443,6 +451,10 @@ impl Session {
         self.style_clipboard.is_some()
     }
 
+    pub fn has_copied_sheet(&self) -> bool {
+        self.sheet_clipboard.is_some()
+    }
+
     pub fn has_copied_topics(&self) -> bool {
         self.topic_clipboard.is_some()
     }
@@ -450,6 +462,7 @@ impl Session {
     fn inherit_window_settings(&mut self, mut next: Session) -> Session {
         next.prefs = self.prefs.clone();
         next.tab_bar = self.tab_bar;
+        next.sheet_clipboard = self.sheet_clipboard.take();
         next.topic_clipboard = self.topic_clipboard.take();
         next.style_clipboard = self.style_clipboard.take();
         next.toolbar_text = self.toolbar_text;
