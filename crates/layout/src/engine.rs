@@ -1229,6 +1229,8 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     ),
                 };
                 // 防重叠：对所有已排好的普通主题外盒（不含标注自己与其子树）。
+                // 先前已定位的标注也是障碍（aux 节点的 rect 此时已是最终坐标），
+                // 否则同父多个标注会叠在同一默认位置。
                 let mut guard = 0;
                 'outer: loop {
                     guard += 1;
@@ -1242,7 +1244,12 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                         h: rect.h,
                     };
                     for (j, other) in tree.nodes.iter().enumerate() {
-                        if j == index || other.aux.is_some() {
+                        if j == index {
+                            continue;
+                        }
+                        // 概要/标注等尚未处理的 aux 节点仍是初始位置，不能当障碍；
+                        // 但已处理过的（j < index，rect 已被本轮平移到位）必须避让。
+                        if other.aux.is_some() && j >= index {
                             continue;
                         }
                         // 标注自己的后代不是障碍（它们随标注移动）。
