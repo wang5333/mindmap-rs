@@ -4488,3 +4488,22 @@ fn desktop_branch_only() {
     h.run();
     assert_eq!(h.state().layout().unwrap().nodes.len(), 2);
 }
+
+#[test]
+fn test_desktop_preferences() {
+    let mut h = harness();
+    h.state_mut().perform(Action::Preferences);
+    h.run();
+    h.get_by_label("深色").click();
+    h.run();
+    assert_eq!(h.state().session().appearance(), "dark");
+    // 测试：点击"显示添加主题按钮"复选框后值发生变化
+    let before = h.state().session().add_topic_button();
+    h.get_by_label("显示添加主题按钮").click();
+    h.run();
+    let after = h.state().session().add_topic_button();
+    assert_ne!(before, after);
+    h.get_by_label("完成设置").click();
+    h.run();
+    assert!(h.query_by_label("完成设置").is_none());
+}

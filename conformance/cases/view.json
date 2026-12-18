@@ -2,6 +2,17 @@
   "title": "视图与交互",
   "cases": [
     {
+      "id": "app.preferences.open",
+      "title": "打开偏好设置不改变文档",
+      "original": "preferences",
+      "source": "observed/01 §1.8、§5.1 窗口组",
+      "trust": "D",
+      "fixture": "default5",
+      "steps": [{"run": "app.preferences"}],
+      "expect": [{"unchanged": true}],
+      "note": "仅核对文档未变化。窗口形态和交互另行复测。"
+    },
+    {
       "id": "view.markerPanel.open",
       "title": "打开标记面板",
       "original": "workbench.toggleMarkerPanel",

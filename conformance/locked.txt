@@ -3,6 +3,7 @@ addChild.defaultTitle
 addParent.leaf
 addSibling.after
 addSibling.before
+app.preferences.open
 callout.add.branch
 callout.add.multiple
 clearText.branch

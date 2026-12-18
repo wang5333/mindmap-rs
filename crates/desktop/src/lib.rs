@@ -143,6 +143,7 @@ pub enum Action {
     TogglePanel,
     Find,
     GoToCentral,
+    Preferences,
     About,
     Quit,
 }
@@ -294,6 +295,7 @@ pub struct App {
     preview_texture: Option<egui::TextureHandle>,
     show_recent: bool,
     show_windows: bool,
+    show_preferences: bool,
     about: Option<Value>,
     status: Option<String>,
     pending: Option<Pending>,
@@ -359,6 +361,7 @@ impl App {
             preview_texture: None,
             show_recent: false,
             show_windows: false,
+            show_preferences: false,
             about: None,
             status: None,
             pending: None,
@@ -615,6 +618,11 @@ impl App {
             self.layout_stamp = None;
             self.center_root = true;
             self.view.pan = egui::Vec2::ZERO;
+            return Ok(result);
+        }
+        if id == "app.preferences" {
+            let result = self.session.run(id, args)?;
+            self.show_preferences = true;
             return Ok(result);
         }
         if id == "app.about" {
@@ -1457,6 +1465,9 @@ impl App {
             Action::Find => {
                 self.search.get_or_insert_default().focus = true;
             }
+            Action::Preferences => {
+                self.run("app.preferences", json!({}));
+            }
             Action::About => {
                 self.run("app.about", json!({}));
             }
@@ -1863,6 +1874,7 @@ impl App {
         if self.note_draft.is_none()
             && !self.show_recent
             && !self.show_windows
+            && !self.show_preferences
             && self.about.is_none()
             && self.preview_size().is_none()
         {
@@ -1953,6 +1965,7 @@ impl App {
         self.show_preview(&ctx);
         self.recent_dialog(&ctx);
         self.window_list_dialog(&ctx);
+        self.preferences_dialog(&ctx);
         self.about_dialog(&ctx);
         self.note_dialog(&ctx);
         self.unsaved_dialog(&ctx);
@@ -2664,6 +2677,73 @@ impl App {
         }
     }
 
+    fn preferences_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_preferences {
+            return;
+        }
+
+        let response = egui::Modal::new(egui::Id::unique("prefs")).show(ctx, |ui| {
+            ui.heading("偏好设置");
+            ui.add_space(8.0);
+            ui.label("外观模式");
+            ui.horizontal_wrapped(|ui| {
+                for (mode, label) in [("auto", "跟随系统"), ("default", "浅色"), ("dark", "深色")]
+                {
+                    if ui
+                        .selectable_label(self.session.appearance() == mode, label)
+                        .clicked()
+                    {
+                        self.run("pref.appearance", json!({"mode": mode}));
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.label("浮动工具栏");
+            ui.horizontal_wrapped(|ui| {
+                for (mode, label) in [
+                    ("always", "始终"),
+                    ("reclick", "再次点击"),
+                    ("never", "从不"),
+                ] {
+                    if ui
+                        .selectable_label(self.session.floating_toolbar_mode() == mode, label)
+                        .clicked()
+                    {
+                        self.run("pref.floatingToolbar", json!({"mode": mode}));
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.label("默认缩放");
+            ui.horizontal_wrapped(|ui| {
+                for z in Session::DEFAULT_ZOOMS {
+                    let pct = format!("{}%", z);
+                    if ui
+                        .selectable_label(self.session.default_zoom() == z, pct)
+                        .clicked()
+                    {
+                        self.run("pref.defaultZoom", json!({"percent": z}));
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            // 设置对话框中两组复选框
+            let mut guide = self.session.always_guideline();
+            if ui.checkbox(&mut guide, "始终显示智能辅助线").changed() {
+                self.run("pref.guideline", json!({"enabled": guide}));
+            }
+
+            let mut add_topic = self.session.add_topic_button();
+            if ui.checkbox(&mut add_topic, "显示添加主题按钮").changed() {
+                self.run("pref.addTopicButton", json!({"enabled": add_topic}));
+            }
+            ui.add_space(8.0);
+            ui.button("完成设置").clicked()
+        });
+        if response.inner || response.should_close() {
+            self.show_preferences = false;
+        }
+    }
     fn about_dialog(&mut self, ctx: &egui::Context) {
         let Some(v) = &self.about else {
             return;

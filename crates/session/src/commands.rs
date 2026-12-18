@@ -675,6 +675,21 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "app.preferences",
+        title: "显示当前设置，桌面打开设置",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            Ok(json!({
+                "appearance": s.appearance(),
+                "floatingToolbar": s.floating_toolbar_mode(),
+                "defaultZoom": s.default_zoom(),
+                "guideline": s.always_guideline(),
+                "addTopicButton": s.add_topic_button(),
+            }))
+        },
+    },
+    CommandSpec {
         id: "app.about",
         title: "关于 Mindmap，返回名称、版本、操作系统和处理器架构",
         effect: Effect::Query,

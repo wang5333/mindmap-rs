@@ -2929,3 +2929,16 @@ fn show_branch_only() {
     assert_eq!(s.outline_rows(0).len(), 4); // 甲乙丙 + root
     assert_eq!(s.doc().revision(), rev);
 }
+
+#[test]
+fn test_app_preferences() {
+    let mut s = Session::blank();
+    ok(&mut s, "pref.appearance", json!({"mode": "dark"}));
+    ok(&mut s, "pref.guideline", json!({"enabled": true}));
+    let result = run(&mut s, "app.preferences", json!({}));
+    assert!(result.is_ok());
+    let v = result.unwrap();
+    assert_eq!(v["appearance"], "dark");
+    assert_eq!(v["guideline"], true);
+    assert!(!s.is_dirty());
+}
