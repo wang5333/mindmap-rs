@@ -1694,6 +1694,25 @@ static REGISTRY: &[CommandSpec] = &[
         run: boundary::add,
     },
     CommandSpec {
+        id: "boundary.editTitle",
+        title: "修改外框的纯文本标题，保留范围和样式，拒绝覆盖富文本",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "topic",
+                ParamKind::Topic,
+                "外框所在的主题 ID（外框记在父主题上）",
+            ),
+            req(
+                "boundary",
+                ParamKind::Text,
+                "外框 ID，boundary.add 的返回值",
+            ),
+            req("title", ParamKind::Text, "新标题"),
+        ],
+        run: boundary::edit_title,
+    },
+    CommandSpec {
         id: "rel.resetPoints",
         title: "移除联系的自定义控制点，恢复默认连线。仅支持已核实的 x、y 坐标",
         effect: Effect::Edit,

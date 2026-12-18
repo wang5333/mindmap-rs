@@ -35,6 +35,14 @@ pub enum Op {
         topic: TopicKey,
         value: Option<Value>,
     },
+    /// 改某个外框对象（`boundaries[index]`）的一个字段，语义同 [`Op::SetTopicField`]。
+    SetBoundaryField {
+        topic: TopicKey,
+        index: usize,
+        key: String,
+        value: Option<Value>,
+        position: Option<usize>,
+    },
     /// 设置或清除主题的子项顺序锁。外框、概要加入后要锁住父主题的子主题顺序。
     SetOrderLocked {
         topic: TopicKey,
@@ -295,6 +303,34 @@ impl Document {
                     }
                 }
                 Op::SetBoundaryList { topic, value: old }
+            }
+            Op::SetBoundaryField {
+                topic,
+                index,
+                key,
+                value,
+                position,
+            } => {
+                self.require_live(topic)?;
+                if key == "id" {
+                    return Err(ModelError::ReservedField("boundaries".into()));
+                }
+                let obj = self
+                    .topic_mut(topic)?
+                    .extra
+                    .get_mut("boundaries")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|items| items.get_mut(index))
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(|| ModelError::ReservedField("boundaries".into()))?;
+                let (value, position) = set_field(obj, &key, value, position);
+                Op::SetBoundaryField {
+                    topic,
+                    index,
+                    key,
+                    value,
+                    position,
+                }
             }
             Op::SetOrderLocked { topic, locked } => {
                 self.require_live(topic)?;

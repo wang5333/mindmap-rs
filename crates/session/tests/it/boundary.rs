@@ -92,3 +92,53 @@ fn boundary_add_refuses_the_central_topic() {
     assert_eq!(err.code(), "bad-args");
     assert!(s.doc().content_eq(&before));
 }
+
+#[test]
+fn boundary_edit_title_sets_text_and_undoes() {
+    let (mut s, root, kids) = four();
+    let id = ok(&mut s, "boundary.add", json!({ "topic": kids[0] }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let before = s.doc().clone();
+    let result = ok(
+        &mut s,
+        "boundary.editTitle",
+        json!({ "topic": root, "boundary": id, "title": "外框标题" }),
+    );
+    assert_eq!(result["changed"], json!(true));
+    let list = field(&s, &root, "boundaries").unwrap();
+    assert_eq!(list[0]["title"], json!("外框标题"));
+    assert!(list[0].get("titleUnedited").is_none());
+    // 同样的标题再写一次：不产生新的修改。
+    let again = ok(
+        &mut s,
+        "boundary.editTitle",
+        json!({ "topic": root, "boundary": id, "title": "外框标题" }),
+    );
+    assert_eq!(again["changed"], json!(false));
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+
+    let err = run(
+        &mut s,
+        "boundary.editTitle",
+        json!({ "topic": root, "boundary": "no-such", "title": "x" }),
+    );
+    assert!(err.is_err());
+}
+
+#[test]
+fn boundary_edit_title_refuses_to_overwrite_rich_text() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[{"id":"a","title":"甲"}]},"boundaries":[{"id":"b1","range":"(0,0)","attributedTitle":[]}]}"#,
+    );
+    let err = run(
+        &mut s,
+        "boundary.editTitle",
+        json!({ "topic": "r", "boundary": "b1", "title": "新标题" }),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("富文本"));
+}

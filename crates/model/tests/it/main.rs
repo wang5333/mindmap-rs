@@ -730,6 +730,27 @@ fn boundary_ops_model_random() {
             doc.apply(Op::SetBoundaryList { topic: root, value })
                 .unwrap(),
         );
+        let count = doc
+            .topic(root)
+            .unwrap()
+            .extra
+            .get("boundaries")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len);
+        if count > 0 && rng.below(2) == 0 {
+            let at = rng.below(count);
+            let value = (rng.below(3) > 0).then(|| serde_json::json!(format!("标题{i}")));
+            backward.push(
+                doc.apply(Op::SetBoundaryField {
+                    topic: root,
+                    index: at,
+                    key: "title".into(),
+                    value,
+                    position: None,
+                })
+                .unwrap(),
+            );
+        }
         let locked = rng.below(2) == 0;
         backward.push(
             doc.apply(Op::SetOrderLocked {

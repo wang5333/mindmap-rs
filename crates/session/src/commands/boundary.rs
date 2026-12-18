@@ -1,8 +1,8 @@
 //! 外框：插入、改标题、调整范围。
 
-use super::Args;
+use super::{Args, required_topic, text};
 use crate::{CommandError, Session};
-use mm_model::{Op, Slot};
+use mm_model::{Op, Slot, TopicKey};
 use serde_json::{Value, json};
 
 /// 外框记在父主题的 `boundaries` 数组里，范围是被围住子主题在 `children()` 里的下标。
@@ -65,4 +65,58 @@ pub(super) fn add(session: &mut Session, args: &Args) -> Result<Value, CommandEr
         })?;
     }
     Ok(json!({ "id": id }))
+}
+
+/// 在主题的外框列表里按 ID 找下标。
+fn boundary_index(session: &Session, topic: TopicKey, id: &str) -> Result<usize, CommandError> {
+    let items = session
+        .doc()
+        .topic(topic)
+        .and_then(|t| t.extra.get("boundaries"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| CommandError::BadArgs("这个主题没有外框".into()))?;
+    items
+        .iter()
+        .position(|item| item.get("id").and_then(Value::as_str) == Some(id))
+        .ok_or_else(|| CommandError::BadArgs(format!("找不到外框 {id}")))
+}
+
+/// 改外框标题。和 rel.editTitle 一样：有富文本时拒绝覆盖，改完清掉默认标题标记。
+pub(super) fn edit_title(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let owner = required_topic(session, args, "topic")?;
+    let id = text(args, "boundary").ok_or_else(|| CommandError::BadArgs("boundary".into()))?;
+    let title = text(args, "title").ok_or_else(|| CommandError::BadArgs("title".into()))?;
+    let index = boundary_index(session, owner, id)?;
+    let obj = session
+        .doc()
+        .topic(owner)
+        .and_then(|t| t.extra.get("boundaries"))
+        .and_then(Value::as_array)
+        .and_then(|items| items.get(index))
+        .cloned()
+        .ok_or_else(|| CommandError::BadArgs(format!("找不到外框 {id}")))?;
+    if obj.get("attributedTitle").is_some() {
+        return Err(CommandError::BadArgs("外框含富文本，不能覆盖".into()));
+    }
+    let placeholder = obj.get("titleUnedited").is_some();
+    if obj.get("title").and_then(Value::as_str) == Some(title) && !placeholder {
+        return Ok(json!({"changed": false}));
+    }
+    session.apply(Op::SetBoundaryField {
+        topic: owner,
+        index,
+        key: "title".into(),
+        value: Some(json!(title)),
+        position: None,
+    })?;
+    if placeholder {
+        session.apply(Op::SetBoundaryField {
+            topic: owner,
+            index,
+            key: "titleUnedited".into(),
+            value: None,
+            position: None,
+        })?;
+    }
+    Ok(json!({"changed": true}))
 }
