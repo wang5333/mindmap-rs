@@ -122,3 +122,18 @@
 5. rollup 汇总进度为直接子任务进度平均（docs「推断」），仅 `panel: true` 时返回，不回写父任务字段。
 6. 跨画布依赖：数据层允许写入（保留原样），排期联动仅在同画布内进行（布局器单画布架构决定），如实标注。
 7. 工作日输入编号：沿用旧版自定义 0–6（0=周日）以保持既有测试语义，内部统一存 ISO 1–7 对齐原版 defaultWorkingDays。
+
+## 完善批（commit 见 git log）：#240 ICS RRULE 高级参数 COUNT/UNTIL/EXDATE
+
+- **改前问题**：ICS 导入只认 DTSTART 与 FREQ/INTERVAL，COUNT/UNTIL/EXDATE 未实现（第一批汇报如实标注的缺口）。
+- **改后实现**：
+  - `task_calc::CalendarRule` 增加 `count`/`until`/`exdates` 三字段，原版 `rules` 与旧版 `exceptions` 两条解析路径都填充；
+  - 命中逻辑：`applies` 依次判生效区间 → UNTIL 终止（含当天）→ EXDATE 排除 → 锚定命中 → COUNT 次数上限；次数序号 `occurrence_index` 用显式迭代步进（上限 36600 次约百年日频）；
+  - ICS 解析：`RRULE` 的 COUNT（1–10000 校验）/UNTIL（yyyymmdd→ISO）、`EXDATE` 独立属性行（逗号多值合并）；repeat=none 时高级字段清零避免误导；
+  - ICS 导出：RRULE 序列化 COUNT/UNTIL，EXDATE 独立行逗号合并；手工例外参数校验非法 until/excludeDates/count=0 全部拒绝；
+  - 排期触发闭环：`task.workingDays` 与 `task.globalSettings`（skip 开关）变更后立即沿依赖重排画布任务（同一事务原子可撤销）。
+- **验证证据**：
+  - `p1_ics_rrule_count_until_exdate_hit_logic` —— 真实命中验证：COUNT=3 的 day4/5/6 占用假期、day7 恢复（排期落点断言）；UNTIL 内 day25 周一假期生效落 day26、UNTIL 过期后 day32 周一恢复工作；EXDATE 排除 day18 周一假期落 day18，对照组（同规则无 EXDATE）落 day19，**差分对照证明排除语义真实生效**；
+  - `p1_ics_export_serializes_count_until_exdate_roundtrip` —— 导出文件真实读回断言 COUNT=8/UNTIL=20261231/EXDATE 行与 20260508，完整导入往返后 count/until/excludeDates/repeat 四字段逐一保留。
+- **批次验证**：`cargo test -p mm-session --test it --locked` **539/539** 全绿；clippy 0 错误；fmt 干净。
+- **如实标注**：`step_forward` 对 Yearly 2 月 29 日锚定在平年回落到 2 月 28 日（本软件语义，docs 未定义）；`occurrence_index` 迭代步进上限 36600 次，超出范围的极端配置规则静默不命中（防御性上限，防畸形输入死循环）。
