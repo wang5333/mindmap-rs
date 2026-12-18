@@ -179,6 +179,7 @@ impl Action {
             Action::SelectCallouts => "select.callouts",
             Action::Find => "edit.findReplace",
             Action::Preferences => "app.preferences",
+            Action::KeyAssist => "tools.keyAssist",
             Action::About => "app.about",
             Action::Quit => "app.quit",
             Action::SwitchSheet(_) => {
@@ -294,6 +295,13 @@ impl App {
                         "偏好设置…",
                         Action::Preferences,
                         key(CMD, Key::Comma),
+                        true,
+                        false,
+                    ),
+                    entry(
+                        "快捷键助手…",
+                        Action::KeyAssist,
+                        key(Modifiers::CTRL | SHIFT, Key::Slash),
                         true,
                         false,
                     ),

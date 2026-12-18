@@ -4507,3 +4507,23 @@ fn test_desktop_preferences() {
     h.run();
     assert!(h.query_by_label("完成设置").is_none());
 }
+
+#[test]
+fn test_keys_dialog_interaction() {
+    let mut h = harness();
+    h.state_mut().perform(Action::KeyAssist);
+    h.run();
+
+    // 点击"大纲"切换分页
+    h.get_by_label("大纲").click();
+    h.run();
+
+    // 大纲页应出现缩进
+    h.get_by_label("缩进");
+    h.run();
+
+    // 点击关闭助手后对话框消失
+    h.get_by_label("关闭助手").click();
+    h.run();
+    assert!(h.query_by_label("关闭助手").is_none());
+}

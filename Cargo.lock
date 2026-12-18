@@ -1940,6 +1940,7 @@ dependencies = [
 name = "mm-session"
 version = "0.1.0"
 dependencies = [
+ "mm-catalog",
  "mm-export",
  "mm-format-xmind",
  "mm-import",

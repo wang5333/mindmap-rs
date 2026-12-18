@@ -144,6 +144,7 @@ pub enum Action {
     Find,
     GoToCentral,
     Preferences,
+    KeyAssist,
     About,
     Quit,
 }
@@ -296,6 +297,9 @@ pub struct App {
     show_recent: bool,
     show_windows: bool,
     show_preferences: bool,
+    key_page: String,
+    key_query: String,
+    show_keys: bool,
     about: Option<Value>,
     status: Option<String>,
     pending: Option<Pending>,
@@ -362,6 +366,9 @@ impl App {
             show_recent: false,
             show_windows: false,
             show_preferences: false,
+            key_page: String::new(),
+            key_query: String::new(),
+            show_keys: false,
             about: None,
             status: None,
             pending: None,
@@ -623,6 +630,13 @@ impl App {
         if id == "app.preferences" {
             let result = self.session.run(id, args)?;
             self.show_preferences = true;
+            return Ok(result);
+        }
+        if id == "tools.keyAssist" {
+            let result = self.session.run(id, args)?;
+            self.show_keys = true;
+            self.key_page = result["page"].as_str().unwrap_or("导图").into();
+            self.key_query = result["query"].as_str().unwrap_or_default().into();
             return Ok(result);
         }
         if id == "app.about" {
@@ -1468,6 +1482,9 @@ impl App {
             Action::Preferences => {
                 self.run("app.preferences", json!({}));
             }
+            Action::KeyAssist => {
+                self.run("tools.keyAssist", json!({}));
+            }
             Action::About => {
                 self.run("app.about", json!({}));
             }
@@ -1875,6 +1892,7 @@ impl App {
             && !self.show_recent
             && !self.show_windows
             && !self.show_preferences
+            && !self.show_keys
             && self.about.is_none()
             && self.preview_size().is_none()
         {
@@ -1966,6 +1984,7 @@ impl App {
         self.recent_dialog(&ctx);
         self.window_list_dialog(&ctx);
         self.preferences_dialog(&ctx);
+        self.keys_dialog(&ctx);
         self.about_dialog(&ctx);
         self.note_dialog(&ctx);
         self.unsaved_dialog(&ctx);
@@ -2744,6 +2763,72 @@ impl App {
             self.show_preferences = false;
         }
     }
+    fn keys_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_keys {
+            return;
+        }
+
+        let response = egui::Modal::new(egui::Id::unique("keys")).show(ctx, |ui| {
+            ui.heading("快捷键助手");
+            ui.horizontal(|ui| {
+                for p in ["导图", "大纲", "演说"] {
+                    if ui.selectable_label(self.key_page == p, p).clicked() {
+                        self.key_page = p.to_string();
+                    }
+                }
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut self.key_query).hint_text("搜索名称、命令或快捷键"),
+            );
+            ui.label("优先显示本机菜单快捷键，其余为 Mac 默认键位参考。");
+            let mut args = Args::new();
+            args.insert("page".into(), json!(self.key_page));
+            args.insert("query".into(), json!(self.key_query));
+            let shortcuts: std::collections::HashMap<_, _> = self
+                .menus()
+                .iter()
+                .flat_map(|m| m.entries())
+                .filter_map(|e| {
+                    Some((
+                        e.action.command()?,
+                        ctx.format_shortcut(&e.shortcut?.egui()),
+                    ))
+                })
+                .collect();
+            if let Ok(result) = self.session.run("tools.keyAssist", &args) {
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        let Some(items) = result["items"].as_array() else {
+                            return;
+                        };
+                        if items.is_empty() {
+                            ui.label("无匹配结果");
+                        }
+                        for it in items {
+                            ui.horizontal(|ui| {
+                                ui.label(it["title"].as_str().unwrap_or(""));
+                                let actual = it["id"].as_str().and_then(|id| shortcuts.get(id));
+                                ui.label(
+                                    actual
+                                        .map(String::as_str)
+                                        .or_else(|| it["shortcut"].as_str())
+                                        .unwrap_or_default(),
+                                );
+                                if it["connected"].as_bool() != Some(true) {
+                                    ui.colored_label(egui::Color32::GRAY, "未接通");
+                                }
+                            });
+                        }
+                    });
+            }
+            ui.button("关闭助手").clicked()
+        });
+        if response.inner || response.should_close() {
+            self.show_keys = false;
+        }
+    }
+
     fn about_dialog(&mut self, ctx: &egui::Context) {
         let Some(v) = &self.about else {
             return;

@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+mm-catalog.workspace = true
 mm-model.workspace = true
 mm-format-xmind.workspace = true
 mm-style.workspace = true

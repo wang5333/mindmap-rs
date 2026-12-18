@@ -690,6 +690,53 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "tools.keyAssist",
+        title: "打开快捷键助手，按页搜索清单中的 Mac 默认键位，connected 表示对应命令已接通",
+        effect: Effect::View,
+        params: &[
+            opt("page", ParamKind::Text, "导图、大纲或演说，默认导图"),
+            opt("query", ParamKind::Text, "搜索名称、命令或键位"),
+        ],
+        run: |_, args| {
+            let page = match text(args, "page") {
+                Some(p @ ("导图" | "大纲" | "演说")) => p,
+                Some(other) => return Err(CommandError::BadArgs(format!("非法页: {other}"))),
+                None => "导图",
+            };
+            let query = text(args, "query").unwrap_or("");
+            let ql = query.to_lowercase();
+            let mut items = Vec::new();
+            for item in mm_catalog::items() {
+                if item.shortcut.is_empty() {
+                    continue;
+                }
+                let ip = if item.group == "大纲" {
+                    "大纲"
+                } else if item.group == "演说" {
+                    "演说"
+                } else {
+                    "导图"
+                };
+                if ip != page {
+                    continue;
+                }
+                if !ql.is_empty() {
+                    let hay = format!(
+                        "{} {} {} {}",
+                        item.id, item.title, item.english, item.shortcut
+                    )
+                    .to_lowercase();
+                    if !hay.contains(&ql) {
+                        continue;
+                    }
+                }
+                let connected = find(mm_catalog::command_for(item.id)).is_some();
+                items.push(json!({"id": item.id, "title": item.title, "shortcut": item.shortcut, "connected": connected}));
+            }
+            Ok(json!({"page": page, "query": query, "items": items}))
+        },
+    },
+    CommandSpec {
         id: "app.about",
         title: "关于 Mindmap，返回名称、版本、操作系统和处理器架构",
         effect: Effect::Query,

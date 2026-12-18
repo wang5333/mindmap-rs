@@ -2942,3 +2942,36 @@ fn test_app_preferences() {
     assert_eq!(v["guideline"], true);
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn key_assist_session() {
+    let mut s = Session::blank();
+
+    // 大纲页
+    let result = ok(
+        &mut s,
+        "tools.keyAssist",
+        json!({"page":"大纲","query":"OUTLINE.INDENT"}),
+    );
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], "outline.indent");
+    assert_eq!(items[0]["connected"], true);
+
+    // 演说页
+    let result = ok(
+        &mut s,
+        "tools.keyAssist",
+        json!({"page":"演说","query":"pitch.next"}),
+    );
+    let items = result["items"].as_array().unwrap();
+    let pitch = items.iter().find(|i| i["id"] == "pitch.next").unwrap();
+    assert_eq!(
+        pitch["connected"],
+        mm_session::commands::find("pitch.next").is_some()
+    );
+    assert!(pitch["shortcut"].as_str().unwrap().contains("Space"));
+
+    // 非法页
+    assert!(run(&mut s, "tools.keyAssist", json!({"page":"未知"})).is_err());
+}
