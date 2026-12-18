@@ -29,6 +29,7 @@ use std::sync::Arc;
 /// 临时界面状态，独立于文档和撤销栈。
 pub struct ViewState {
     pub raster: mm_export::RasterOptions,
+    pub pdf: mm_export::PdfOptions,
     branch: Option<TopicKey>,
     pub note_filter: String,
     pub format_panel: Option<&'static str>,
@@ -61,6 +62,7 @@ impl Default for ViewState {
         Self {
             branch: None,
             raster: Default::default(),
+            pdf: Default::default(),
             note_filter: String::new(),
             format_panel: Some("style"),
             outliner: false,

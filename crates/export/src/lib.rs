@@ -8,10 +8,12 @@ mod raster;
 pub use raster::{RasterFormat, RasterOptions, rasterize};
 mod markdown;
 mod opml;
+mod pdf;
 mod tree;
 
 pub use markdown::markdown;
 pub use opml::opml;
+pub use pdf::{PdfImagePage, PdfOptions, pdf_from_jpegs, text_image_page};
 pub use tree::TextExport;
 
 use mm_layout::{Connector, Outline, Placed, Prim, Seg, SheetLayout, marker_art, outline};

@@ -226,6 +226,30 @@ pub fn rasterize(
     Ok((bytes, w, h, skipped))
 }
 
+/// 把一段独立的 SVG 栅格化为 JPEG 字节（PDF 的大纲、演说文字页用）。
+/// 返回 (jpeg, 宽, 高)。
+pub(crate) fn svg_to_jpeg(svg: &str) -> Result<(Vec<u8>, u32, u32), String> {
+    let fonts = FONT_DB.get_or_init(usvg::FontdbResolver::system);
+    let resolvers = usvg::Resolvers {
+        font: fonts,
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default(), &resolvers)
+        .map_err(|e| format!("SVG 解析失败: {e}"))?;
+    let size = tree.size();
+    let w = size.width().ceil().max(1.0) as u32;
+    let h = size.height().ceil().max(1.0) as u32;
+    let mut pixmap =
+        tiny_skia::Pixmap::new(w, h).ok_or_else(|| format!("画布创建失败: {w}x{h}"))?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::identity(),
+        &mut pixmap.as_mut(),
+    );
+    let bytes = RasterFormat::Jpeg.encode(&pixmap)?;
+    Ok((bytes, w, h))
+}
+
 fn fit_ratio(width: f32, height: f32, aspect: &str) -> Result<(f32, f32), String> {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Err(format!("非法尺寸 {width}x{height}"));
