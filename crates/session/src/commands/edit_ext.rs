@@ -31,7 +31,7 @@ const ATTACHMENT_META_EXT: &str = "org.xmind.ui.attachment-meta";
 
 /// 公式主题的渲染图只允许 src/type 两个键；出现未知键时拒绝，
 /// 因为成对清除会连未知数据一起丢掉。
-fn formula_image_clearable(image: Value) -> bool {
+fn formula_image_clearable(image: &Value) -> bool {
     image.as_object().is_some_and(|obj| {
         obj.keys().all(|k| matches!(k.as_str(), "src" | "type"))
             && obj
