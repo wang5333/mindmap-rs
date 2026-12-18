@@ -17,6 +17,7 @@ mod style;
 mod task;
 mod topic_edit;
 mod transfer;
+mod zone;
 
 fn run(session: &mut Session, id: &str, args: Value) -> Result<Value, CommandError> {
     let Value::Object(map) = args else {

@@ -29,6 +29,7 @@ mod style;
 mod task;
 mod topic_edit;
 mod transfer;
+mod zone;
 
 use crate::{CommandError, Session, store};
 use mm_export::svg_with_images;
@@ -2631,6 +2632,148 @@ static REGISTRY: &[CommandSpec] = &[
             opt("clearDuration", ParamKind::Bool, "true 清除时长"),
         ],
         run: task::task_dates,
+    },
+    CommandSpec {
+        id: "zone.create",
+        title: "在指定画布创建专区（写入 sheet.extra[\"zones\"]）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt("title", ParamKind::Text, "专区标题"),
+            opt("x", ParamKind::Number, "横坐标，默认 0"),
+            opt("y", ParamKind::Number, "纵坐标，默认 0"),
+            opt("width", ParamKind::Number, "宽度，默认 320"),
+            opt("height", ParamKind::Number, "高度，默认 200"),
+            opt("items", ParamKind::Json, "专区包含的主题 ID 字符串数组"),
+            opt("folded", ParamKind::Bool, "是否折叠，默认 false"),
+            opt("lockRatio", ParamKind::Bool, "是否锁定纵横比，默认 false"),
+            opt(
+                "autoFitContent",
+                ParamKind::Bool,
+                "是否自动适配内容，默认 false",
+            ),
+        ],
+        run: zone::create,
+    },
+    CommandSpec {
+        id: "zone.fromSelection",
+        title: "从选中的同画布主题创建专区",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "topic",
+                ParamKind::TopicSelection,
+                "单个主题 ID 或同画布主题 ID 数组",
+            ),
+            SHEET,
+            opt("title", ParamKind::Text, "专区标题"),
+            opt("x", ParamKind::Number, "横坐标，默认 0"),
+            opt("y", ParamKind::Number, "纵坐标，默认 0"),
+            opt("width", ParamKind::Number, "宽度，默认 320"),
+            opt("height", ParamKind::Number, "高度，默认 200"),
+            opt("folded", ParamKind::Bool, "是否折叠，默认 false"),
+            opt("lockRatio", ParamKind::Bool, "是否锁定纵横比，默认 false"),
+            opt(
+                "autoFitContent",
+                ParamKind::Bool,
+                "是否自动适配内容，默认 true",
+            ),
+        ],
+        run: zone::from_selection,
+    },
+    CommandSpec {
+        id: "zone.editTitle",
+        title: "编辑专区纯文本标题，拒绝覆盖富文本 attributedTitle",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            req("title", ParamKind::Text, "新标题"),
+        ],
+        run: zone::edit_title,
+    },
+    CommandSpec {
+        id: "zone.resize",
+        title: "调整专区大小、位置或锁定纵横比",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            opt("width", ParamKind::Number, "新宽度（> 0）"),
+            opt("height", ParamKind::Number, "新高度（> 0）"),
+            opt("x", ParamKind::Number, "新横坐标"),
+            opt("y", ParamKind::Number, "新纵坐标"),
+            opt("lockRatio", ParamKind::Bool, "是否锁定纵横比"),
+        ],
+        run: zone::resize,
+    },
+    CommandSpec {
+        id: "zone.autoFit",
+        title: "开启或关闭专区自动调整大小，可选同步写入适配后的尺寸与位置",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            opt("enabled", ParamKind::Bool, "是否开启自动适配，默认 true"),
+            opt(
+                "width",
+                ParamKind::Number,
+                "适配后宽度，须与 height 成对提供",
+            ),
+            opt(
+                "height",
+                ParamKind::Number,
+                "适配后高度，须与 width 成对提供",
+            ),
+            opt("x", ParamKind::Number, "适配后横坐标，须与 y 成对提供"),
+            opt("y", ParamKind::Number, "适配后纵坐标，须与 x 成对提供"),
+        ],
+        run: zone::auto_fit,
+    },
+    CommandSpec {
+        id: "zone.fold",
+        title: "折叠专区",
+        effect: Effect::Edit,
+        params: &[SHEET, req("zone", ParamKind::Text, "专区 ID")],
+        run: zone::fold,
+    },
+    CommandSpec {
+        id: "zone.unfold",
+        title: "展开专区",
+        effect: Effect::Edit,
+        params: &[SHEET, req("zone", ParamKind::Text, "专区 ID")],
+        run: zone::unfold,
+    },
+    CommandSpec {
+        id: "zone.duplicate",
+        title: "复制专区并偏移位置，保留样式与未知字段",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            opt("dx", ParamKind::Number, "水平偏移，默认 24"),
+            opt("dy", ParamKind::Number, "垂直偏移，默认 24"),
+            opt(
+                "copyItems",
+                ParamKind::Bool,
+                "是否复制 items 归属列表，默认 false",
+            ),
+        ],
+        run: zone::duplicate,
+    },
+    CommandSpec {
+        id: "zone.deleteOnly",
+        title: "仅移除专区容器，保留其中的主题",
+        effect: Effect::Edit,
+        params: &[SHEET, req("zone", ParamKind::Text, "专区 ID")],
+        run: zone::delete_only,
+    },
+    CommandSpec {
+        id: "zone.clearContent",
+        title: "清空专区 items 归属列表，不删除主题本身",
+        effect: Effect::Edit,
+        params: &[SHEET, req("zone", ParamKind::Text, "专区 ID")],
+        run: zone::clear_content,
     },
     CommandSpec {
         id: "numbering.setPattern",

@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 275 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 275 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 285 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 285 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,7 +21,7 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 205 | 205 | 63 |
+| Free | 361 | 215 | 215 | 63 |
 | Free（有限制） | 56 | 13 | 13 | 27 |
 | Pro | 78 | 46 | 46 | 3 |
 | Pro+ | 28 | 7 | 7 | 4 |
@@ -40,7 +40,7 @@
 | 编辑 | 28 | 24 | 24 | 0 |
 | 选择 | 14 | 12 | 12 | 2 |
 | 主题 | 33 | 33 | 33 | 0 |
-| 关系与区域 | 24 | 8 | 8 | 0 |
+| 关系与区域 | 24 | 18 | 18 | 0 |
 | 主题元素 | 61 | 26 | 26 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
 | 文本样式 | 14 | 13 | 13 | 0 |
@@ -318,18 +318,18 @@
 | 有测试 | 编辑外框标题 | `boundary.editTitle` |  | Free | Space |
 | 有测试 | 调整外框范围（拖动手柄） | `boundary.resize` |  | Free |  |
 | 有测试 | 调整概要范围（拖动手柄） | `summary.resize` |  | Free |  |
-| 未做 | 创建专区 | `zone.create` |  | Free | ⌥⌘Z |
+| 有测试 | 创建专区 | `zone.create` |  | Free | ⌥⌘Z |
 | 未做 | 拖拽创建专区 | `zone.createByDrag` |  | Free |  |
-| 未做 | 从选中主题创建专区 | `zone.fromSelection` |  | Free |  |
-| 未做 | 编辑专区标题 | `zone.editTitle` |  | Free |  |
-| 未做 | 调整专区大小（手柄/宽高数值/锁定比例） | `zone.resize` |  | Free |  |
+| 有测试 | 从选中主题创建专区 | `zone.fromSelection` |  | Free |  |
+| 有测试 | 编辑专区标题 | `zone.editTitle` |  | Free |  |
+| 有测试 | 调整专区大小（手柄/宽高数值/锁定比例） | `zone.resize` |  | Free |  |
 | 未做 | 调整专区至合适大小 | `zone.resizeToFit` |  | Free |  |
-| 未做 | 自动调整专区大小 | `zone.autoFit` |  | Free |  |
-| 未做 | 折叠专区 | `zone.fold` |  | Free |  |
-| 未做 | 展开专区 | `zone.unfold` |  | Free |  |
-| 未做 | 复制专区 | `zone.duplicate` |  | Free |  |
-| 未做 | 移除专区（保留内容） | `zone.deleteOnly` |  | Free |  |
-| 未做 | 清空专区内容 | `zone.clearContent` |  | Free |  |
+| 有测试 | 自动调整专区大小 | `zone.autoFit` |  | Free |  |
+| 有测试 | 折叠专区 | `zone.fold` |  | Free |  |
+| 有测试 | 展开专区 | `zone.unfold` |  | Free |  |
+| 有测试 | 复制专区 | `zone.duplicate` |  | Free |  |
+| 有测试 | 移除专区（保留内容） | `zone.deleteOnly` |  | Free |  |
+| 有测试 | 清空专区内容 | `zone.clearContent` |  | Free |  |
 | 未做 | 专区置于顶层 | `zone.arrangeFront` |  | Free |  |
 | 未做 | 专区置于底层 | `zone.arrangeBack` |  | Free |  |
 | 未做 | 专区上移一层 | `zone.arrangeForward` |  | Free |  |

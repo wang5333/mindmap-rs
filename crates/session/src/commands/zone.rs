@@ -1,0 +1,635 @@
+//! 专区（Zone）引擎命令（`sheet.extra["zones"]`）。
+//!
+//! 依据 `docs/format/02-content-json.md`：
+//! - 画布级字段 `zones` 为 `Zone[]` 数组；
+//! - 每个专区包含 `id`、`class`、`title`、`attributedTitle`、`position: {x, y}`、
+//!   `size: {width, height}`、`items: string[]`、`folded`、`lockRatio`、`autoFitContent`、`style`；
+//! - 所有修改经由 `super::fields::{array_field, set_array}` 走 `Op::SetSheetField`，
+//!   自动支持撤销/重做与字段位置还原，并原样保留 `style` 及未知字段；
+//! - 含富文本 `attributedTitle` 时 `zone.editTitle` 拒绝覆盖，与 `boundary.editTitle` / `rel.editTitle` 一致。
+
+use super::fields::{Owner, array_field, set_array, unknown_shape};
+use super::topic_edit::targets;
+use super::{Args, flag, id_of, sheet, text};
+use crate::{CommandError, Session};
+use serde_json::{Map, Value, json};
+
+const ZONES_FIELD: &str = "zones";
+const MAX_ABS_COORD: f64 = 10_000_000.0;
+/// UNCONFIRMED：原版创建专区时的默认尺寸/位置与复制偏移量尚未经样本固定，
+/// 暂取 `(0, 0)`、`320×200` 与 `(+24, +24)`，层序 `arrangeableLayerOrder` 联动亦未建模。
+const DEFAULT_ZONE_X: f64 = 0.0;
+const DEFAULT_ZONE_Y: f64 = 0.0;
+const DEFAULT_ZONE_WIDTH: f64 = 320.0;
+const DEFAULT_ZONE_HEIGHT: f64 = 200.0;
+const DEFAULT_DUP_OFFSET_X: f64 = 24.0;
+const DEFAULT_DUP_OFFSET_Y: f64 = 24.0;
+
+struct ZoneInit {
+    id: String,
+    title: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    items: Vec<String>,
+    folded: bool,
+    lock_ratio: bool,
+    auto_fit: bool,
+}
+
+fn build_zone_value(spec: ZoneInit) -> Value {
+    let mut map = Map::new();
+    map.insert("id".into(), Value::String(spec.id));
+    map.insert("class".into(), Value::String("zone".into()));
+    map.insert("title".into(), Value::String(spec.title));
+    map.insert("position".into(), json!({ "x": spec.x, "y": spec.y }));
+    map.insert(
+        "size".into(),
+        json!({ "width": spec.width, "height": spec.height }),
+    );
+    map.insert(
+        "items".into(),
+        Value::Array(spec.items.into_iter().map(Value::String).collect()),
+    );
+    map.insert("folded".into(), Value::Bool(spec.folded));
+    map.insert("lockRatio".into(), Value::Bool(spec.lock_ratio));
+    map.insert("autoFitContent".into(), Value::Bool(spec.auto_fit));
+    Value::Object(map)
+}
+
+fn opt_f64(args: &Args, name: &str) -> Result<Option<f64>, CommandError> {
+    match args.get(name) {
+        None => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .map(Some)
+            .ok_or_else(|| CommandError::BadArgs(format!("{name} 必须是数字"))),
+    }
+}
+
+fn validate_coord(v: f64, name: &str) -> Result<f64, CommandError> {
+    if !v.is_finite() || v.abs() > MAX_ABS_COORD {
+        return Err(CommandError::BadArgs(format!(
+            "{name} 必须是有限数且绝对值不超过 {MAX_ABS_COORD}"
+        )));
+    }
+    Ok(v)
+}
+
+fn validate_dim(v: f64, name: &str) -> Result<f64, CommandError> {
+    if !v.is_finite() || v <= 0.0 || v > MAX_ABS_COORD {
+        return Err(CommandError::BadArgs(format!(
+            "{name} 必须是大于 0 且不超过 {MAX_ABS_COORD} 的有限数"
+        )));
+    }
+    Ok(v)
+}
+
+fn dedup_strings(items: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn parse_items_arg(args: &Args) -> Result<Vec<String>, CommandError> {
+    let Some(val) = args.get("items") else {
+        return Ok(Vec::new());
+    };
+    let arr = val
+        .as_array()
+        .ok_or_else(|| CommandError::BadArgs("items 必须是字符串数组".into()))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CommandError::BadArgs("items 中的每一项都必须是非空字符串".into()))?;
+        out.push(s.to_string());
+    }
+    Ok(dedup_strings(out))
+}
+
+fn resolve_zone_index(zones: &[Value], args: &Args) -> Result<usize, CommandError> {
+    let id = text(args, "zone")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CommandError::BadArgs("缺少非空的 zone 参数".into()))?;
+    zones
+        .iter()
+        .position(|z| z.get("id").and_then(Value::as_str) == Some(id))
+        .ok_or_else(|| CommandError::BadArgs(format!("找不到专区 {id}")))
+}
+
+fn zone_obj(zones: &[Value], idx: usize) -> Result<&Map<String, Value>, CommandError> {
+    zones
+        .get(idx)
+        .and_then(Value::as_object)
+        .ok_or_else(|| unknown_shape(ZONES_FIELD))
+}
+
+fn zone_obj_mut(zones: &mut [Value], idx: usize) -> Result<&mut Map<String, Value>, CommandError> {
+    zones
+        .get_mut(idx)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| unknown_shape(ZONES_FIELD))
+}
+
+fn zone_id_str(obj: &Map<String, Value>) -> Result<String, CommandError> {
+    obj.get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| unknown_shape("zone.id"))
+}
+
+fn read_opt_pos_xy(obj: &Map<String, Value>) -> Result<Option<(f64, f64)>, CommandError> {
+    let Some(pos_val) = obj.get("position") else {
+        return Ok(None);
+    };
+    let pos = pos_val
+        .as_object()
+        .ok_or_else(|| unknown_shape("zone.position"))?;
+    let x = pos
+        .get("x")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| unknown_shape("zone.position.x"))?;
+    let y = pos
+        .get("y")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| unknown_shape("zone.position.y"))?;
+    Ok(Some((validate_coord(x, "x")?, validate_coord(y, "y")?)))
+}
+
+fn read_opt_size_wh(obj: &Map<String, Value>) -> Result<Option<(f64, f64)>, CommandError> {
+    let Some(size_val) = obj.get("size") else {
+        return Ok(None);
+    };
+    let size = size_val
+        .as_object()
+        .ok_or_else(|| unknown_shape("zone.size"))?;
+    let w = size
+        .get("width")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| unknown_shape("zone.size.width"))?;
+    let h = size
+        .get("height")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| unknown_shape("zone.size.height"))?;
+    Ok(Some((
+        validate_dim(w, "width")?,
+        validate_dim(h, "height")?,
+    )))
+}
+
+fn write_pos_xy(obj: &mut Map<String, Value>, x: f64, y: f64) -> Result<(), CommandError> {
+    match obj.get_mut("position") {
+        Some(Value::Object(pos)) => {
+            pos.insert("x".into(), json!(x));
+            pos.insert("y".into(), json!(y));
+            Ok(())
+        }
+        None => {
+            obj.insert("position".into(), json!({ "x": x, "y": y }));
+            Ok(())
+        }
+        Some(_) => Err(unknown_shape("zone.position")),
+    }
+}
+
+fn write_size_wh(obj: &mut Map<String, Value>, w: f64, h: f64) -> Result<(), CommandError> {
+    match obj.get_mut("size") {
+        Some(Value::Object(size)) => {
+            size.insert("width".into(), json!(w));
+            size.insert("height".into(), json!(h));
+            Ok(())
+        }
+        None => {
+            obj.insert("size".into(), json!({ "width": w, "height": h }));
+            Ok(())
+        }
+        Some(_) => Err(unknown_shape("zone.size")),
+    }
+}
+
+/// 1. `zone.create`：在指定画布创建专区。
+pub(super) fn create(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let title = text(args, "title").unwrap_or_default().to_string();
+    let x = validate_coord(opt_f64(args, "x")?.unwrap_or(DEFAULT_ZONE_X), "x")?;
+    let y = validate_coord(opt_f64(args, "y")?.unwrap_or(DEFAULT_ZONE_Y), "y")?;
+    let width = validate_dim(
+        opt_f64(args, "width")?.unwrap_or(DEFAULT_ZONE_WIDTH),
+        "width",
+    )?;
+    let height = validate_dim(
+        opt_f64(args, "height")?.unwrap_or(DEFAULT_ZONE_HEIGHT),
+        "height",
+    )?;
+    let items = parse_items_arg(args)?;
+    let folded = flag(args, "folded").unwrap_or(false);
+    let lock_ratio = flag(args, "lockRatio").unwrap_or(false);
+    let auto_fit = flag(args, "autoFitContent").unwrap_or(false);
+
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let id = session.fresh_id();
+    let zone = build_zone_value(ZoneInit {
+        id: id.clone(),
+        title,
+        x,
+        y,
+        width,
+        height,
+        items,
+        folded,
+        lock_ratio,
+        auto_fit,
+    });
+    zones.push(zone.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": id, "sheetIndex": sheet_idx, "zone": zone }))
+}
+
+/// 2. `zone.fromSelection`：从选中的同画布主题创建专区。
+pub(super) fn from_selection(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let keys = targets(session, args)?;
+    let first = *keys
+        .first()
+        .ok_or_else(|| CommandError::BadArgs("至少需要选中一个主题".into()))?;
+    let inferred_sheet = session
+        .doc()
+        .sheet_of(first)
+        .ok_or_else(|| CommandError::BadArgs("选中主题不在当前文档中".into()))?;
+    let sheet_idx = if args.contains_key("sheet") {
+        let explicit = sheet(session, args)?;
+        if explicit != inferred_sheet {
+            return Err(CommandError::BadArgs("选中主题不在指定画布上".into()));
+        }
+        explicit
+    } else {
+        inferred_sheet
+    };
+    for &k in &keys {
+        if session.doc().sheet_of(k) != Some(sheet_idx) {
+            return Err(CommandError::BadArgs("选中的主题必须在同一画布上".into()));
+        }
+    }
+    let items = dedup_strings(keys.into_iter().map(|k| id_of(session, k)).collect());
+
+    let title = text(args, "title").unwrap_or_default().to_string();
+    let x = validate_coord(opt_f64(args, "x")?.unwrap_or(DEFAULT_ZONE_X), "x")?;
+    let y = validate_coord(opt_f64(args, "y")?.unwrap_or(DEFAULT_ZONE_Y), "y")?;
+    let width = validate_dim(
+        opt_f64(args, "width")?.unwrap_or(DEFAULT_ZONE_WIDTH),
+        "width",
+    )?;
+    let height = validate_dim(
+        opt_f64(args, "height")?.unwrap_or(DEFAULT_ZONE_HEIGHT),
+        "height",
+    )?;
+    let folded = flag(args, "folded").unwrap_or(false);
+    let lock_ratio = flag(args, "lockRatio").unwrap_or(false);
+    let auto_fit = flag(args, "autoFitContent").unwrap_or(true);
+
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let id = session.fresh_id();
+    let zone = build_zone_value(ZoneInit {
+        id: id.clone(),
+        title,
+        x,
+        y,
+        width,
+        height,
+        items,
+        folded,
+        lock_ratio,
+        auto_fit,
+    });
+    zones.push(zone.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": id, "sheetIndex": sheet_idx, "zone": zone }))
+}
+
+/// 3. `zone.editTitle`：编辑专区纯文本标题（拒绝覆盖富文本 `attributedTitle`）。
+pub(super) fn edit_title(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let new_title =
+        text(args, "title").ok_or_else(|| CommandError::BadArgs("缺少 title".into()))?;
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let (zone_id, unchanged) = {
+        let obj = zone_obj(&zones, idx)?;
+        if obj.get("attributedTitle").is_some_and(|v| !v.is_null()) {
+            return Err(CommandError::BadArgs("专区标题含富文本，不能覆盖".into()));
+        }
+        let id = zone_id_str(obj)?;
+        let same = obj.get("title").and_then(Value::as_str) == Some(new_title);
+        (id, same)
+    };
+
+    if unchanged {
+        let zone = zones
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| CommandError::Internal("专区索引越界".into()))?;
+        return Ok(json!({ "id": zone_id, "changed": false, "zone": zone }));
+    }
+
+    let obj = zone_obj_mut(&mut zones, idx)?;
+    obj.insert("title".into(), Value::String(new_title.to_string()));
+    let updated = Value::Object(obj.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": zone_id, "changed": true, "zone": updated }))
+}
+
+/// 4. `zone.resize`：调整专区宽高、位置或锁定纵横比。
+pub(super) fn resize(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let req_w = opt_f64(args, "width")?
+        .map(|v| validate_dim(v, "width"))
+        .transpose()?;
+    let req_h = opt_f64(args, "height")?
+        .map(|v| validate_dim(v, "height"))
+        .transpose()?;
+    let req_x = opt_f64(args, "x")?
+        .map(|v| validate_coord(v, "x"))
+        .transpose()?;
+    let req_y = opt_f64(args, "y")?
+        .map(|v| validate_coord(v, "y"))
+        .transpose()?;
+    let req_lock = flag(args, "lockRatio");
+
+    if req_w.is_none()
+        && req_h.is_none()
+        && req_x.is_none()
+        && req_y.is_none()
+        && req_lock.is_none()
+    {
+        return Err(CommandError::BadArgs(
+            "zone.resize 至少需要提供 width、height、x、y 或 lockRatio 之一".into(),
+        ));
+    }
+
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let (zone_id, new_x, new_y, new_w, new_h, new_lock, changed) = {
+        let obj = zone_obj(&zones, idx)?;
+        let id = zone_id_str(obj)?;
+        let cur_lock = obj
+            .get("lockRatio")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let eff_lock = req_lock.unwrap_or(cur_lock);
+        let cur_pos = read_opt_pos_xy(obj)?;
+        let cur_size = read_opt_size_wh(obj)?;
+
+        let (nx, ny) = match (req_x, req_y, cur_pos) {
+            (Some(x), Some(y), _) => (x, y),
+            (Some(x), None, Some((_, cy))) => (x, cy),
+            (None, Some(y), Some((cx, _))) => (cx, y),
+            (Some(x), None, None) => (x, DEFAULT_ZONE_Y),
+            (None, Some(y), None) => (DEFAULT_ZONE_X, y),
+            (None, None, Some((cx, cy))) => (cx, cy),
+            (None, None, None) => (DEFAULT_ZONE_X, DEFAULT_ZONE_Y),
+        };
+
+        let (nw, nh) = match (req_w, req_h) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => {
+                let (cw, ch) = cur_size.ok_or_else(|| {
+                    CommandError::BadArgs("专区缺少当前尺寸，无法单边缩放".into())
+                })?;
+                if eff_lock {
+                    (w, validate_dim(w * (ch / cw), "height")?)
+                } else {
+                    (w, ch)
+                }
+            }
+            (None, Some(h)) => {
+                let (cw, ch) = cur_size.ok_or_else(|| {
+                    CommandError::BadArgs("专区缺少当前尺寸，无法单边缩放".into())
+                })?;
+                if eff_lock {
+                    (validate_dim(h * (cw / ch), "width")?, h)
+                } else {
+                    (cw, h)
+                }
+            }
+            (None, None) => cur_size.unwrap_or((DEFAULT_ZONE_WIDTH, DEFAULT_ZONE_HEIGHT)),
+        };
+
+        let pos_changed = cur_pos != Some((nx, ny)) && (req_x.is_some() || req_y.is_some());
+        let size_changed = cur_size != Some((nw, nh)) && (req_w.is_some() || req_h.is_some());
+        let lock_changed = req_lock.is_some() && cur_lock != eff_lock;
+        (
+            id,
+            nx,
+            ny,
+            nw,
+            nh,
+            eff_lock,
+            pos_changed || size_changed || lock_changed,
+        )
+    };
+
+    if !changed {
+        let zone = zones
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| CommandError::Internal("专区索引越界".into()))?;
+        return Ok(json!({ "id": zone_id, "changed": false, "zone": zone }));
+    }
+
+    let obj = zone_obj_mut(&mut zones, idx)?;
+    if req_x.is_some() || req_y.is_some() {
+        write_pos_xy(obj, new_x, new_y)?;
+    }
+    if req_w.is_some() || req_h.is_some() {
+        write_size_wh(obj, new_w, new_h)?;
+    }
+    if req_lock.is_some() {
+        obj.insert("lockRatio".into(), Value::Bool(new_lock));
+    }
+    let updated = Value::Object(obj.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": zone_id, "changed": true, "zone": updated }))
+}
+
+/// 5. `zone.autoFit`：设置专区的自动调整大小标志（可选同步写入适配后的位置与尺寸）。
+pub(super) fn auto_fit(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let enabled = flag(args, "enabled").unwrap_or(true);
+    let req_w = opt_f64(args, "width")?
+        .map(|v| validate_dim(v, "width"))
+        .transpose()?;
+    let req_h = opt_f64(args, "height")?
+        .map(|v| validate_dim(v, "height"))
+        .transpose()?;
+    let req_x = opt_f64(args, "x")?
+        .map(|v| validate_coord(v, "x"))
+        .transpose()?;
+    let req_y = opt_f64(args, "y")?
+        .map(|v| validate_coord(v, "y"))
+        .transpose()?;
+
+    if req_w.is_some() != req_h.is_some() {
+        return Err(CommandError::BadArgs("width 与 height 必须成对提供".into()));
+    }
+    if req_x.is_some() != req_y.is_some() {
+        return Err(CommandError::BadArgs("x 与 y 必须成对提供".into()));
+    }
+
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let (zone_id, changed) = {
+        let obj = zone_obj(&zones, idx)?;
+        let id = zone_id_str(obj)?;
+        let auto_changed = obj.get("autoFitContent").and_then(Value::as_bool) != Some(enabled);
+        let pos_changed = match (req_x, req_y) {
+            (Some(x), Some(y)) => read_opt_pos_xy(obj)? != Some((x, y)),
+            _ => false,
+        };
+        let size_changed = match (req_w, req_h) {
+            (Some(w), Some(h)) => read_opt_size_wh(obj)? != Some((w, h)),
+            _ => false,
+        };
+        (id, auto_changed || pos_changed || size_changed)
+    };
+
+    if !changed {
+        let zone = zones
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| CommandError::Internal("专区索引越界".into()))?;
+        return Ok(json!({ "id": zone_id, "changed": false, "zone": zone }));
+    }
+
+    let obj = zone_obj_mut(&mut zones, idx)?;
+    obj.insert("autoFitContent".into(), Value::Bool(enabled));
+    if let (Some(x), Some(y)) = (req_x, req_y) {
+        write_pos_xy(obj, x, y)?;
+    }
+    if let (Some(w), Some(h)) = (req_w, req_h) {
+        write_size_wh(obj, w, h)?;
+    }
+    let updated = Value::Object(obj.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": zone_id, "changed": true, "zone": updated }))
+}
+
+fn set_folded(session: &mut Session, args: &Args, target: bool) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let (zone_id, already) = {
+        let obj = zone_obj(&zones, idx)?;
+        let id = zone_id_str(obj)?;
+        let cur = obj.get("folded").and_then(Value::as_bool).unwrap_or(false);
+        (id, cur == target)
+    };
+
+    if already {
+        let zone = zones
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| CommandError::Internal("专区索引越界".into()))?;
+        return Ok(json!({ "id": zone_id, "changed": false, "zone": zone }));
+    }
+
+    let obj = zone_obj_mut(&mut zones, idx)?;
+    obj.insert("folded".into(), Value::Bool(target));
+    let updated = Value::Object(obj.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": zone_id, "changed": true, "zone": updated }))
+}
+
+/// 6. `zone.fold`：折叠专区。
+pub(super) fn fold(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    set_folded(session, args, true)
+}
+
+/// 7. `zone.unfold`：展开专区。
+pub(super) fn unfold(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    set_folded(session, args, false)
+}
+
+/// 8. `zone.duplicate`：复制专区（分配新 ID 并偏移位置，保留样式与未知字段）。
+pub(super) fn duplicate(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let dx = validate_coord(opt_f64(args, "dx")?.unwrap_or(DEFAULT_DUP_OFFSET_X), "dx")?;
+    let dy = validate_coord(opt_f64(args, "dy")?.unwrap_or(DEFAULT_DUP_OFFSET_Y), "dy")?;
+    let copy_items = flag(args, "copyItems").unwrap_or(false);
+
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let mut dup_obj = zone_obj(&zones, idx)?.clone();
+    let new_id = session.fresh_id();
+    dup_obj.insert("id".into(), Value::String(new_id.clone()));
+
+    let (cur_x, cur_y) = read_opt_pos_xy(&dup_obj)?.unwrap_or((DEFAULT_ZONE_X, DEFAULT_ZONE_Y));
+    write_pos_xy(
+        &mut dup_obj,
+        validate_coord(cur_x + dx, "x")?,
+        validate_coord(cur_y + dy, "y")?,
+    )?;
+    if !copy_items {
+        dup_obj.insert("items".into(), Value::Array(Vec::new()));
+    }
+
+    let dup_val = Value::Object(dup_obj);
+    zones.insert(idx + 1, dup_val.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": new_id, "zone": dup_val }))
+}
+
+/// 9. `zone.deleteOnly`：仅移除专区容器，保留其中的主题。
+pub(super) fn delete_only(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let removed_id = zone_id_str(zone_obj(&zones, idx)?)?;
+    zones.remove(idx);
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": removed_id, "deleted": true }))
+}
+
+/// 10. `zone.clearContent`：清空专区 `items` 列表（仅解除归属，不删除主题本身）。
+pub(super) fn clear_content(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let mut zones = array_field(session, Owner::Sheet(sheet_idx), ZONES_FIELD)?;
+    let idx = resolve_zone_index(&zones, args)?;
+
+    let (zone_id, already_empty) = {
+        let obj = zone_obj(&zones, idx)?;
+        let id = zone_id_str(obj)?;
+        let empty = match obj.get("items") {
+            None => true,
+            Some(Value::Array(arr)) => arr.is_empty(),
+            Some(_) => return Err(unknown_shape("zone.items")),
+        };
+        (id, empty)
+    };
+
+    if already_empty {
+        let zone = zones
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| CommandError::Internal("专区索引越界".into()))?;
+        return Ok(json!({ "id": zone_id, "changed": false, "zone": zone }));
+    }
+
+    let obj = zone_obj_mut(&mut zones, idx)?;
+    obj.insert("items".into(), Value::Array(Vec::new()));
+    let updated = Value::Object(obj.clone());
+    set_array(session, Owner::Sheet(sheet_idx), ZONES_FIELD, zones)?;
+    Ok(json!({ "id": zone_id, "changed": true, "zone": updated }))
+}
