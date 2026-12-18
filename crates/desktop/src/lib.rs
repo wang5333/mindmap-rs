@@ -117,6 +117,7 @@ pub enum Action {
     ToggleTabBar,
     ToggleSheetBar,
     WindowList,
+    ZoomWindow,
     Minimize,
     ToggleFullScreen,
     ToggleStatusBar,
@@ -310,6 +311,8 @@ pub struct App {
     counts: Option<((u64, usize, u64), String)>,
     /// 右侧格式面板是否展开。
     /// 菜单由系统顶部菜单栏显示时为真，窗口里就不再画一份。
+    maximized: bool,
+    pending_maximized: Option<bool>,
     full_screen: bool,
     pending_minimize: bool,
     pending_full_screen: Option<bool>,
@@ -376,6 +379,8 @@ impl App {
             search: None,
             highlight: None,
             counts: None,
+            maximized: false,
+            pending_maximized: None,
             full_screen: false,
             pending_minimize: false,
             pending_full_screen: None,
@@ -654,6 +659,13 @@ impl App {
             self.confirm_quit_from(0);
             value["quitRequested"] = json!(self.quit);
             return Ok(value);
+        }
+        if id == "window.zoom" {
+            self.session.sync_maximized(self.maximized);
+            let result = self.session.run(id, args)?;
+            self.maximized = self.session.view().maximized;
+            self.pending_maximized = Some(self.maximized);
+            return Ok(result);
         }
         if id == "window.minimize" {
             let value = self.session.run(id, args)?;
@@ -1394,6 +1406,9 @@ impl App {
             Action::WindowList => {
                 self.run("window.list", json!({}));
             }
+            Action::ZoomWindow => {
+                self.run("window.zoom", json!({}));
+            }
             Action::Minimize => {
                 self.run("window.minimize", json!({}));
             }
@@ -1846,6 +1861,7 @@ impl App {
 
     /// 系统可自行进出全屏。保留本帧尚未发出的请求。
     pub fn observe_full_screen(&mut self, ctx: &egui::Context) {
+        self.observe_zoom(ctx);
         let reported = ctx.input(|i| i.viewport().fullscreen);
         if self.pending_full_screen.is_none()
             && let Some(actual) = reported
@@ -1855,6 +1871,21 @@ impl App {
         }
     }
 
+    fn observe_zoom(&mut self, ctx: &egui::Context) {
+        if self.pending_maximized.is_none() {
+            let vp = ctx.input(|i| i.viewport().maximized);
+            if let Some(m) = vp {
+                self.session.sync_maximized(m);
+                self.maximized = m;
+            }
+        }
+    }
+
+    fn flush_zoom(&mut self, ctx: &egui::Context) {
+        if let Some(target) = self.pending_maximized.take() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(target));
+        }
+    }
     fn flush_minimize(&mut self, ctx: &egui::Context) {
         if std::mem::take(&mut self.pending_minimize) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -1989,6 +2020,7 @@ impl App {
         self.note_dialog(&ctx);
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
+        self.flush_zoom(&ctx);
         self.flush_full_screen(&ctx);
         self.flush_minimize(&ctx);
         self.typing = self.typing_text(&ctx);

@@ -4527,3 +4527,32 @@ fn test_keys_dialog_interaction() {
     h.run();
     assert!(h.query_by_label("关闭助手").is_none());
 }
+
+#[test]
+fn test_desktop_zoom() {
+    let mut h = harness();
+    h.state_mut().perform(Action::ZoomWindow);
+    h.step();
+    assert!(
+        h.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Maximized(true)))
+    );
+    h.input_mut()
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .maximized = Some(true);
+    h.step();
+    h.state_mut()
+        .run_for_agent("window.zoom", &Default::default())
+        .unwrap();
+    h.step();
+    assert!(
+        h.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::Maximized(false)))
+    );
+}

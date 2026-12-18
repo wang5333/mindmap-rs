@@ -2975,3 +2975,18 @@ fn key_assist_session() {
     // 非法页
     assert!(run(&mut s, "tools.keyAssist", json!({"page":"未知"})).is_err());
 }
+
+#[test]
+fn test_window_zoom() {
+    let mut s = Session::blank();
+    assert!(!s.view().maximized);
+    let r = ok(&mut s, "window.zoom", json!({}));
+    assert_eq!(r["enabled"], json!(true));
+    assert!(s.view().maximized);
+    ok(&mut s, "file.newTab", json!({}));
+    assert!(s.view().maximized);
+    let r = ok(&mut s, "window.zoom", json!({"enabled": false}));
+    assert_eq!(r["enabled"], json!(false));
+    assert!(!s.view().maximized);
+    assert!(!s.is_dirty());
+}

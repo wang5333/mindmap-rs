@@ -33,6 +33,7 @@ pub struct ViewState {
     pub outliner: bool,
     pub navigation: Option<&'static str>,
     pub minimized: bool,
+    pub maximized: bool,
     pub full_screen: bool,
     pub status_bar: bool,
     pub beginner_mode: bool,
@@ -49,6 +50,7 @@ impl Default for ViewState {
             outliner: false,
             navigation: None,
             minimized: false,
+            maximized: false,
             full_screen: false,
             status_bar: true,
             beginner_mode: false,
@@ -203,6 +205,9 @@ impl Session {
         }
     }
 
+    pub fn sync_maximized(&mut self, value: bool) {
+        self.view.maximized = value;
+    }
     /// 同步系统窗口状态，不写入文档。
     pub fn sync_full_screen(&mut self, enabled: bool) {
         self.view.full_screen = enabled;
@@ -494,6 +499,7 @@ impl Session {
     }
 
     fn inherit_window_settings(&mut self, mut next: Session) -> Session {
+        next.view.maximized = self.view.maximized;
         next.recent = std::mem::take(&mut self.recent);
         next.prefs = self.prefs.clone();
         next.tab_bar = self.tab_bar;

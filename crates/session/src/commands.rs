@@ -762,6 +762,17 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "window.zoom",
+        title: "切换本进程编辑窗口最大化或还原，全部标签共享，导图比例不变",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let flag = flag(args, "enabled");
+            s.view.maximized = flag.unwrap_or(!s.view.maximized);
+            Ok(json!({"enabled": s.view.maximized}))
+        },
+    },
+    CommandSpec {
         id: "window.minimize",
         title: "最小化当前窗口，无窗口时仅记录目标状态",
         effect: Effect::View,
