@@ -815,6 +815,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: resources::save_attachment,
     },
     CommandSpec {
+        id: "image.preview",
+        title: "预览主题的包内 PNG/JPEG（最多 8 MiB），返回 entry 和 dataUrl，窗口解码最大 4096×4096，不加载外链或公式",
+        effect: Effect::Query,
+        params: &[TOPIC],
+        run: resources::preview,
+    },
+    CommandSpec {
         id: "export.saveTopicImage",
         title: "将指定主题的包内原图另存到本地，保留原格式，不下载外链，不导出公式预览",
         effect: Effect::File,

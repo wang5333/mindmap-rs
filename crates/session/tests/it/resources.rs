@@ -144,3 +144,56 @@ fn remove_attachment_refuses_unrecognized_references() {
         assert!(!s.can_undo() && !s.is_dirty());
     }
 }
+
+#[test]
+fn preview_real_png() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind");
+    let mut s = Session::open(&path).unwrap();
+    let id = "a5ffd21b-2fda-4dd4-8a64-6490a9aaa46d";
+    let val = ok(&mut s, "image.preview", json!({"topic": id}));
+    assert!(val.get("entry").is_some());
+    assert!(val.get("dataUrl").is_some());
+    let url = val["dataUrl"].as_str().unwrap();
+    assert!(!s.is_dirty() && !s.can_undo());
+    assert!(url.starts_with("data:image/png;base64,"));
+}
+
+#[test]
+fn preview_invalid_resource() {
+    let pkg = resource_package(
+        &json!([{"id":"s","rootTopic":{"id":"r","image":{"src":"xap:resources/data.bin"}}}])
+            .to_string(),
+    );
+    let mut s = Session::from_bytes(pkg).unwrap();
+    // 资源 xap:resources/data.bin 内容无效（非 PNG/JPEG 魔数）
+    let result = run(&mut s, "image.preview", json!({"topic": "r"}));
+    assert!(result.is_err());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn preview_missing_topic() {
+    let pkg = resource_package(&json!([{"id":"s","rootTopic":{"id":"r"}}]).to_string());
+    let mut s = Session::from_bytes(pkg).unwrap();
+    // 主题无 image 字段
+    let result = run(&mut s, "image.preview", json!({"topic": "r"}));
+    assert!(result.is_err());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn preview_external_link_only() {
+    let pkg = resource_package(
+        &json!([{"id":"s","rootTopic":{"id":"r","image":{"src":"https://example.com/a.png"}}}])
+            .to_string(),
+    );
+    let mut s = Session::from_bytes(pkg).unwrap();
+    // 仅外链，包内无对应资源
+    let result = run(&mut s, "image.preview", json!({"topic": "r"}));
+    assert!(result.is_err());
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

@@ -4356,3 +4356,26 @@ fn right_count_and_balance_follow_active_sheet() {
         );
     }
 }
+
+#[test]
+fn preview_image_action() {
+    let mut app = App::new(attachment_sample(), Box::new(FakeDialogs::default()));
+    let id = "a5ffd21b-2fda-4dd4-8a64-6490a9aaa46d";
+    app.select(Some(id));
+    app.perform(Action::PreviewImage);
+    let size = app.preview_size();
+    assert!(size.is_some());
+    let [w, h] = size.unwrap();
+    assert!(w > 0 && h > 0);
+    assert!(w <= 4096 && h <= 4096);
+    // 确认 session 未被标脏
+    assert!(!app.session().is_dirty());
+}
+
+#[test]
+fn preview_image_no_selection() {
+    let mut app = App::new(attachment_sample(), Box::new(FakeDialogs::default()));
+    app.select(None);
+    app.perform(Action::PreviewImage);
+    assert!(app.preview_size().is_none());
+}

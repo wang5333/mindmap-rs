@@ -371,6 +371,15 @@ impl App {
                     }
                 }
             }
+            if self
+                .selected_topic()
+                .and_then(mm_session::commands::topic_image_entry)
+                .is_some()
+                && ui.button("预览图片").clicked()
+            {
+                chosen = Some(Action::PreviewImage);
+                ui.close();
+            }
             if editable
                 && self
                     .selected_topic()

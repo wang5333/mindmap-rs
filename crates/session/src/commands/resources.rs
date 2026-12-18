@@ -71,3 +71,31 @@ pub fn topic_image_entry(topic: &Topic) -> Option<&str> {
 pub(super) fn save_topic_image(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     export(session, args, topic_image_entry, "图片")
 }
+
+pub(super) fn preview(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let name = session
+        .doc()
+        .topic(key)
+        .and_then(topic_image_entry)
+        .ok_or_else(|| CommandError::BadArgs("主题无图片资源".into()))?;
+    let bytes = session
+        .package()
+        .entry_bytes(name)?
+        .ok_or_else(|| CommandError::BadArgs("包内找不到图片资源".into()))?;
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Err(CommandError::BadArgs("图片超过 8 MiB".into()));
+    }
+    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else {
+        return Err(CommandError::BadArgs("仅支持 PNG / JPEG".into()));
+    };
+    let b64 = mm_export::base64(&bytes);
+    Ok(json!({
+        "entry": name,
+        "dataUrl": format!("data:{};base64,{}", mime, b64),
+    }))
+}

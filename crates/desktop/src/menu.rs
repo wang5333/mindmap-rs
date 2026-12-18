@@ -86,6 +86,7 @@ impl Action {
             Action::SaveAs => "file.saveAs",
             Action::RemoveAttachment => "attachment.remove",
             Action::SaveAttachment => "export.saveAttachment",
+            Action::PreviewImage => "image.preview",
             Action::SaveTopicImage => "export.saveTopicImage",
             Action::ExportSvg => "file.export.svg",
             Action::ExportMarkdown => "export.markdown",
@@ -256,6 +257,15 @@ impl App {
                                 .selected_topic()
                                 .and_then(mm_session::commands::attachment_entry)
                                 .is_some(),
+                        false,
+                    ),
+                    entry(
+                        "预览图片",
+                        Action::PreviewImage,
+                        None,
+                        self.selected_topic()
+                            .and_then(mm_session::commands::topic_image_entry)
+                            .is_some(),
                         false,
                     ),
                     entry(

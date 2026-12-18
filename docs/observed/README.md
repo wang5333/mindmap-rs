@@ -123,3 +123,5 @@
 - 画布布局待补样本。可读的真实 content.json 里，九张画布明确写了 `topicPositioning`，均为 `fixed`，没有 `free` 的主分支定位例子。未见 `compactLayoutModeLevel` 或统一同级宽度的开关。暂缓 `map.freeBranch`、`map.compact` 和 `map.uniformLength`，需核对原版开关前后文件及布局。
 
 - `structure.unbalancedRightCount` 在 01 无拖动实测。沿用上项六份样本的字符串字段。项目将主分支拖到中心主题对侧空白处时，按原顺序移动分界，连同分界到所拖分支之间的主分支一起换侧。外框和概要整组移动，命令拒绝组内切分。含末支的组按整组处理，格式说明 05 §2.3 中未找到切点时的回退行为、原版拖放范围、零值、自动切手动和重开待复测，不计一致。
+
+- `image.preview` 在 01 只有无变化记录。项目按包内 PNG、JPEG 提供预览，拒绝外链和公式。三份真实图片样本另含 SVG，暂不渲染 SVG。原版支持的格式、尺寸上限和窗口关闭方式待复测，不计一致。

@@ -46,6 +46,7 @@ pub enum Action {
     SaveAs,
     SaveAttachment,
     RemoveAttachment,
+    PreviewImage,
     SaveTopicImage,
     ExportSvg,
     ExportMarkdown,
@@ -283,6 +284,8 @@ pub struct App {
     /// 下一帧把这个主题移到画面中间。
     reveal: Option<String>,
     center_root: bool,
+    preview: Option<egui::ColorImage>,
+    preview_texture: Option<egui::TextureHandle>,
     status: Option<String>,
     pending: Option<Pending>,
     rename: Option<Rename>,
@@ -343,6 +346,8 @@ impl App {
             frames: 0,
             reveal: None,
             center_root: true,
+            preview: None,
+            preview_texture: None,
             status: None,
             pending: None,
             rename: None,
@@ -501,6 +506,9 @@ impl App {
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
         if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
+        }
+        if id == "image.preview" {
+            return self.preview_image(args);
         }
         if id == "pref.floatingToolbar" {
             let result = self.session.run(id, args)?;
@@ -957,6 +965,8 @@ impl App {
 
     /// 换了文档之后，界面状态回到初始。
     fn document_replaced(&mut self) {
+        self.preview = None;
+        self.preview_texture = None;
         self.layout_stamp = None;
         self.epoch += 1;
         self.sheet = 0;
@@ -1076,6 +1086,11 @@ impl App {
                 "附件",
                 mm_session::commands::attachment_entry,
             ),
+            Action::PreviewImage => {
+                if let Some(topic) = self.selected_id() {
+                    self.run("image.preview", json!({"topic":topic}));
+                }
+            }
             Action::SaveTopicImage => self.export_resource(
                 "export.saveTopicImage",
                 "图片",
@@ -1779,7 +1794,7 @@ impl App {
         for file in ctx.input(|i| i.raw.dropped_files.clone()) {
             self.perform(Action::OpenPath(file.path().to_path_buf()));
         }
-        if self.note_draft.is_none() {
+        if self.note_draft.is_none() && self.preview_size().is_none() {
             self.handle_shortcuts(&ctx);
         }
 
@@ -1864,6 +1879,7 @@ impl App {
                 }
             });
 
+        self.show_preview(&ctx);
         self.note_dialog(&ctx);
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
@@ -2416,6 +2432,72 @@ impl App {
         }
     }
 
+    fn preview_image(&mut self, args: &Args) -> Result<Value, mm_session::CommandError> {
+        let result = self.session.run("image.preview", args)?;
+        let entry = result
+            .get("entry")
+            .and_then(Value::as_str)
+            .ok_or_else(|| mm_session::CommandError::BadArgs("缺少 entry".into()))?;
+        let bytes = self
+            .session
+            .package()
+            .entry_bytes(entry)?
+            .ok_or_else(|| mm_session::CommandError::BadArgs("包内找不到资源".into()))?;
+
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|e| mm_session::CommandError::BadArgs(e.to_string()))?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(64 * 1024 * 1024);
+        reader.limits(limits);
+        let img = reader
+            .decode()
+            .map_err(|e| mm_session::CommandError::BadArgs(e.to_string()))?;
+
+        let (w, h) = (img.width(), img.height());
+        let rgba = img.to_rgba8();
+        let color_image =
+            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+        self.preview = Some(color_image);
+        self.preview_texture = None;
+        Ok(result)
+    }
+
+    fn show_preview(&mut self, ctx: &egui::Context) {
+        if let Some(image) = self.preview.take() {
+            self.preview_texture = Some(ctx.load_texture("preview", image, Default::default()));
+        }
+        let Some(texture) = self.preview_texture.as_ref() else {
+            return;
+        };
+        let mut should_close = false;
+        let response = egui::Modal::new(egui::Id::unique("image_preview")).show(ctx, |ui| {
+            let avail = ctx.content_rect().size() - egui::vec2(40.0, 84.0);
+            let tex_size = texture.resolution_vec2();
+            let scale = (avail.x / tex_size.x)
+                .min(avail.y / tex_size.y)
+                .clamp(0.0, 1.0);
+            let size = tex_size * scale;
+            ui.image((texture.id(), size));
+            if ui.button("关闭预览").clicked() {
+                should_close = true;
+            }
+        });
+
+        if should_close || response.should_close() {
+            self.preview_texture = None;
+        }
+    }
+
+    pub fn preview_size(&self) -> Option<[usize; 2]> {
+        self.preview
+            .as_ref()
+            .map(|im| im.resolution())
+            .or_else(|| self.preview_texture.as_ref().map(|t| t.resolution()))
+    }
+
     fn note_dialog(&mut self, ctx: &egui::Context) {
         let Some((topic, mut new_text, first_open)) = self.note_draft.take() else {
             return;
@@ -2703,6 +2785,8 @@ impl App {
         self.close_window
     }
     fn restore_tab(&mut self, new: usize) {
+        self.preview = None;
+        self.preview_texture = None;
         let page = std::mem::take(&mut self.tabs[new]);
         self.sheet = page.sheet;
         self.toolbar_reclicked = false;
