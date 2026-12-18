@@ -14,12 +14,7 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
     if !format.accepts(path) {
         return Err(CommandError::BadArgs("图片扩展名与导出格式不符".into()));
     }
-    // 若文件已存在且未指定 overwrite，则拒绝
-    if path.try_exists()? && flag(args, "overwrite") != Some(true) {
-        return Err(CommandError::BadArgs(
-            "文件已存在，需要 overwrite=true".into(),
-        ));
-    }
+    let overwrite = flag(args, "overwrite") == Some(true);
 
     if let Some(source) = session.path()
         && path.try_exists()?
@@ -45,7 +40,22 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
     )
     .map_err(CommandError::BadArgs)?;
 
-    store::write_atomic(path, &bytes)?;
+    if overwrite {
+        store::write_atomic(path, &bytes)?;
+    } else {
+        // 「不覆盖」由写入本身原子地保证：先 exists 再写有竞态，另一个进程可能在
+        // 检查通过之后、写入之前创建同名文件。write_new 用临时文件加硬链接落盘，
+        // 目标已存在（含并发创建）时返回 AlreadyExists，绝不替换。
+        match store::write_new(path, &bytes) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(CommandError::BadArgs(
+                    "文件已存在，需要 overwrite=true".into(),
+                ));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 
     Ok(json!({
         "path": path_str,"date":stamp,
