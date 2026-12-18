@@ -9,6 +9,7 @@ mod draw;
 mod engine;
 pub use engine::map_cuts;
 mod marker;
+mod numbering;
 mod table;
 pub(crate) use engine::spacing;
 pub use table::{CellKind, TableCell};
@@ -318,6 +319,16 @@ pub struct Placed {
     /// 标记，按文件里的顺序。排在前面的画在上层。
     pub markers: Vec<PlacedMarker>,
     pub image: Option<PlacedImage>,
+    /// 编号文本和它在盒子里的位置（相对主题盒子左上角）。没有编号时为 `None`。
+    pub numbering: Option<PlacedNumbering>,
+}
+
+/// 主题的编号。位置相对主题盒子的左上角，宽上限 300（docs/format/06 §1.1）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedNumbering {
+    /// 编号全文，含 tiered 拼接的父级前缀。
+    pub text: String,
+    pub rect: Rect,
 }
 
 /// 主题上的一个标记。位置相对主题盒子的左上角。

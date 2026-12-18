@@ -35,6 +35,10 @@ pub(crate) fn measure(
         children: Vec::new(),
         skipped_aux: 0,
     };
+    // 编号计数：父节点下标 → pattern → 计数器（docs/format/05 §12）。
+    let mut counters: Vec<std::collections::HashMap<String, u64>> = Vec::new();
+    // 父节点的编号全文本（含 tiered 前缀），供子主题 tiered 拼接。
+    let mut full_texts: Vec<Option<String>> = Vec::new();
     let mut stack: Vec<(TopicKey, Option<usize>, usize)> = vec![(root, None, 0)];
     while let Some((key, parent, depth)) = stack.pop() {
         let Some(topic) = doc.topic(key) else {
@@ -46,8 +50,31 @@ pub(crate) fn measure(
         let font_size = style.font_size;
         let (pad_x, pad_y) = crate::padding(&style, styles.builtin_theme, metrics);
         let text = measurer.measure(topic.title_str(), font_size);
+        // 编号：父主题的 attached 子主题按 pattern 分开计数（05 §12）。
+        // 节点只有 parent 存在时才可能是 attached 子主题（自由分支 parent 为 None）。
+        let numbering_text = parent.and_then(|p| {
+            let spec = crate::numbering::spec_of(doc, key)?;
+            let counter = counters[p].entry(spec.pattern.clone()).or_insert(0);
+            if let Some(fixed) = spec.fixed_index {
+                *counter = fixed;
+            }
+            let own = crate::numbering::format(&spec.pattern, *counter);
+            *counter += 1;
+            if spec.tiered {
+                let prefix = full_texts.get(p).cloned().flatten().unwrap_or_default();
+                Some(format!("{prefix}{own}"))
+            } else {
+                Some(own)
+            }
+        });
+        let numbering_size = numbering_text
+            .as_ref()
+            .map(|t| measurer.measure(t, font_size));
+        let numbering_input = numbering_text
+            .as_deref()
+            .zip(numbering_size);
         // 外形有斜边或弧线时盒子要更大，文字居中，内边距按最终的盒子重算。
-        let content = content(topic, text, font_size);
+        let content = content(topic, text, font_size, numbering_input);
         let (w, h) = crate::draw::grow(
             style.shape,
             (content.size.w + pad_x * 2.0).max(metrics.min_width),
@@ -60,6 +87,8 @@ pub(crate) fn measure(
             ..r
         };
         let index = tree.nodes.len();
+        counters.push(std::collections::HashMap::new());
+        full_texts.push(numbering_text.clone());
         // 自由分支不受中心主题折叠影响。先入栈，让它们在主树之后绘制和命中。
         let mut hidden = if topic.folded {
             topic
@@ -120,6 +149,12 @@ pub(crate) fn measure(
                 src,
                 rect: shift(rect),
             }),
+            numbering: content
+                .numbering
+                .map(|(text, rect)| crate::PlacedNumbering {
+                    text,
+                    rect: shift(rect),
+                }),
         });
         tree.children.push(Vec::new());
         if let Some(parent) = parent {
@@ -141,6 +176,7 @@ struct Content {
     text: Rect,
     markers: Vec<(String, f32, f32, f32)>,
     image: Option<(String, Rect)>,
+    numbering: Option<(String, Rect)>,
 }
 
 /// 横向相邻两项之间的间隔。
@@ -153,8 +189,14 @@ const IMAGE_FALLBACK: f32 = 120.0;
 const IMAGE_MAX: f32 = 4000.0;
 
 /// 标记在标题左边排成一排，互相叠住半个；图片按 `align` 放在标题的上下左右。
-/// 规则来自 docs/format/06 §1.1，未经原版样本核对。
-fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Content {
+/// 编号在最前（docs/format/06 §1.1：前缀 = 横排[编号(右10), 勾选, 标记组(右10), 优先级]），
+/// 宽上限 300、不换行。规则未经原版样本核对。
+fn content(
+    topic: &mm_model::Topic,
+    text: crate::Size,
+    font_size: f32,
+    numbering: Option<(&str, crate::Size)>,
+) -> Content {
     let ids: Vec<String> = topic
         .extra
         .get("markers")
@@ -166,10 +208,15 @@ fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Conten
         .collect();
     let cell = font_size * 4.0 / 3.0;
     let step = cell - font_size / 2.0;
-    let prefix = match ids.len() {
+    let markers_w = match ids.len() {
         0 => 0.0,
         n => cell + step * (n - 1) as f32 + GAP_X,
     };
+    // 编号在标记之前，宽上限 300（06 §1.1）。
+    let numbering_w = numbering
+        .map(|(_, size)| size.w.min(300.0) + GAP_X)
+        .unwrap_or(0.0);
+    let prefix = numbering_w + markers_w;
 
     let picture = topic.extra.get("image").and_then(|image| {
         let src = image.get("src")?.as_str()?.to_string();
@@ -250,6 +297,18 @@ fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Conten
     });
     let bottom =
         (group.1 + lift).max(title_center + lift + if prefix > 0.0 { cell / 2.0 } else { 0.0 });
+    let numbering_at = numbering.map(|(text, size)| {
+        let w = size.w.min(300.0);
+        (
+            text.to_string(),
+            Rect {
+                x: 0.0,
+                y: title_center + lift - size.h / 2.0,
+                w,
+                h: size.h,
+            },
+        )
+    });
     Content {
         size: crate::Size {
             w: prefix + group.0,
@@ -263,5 +322,6 @@ fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Conten
         },
         markers,
         image,
+        numbering: numbering_at,
     }
 }

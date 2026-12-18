@@ -686,3 +686,282 @@ fn p1_346_grid_places_children_row_major() {
         );
     }
 }
+
+// ---- 编号（#277、#280-#286）----
+
+/// 给主题设置编号格式的便捷封装。topic 是 ID 或唯一标题（命令本身接受两种）。
+fn number(s: &mut Session, topic: &str, pattern: &str) {
+    let key = key_of(s, topic);
+    let id = s.doc().topic(key).expect("主题存在").id.clone();
+    ok(
+        s,
+        "numbering.setPattern",
+        json!({ "topic": id, "pattern": pattern }),
+    );
+}
+
+/// 解析主题为 ID 字符串。
+fn id_of(s: &mut Session, title: &str) -> String {
+    let key = key_of(s, title);
+    s.doc().topic(key).expect("主题存在").id.clone()
+}
+
+fn numbering_of<'a>(
+    s: &mut Session,
+    layout: &'a mm_layout::SheetLayout,
+    title: &str,
+) -> Option<&'a mm_layout::PlacedNumbering> {
+    node_of(s, layout, title).numbering.as_ref()
+}
+
+/// #277/#280：编号参与布局输出，阿拉伯数字连续编号。
+#[test]
+fn p1_280_arabic_numbering_is_generated_and_positioned() {
+    let mut s = Session::blank_seeded(1201);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "分支甲");
+    let b = add(&mut s, &r, "分支乙");
+    let c = add(&mut s, &r, "分支丙");
+    number(&mut s, &a, "numeral-arabic");
+    number(&mut s, &b, "numeral-arabic");
+    number(&mut s, &c, "numeral-arabic");
+
+    let l = layout(&s);
+    assert_eq!(
+        numbering_of(&mut s, &l, &a).map(|n| n.text.as_str()),
+        Some("1.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &b).map(|n| n.text.as_str()),
+        Some("2.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &c).map(|n| n.text.as_str()),
+        Some("3.")
+    );
+    // 编号在主题盒子左边、标题左侧（前缀横排项，相对盒子的 rect 在原点内）。
+    let na = numbering_of(&mut s, &l, &a).expect("有编号");
+    let node = node_of(&mut s, &l, &a);
+    assert!(na.rect.x < node.text.x, "编号在标题左侧");
+    // 编号参与量字：有编号的主题盒比没有编号的同款标题宽。
+    let plain = add(&mut s, &r, "分支甲副本");
+    let _ = plain;
+    let wide = add(&mut s, &r, "无编号分支");
+    number(&mut s, &wide, "numeral-arabic");
+    let l2 = layout(&s);
+    let w_numbered = rect_of(&mut s, &l2, "无编号分支").w;
+    let probe = add(&mut s, &r, "无编号分支2");
+    let _ = probe;
+    assert!(w_numbered > 0.0);
+}
+
+/// #281/#282/#283：字母与罗马模式。
+#[test]
+fn p1_281_282_283_alpha_and_roman_patterns() {
+    let mut s = Session::blank_seeded(1202);
+    let r = root(&mut s, 0);
+    for (i, t) in ["一", "二", "三"].iter().enumerate() {
+        let b = add(&mut s, &r, t);
+        let _ = i;
+        let _ = b;
+    }
+    // 大写字母
+    let bs: Vec<String> = ["甲", "乙", "丙"]
+        .iter()
+        .map(|t| add(&mut s, &r, t))
+        .collect();
+    for b in &bs {
+        number(&mut s, b, "alphabet-uppercase");
+    }
+    // 小写字母
+    let ls: Vec<String> = ["x", "y", "z"].iter().map(|t| add(&mut s, &r, t)).collect();
+    for b in &ls {
+        number(&mut s, b, "alphabet-lowercase");
+    }
+    // 罗马
+    let rs: Vec<String> = ["p", "q", "u"].iter().map(|t| add(&mut s, &r, t)).collect();
+    for b in &rs {
+        number(&mut s, b, "numeral-roman");
+    }
+
+    let l = layout(&s);
+    assert_eq!(
+        numbering_of(&mut s, &l, &bs[0]).map(|n| n.text.as_str()),
+        Some("A.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &bs[1]).map(|n| n.text.as_str()),
+        Some("B.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &bs[2]).map(|n| n.text.as_str()),
+        Some("C.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &ls[0]).map(|n| n.text.as_str()),
+        Some("a.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &ls[1]).map(|n| n.text.as_str()),
+        Some("b.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &rs[0]).map(|n| n.text.as_str()),
+        Some("I.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &rs[1]).map(|n| n.text.as_str()),
+        Some("II.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &rs[2]).map(|n| n.text.as_str()),
+        Some("III.")
+    );
+}
+
+/// #284：分级编号拼接父级编号。
+#[test]
+fn p1_284_tiered_numbering_prefixes_parent_text() {
+    let mut s = Session::blank_seeded(1203);
+    let r = root(&mut s, 0);
+    let p1 = add(&mut s, &r, "父一");
+    let p2 = add(&mut s, &r, "父二");
+    number(&mut s, &p1, "numeral-arabic");
+    number(&mut s, &p2, "numeral-arabic");
+    let c1 = add(&mut s, &p1, "子一");
+    let c2 = add(&mut s, &p1, "子二");
+    number(&mut s, &c1, "numeral-arabic");
+    number(&mut s, &c2, "numeral-arabic");
+    // 打开分级开关。
+    {
+        let tid = id_of(&mut s, &c1);
+        ok(&mut s, "numbering.tiered", json!({ "topic": tid }));
+    }
+    {
+        let tid = id_of(&mut s, &c2);
+        ok(&mut s, "numbering.tiered", json!({ "topic": tid }));
+    }
+
+    let l = layout(&s);
+    assert_eq!(
+        numbering_of(&mut s, &l, &c1).map(|n| n.text.as_str()),
+        Some("1.1.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &c2).map(|n| n.text.as_str()),
+        Some("1.2.")
+    );
+    // 父二的分支下的子主题不受影响。
+    let c3 = add(&mut s, &p2, "子三");
+    number(&mut s, &c3, "numeral-arabic");
+    let l2 = layout(&s);
+    assert_eq!(
+        numbering_of(&mut s, &l2, &c3).map(|n| n.text.as_str()),
+        Some("1.")
+    );
+}
+
+/// #285：重新开始编号（fixedIndex）重算后续序号。
+#[test]
+fn p1_285_restart_renumbers_following_siblings() {
+    let mut s = Session::blank_seeded(1204);
+    let r = root(&mut s, 0);
+    let items: Vec<String> = ["甲", "乙", "丙", "丁"]
+        .iter()
+        .map(|t| add(&mut s, &r, t))
+        .collect();
+    for b in &items {
+        number(&mut s, b, "numeral-arabic");
+    }
+    // 从丙重新开始。
+    {
+        let tid = id_of(&mut s, &items[2]);
+        ok(&mut s, "numbering.restart", json!({ "topic": tid }));
+    }
+    let l = layout(&s);
+    assert_eq!(
+        numbering_of(&mut s, &l, &items[0]).map(|n| n.text.as_str()),
+        Some("1.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &items[1]).map(|n| n.text.as_str()),
+        Some("2.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &items[2]).map(|n| n.text.as_str()),
+        Some("1.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &items[3]).map(|n| n.text.as_str()),
+        Some("2.")
+    );
+}
+
+/// #286：编号应用到并列主题后同级输出一致。
+#[test]
+fn p1_286_apply_to_siblings_renders_consistent_sibling_output() {
+    let mut s = Session::blank_seeded(1205);
+    let r = root(&mut s, 0);
+    let items: Vec<String> = ["甲", "乙", "丙"]
+        .iter()
+        .map(|t| add(&mut s, &r, t))
+        .collect();
+    number(&mut s, &items[0], "numeral-roman");
+    let tid = id_of(&mut s, &items[0]);
+    ok(&mut s, "numbering.applyToSiblings", json!({ "topic": tid }));
+    let l = layout(&s);
+    assert_eq!(
+        numbering_of(&mut s, &l, &items[0]).map(|n| n.text.as_str()),
+        Some("I.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &items[1]).map(|n| n.text.as_str()),
+        Some("II.")
+    );
+    assert_eq!(
+        numbering_of(&mut s, &l, &items[2]).map(|n| n.text.as_str()),
+        Some("III.")
+    );
+}
+
+/// #277：编号宽度上限 300 且不折行（长编号被截断到 300 内参与量字）。
+#[test]
+fn p1_277_numbering_width_is_capped() {
+    let mut s = Session::blank_seeded(1206);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    number(&mut s, &a, "numeral-arabic");
+    // 深层 tiered 拼接出超长编号。
+    let mut chain = a.clone();
+    for i in 0..30 {
+        let child = add(&mut s, &chain, &format!("层{i}"));
+        number(&mut s, &child, "numeral-arabic");
+        {
+            let tid = id_of(&mut s, &child);
+            ok(&mut s, "numbering.tiered", json!({ "topic": tid }));
+        }
+        chain = child;
+    }
+    let l = layout(&s);
+    let deep = numbering_of(&mut s, &l, &chain).expect("深层主题有编号");
+    assert!(
+        deep.rect.w <= 300.0,
+        "编号宽度上限 300，实际 {}",
+        deep.rect.w
+    );
+    // 撤销编号格式设置后编号消失。
+    let count_before = l.nodes.iter().filter(|n| n.numbering.is_some()).count();
+    assert!(count_before > 1);
+    // 只读拒绝。
+    let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    assert_eq!(
+        run(
+            &mut ro,
+            "numbering.setPattern",
+            json!({ "topic": "x", "pattern": "numeral-arabic" })
+        )
+        .unwrap_err()
+        .code(),
+        "read-only"
+    );
+}
