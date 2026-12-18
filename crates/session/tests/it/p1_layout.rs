@@ -965,3 +965,129 @@ fn p1_277_numbering_width_is_capped() {
         "read-only"
     );
 }
+
+// ---- 附属主题（#166 标注、#167 概要）----
+
+/// #167：概要主题参与排版，位于被概要范围的右侧、垂直居中，且有括线。
+#[test]
+fn p1_167_summary_lays_out_right_of_range_with_brace() {
+    let mut s = Session::blank_seeded(1301);
+    let r = root(&mut s, 0);
+    let p = add(&mut s, &r, "父");
+    for t in ["子一", "子二", "子三"] {
+        add(&mut s, &p, t);
+    }
+    let pid = id_of(&mut s, &p);
+    let v = run(
+        &mut s,
+        "topic.addSummary",
+        json!({ "topic": pid, "start": 0, "end": 1, "title": "小结" }),
+    );
+    assert!(v.is_ok(), "插入概要失败：{v:?}");
+
+    let l = layout(&s);
+    let summary = node_of(&mut s, &l, "小结");
+    assert_eq!(summary.aux.as_deref(), Some("summary"));
+    // 概要主题在范围右侧：x 大于被概要子主题的最右缘。
+    let c1 = rect_of(&mut s, &l, "子一");
+    let c2 = rect_of(&mut s, &l, "子二");
+    let c3 = rect_of(&mut s, &l, "子三");
+    let range_right = c1.right().max(c2.right());
+    assert!(
+        summary.rect.x >= range_right,
+        "概要在范围右侧：概要 x={} 范围右缘={range_right}",
+        summary.rect.x
+    );
+    // 垂直居中于范围跨度。
+    let mid = (c1.y + c2.bottom()) / 2.0;
+    let center = summary.rect.y + summary.rect.h / 2.0;
+    assert!(
+        (center - mid).abs() < 30.0,
+        "概要垂直居中于范围：中心 {center} 范围中点 {mid}"
+    );
+    // 范围内外不重叠。
+    assert!(!summary.rect.intersects(&c1));
+    assert!(!summary.rect.intersects(&c3));
+    // 括线存在：连到概要主题索引的线。
+    let sidx = l
+        .nodes
+        .iter()
+        .position(|n| n.aux.as_deref() == Some("summary"))
+        .expect("概要在布局里");
+    assert!(l.links.iter().any(|link| link.node == sidx), "概要应有括线");
+    // 概要主题本身的标题参与 SVG 输出（它是真实主题）。
+    let dir = TempDir::new("p1-aux");
+    let svg_path = dir.path("summary.svg");
+    ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
+    let svg = std::fs::read_to_string(&svg_path).unwrap();
+    assert!(svg.contains("小结"), "SVG 应画出概要主题标题");
+    // 撤销后概要消失。
+    ok(&mut s, "edit.undo", json!({}));
+    let l2 = layout(&s);
+    assert!(
+        !l2.nodes.iter().any(|n| n.aux.as_deref() == Some("summary")),
+        "撤销后概要不再排版"
+    );
+}
+
+/// #166：标注参与排版，默认在父节点正上方、有引线、碰撞时推开。
+#[test]
+fn p1_166_callout_lays_out_above_parent_with_leader() {
+    let mut s = Session::blank_seeded(1302);
+    let r = root(&mut s, 0);
+    let p = add(&mut s, &r, "被标注的主题");
+    add(&mut s, &p, "普通子题");
+    let pid = id_of(&mut s, &p);
+    let v = run(&mut s, "topic.addCallout", json!({ "topic": pid }));
+    assert!(v.is_ok(), "插入标注失败：{v:?}");
+    // 改标注标题便于定位。
+    let ids = v
+        .unwrap()
+        .get("ids")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap();
+    let cid = ids[0].as_str().unwrap().to_string();
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": cid, "title": "我的标注" }),
+    );
+
+    let l = layout(&s);
+    let callout = node_of(&mut s, &l, "我的标注");
+    assert_eq!(callout.aux.as_deref(), Some("callout"));
+    let parent_rect = rect_of(&mut s, &l, "被标注的主题");
+    // 默认在父节点上方（间隔约 5，推开规则可以更远），水平居中。
+    assert!(
+        callout.rect.bottom() <= parent_rect.y,
+        "标注在父节点上方：标注底 {} 父顶 {}",
+        callout.rect.bottom(),
+        parent_rect.y
+    );
+    // 命中区域：标注不与其他节点重叠。
+    let child = rect_of(&mut s, &l, "普通子题");
+    assert!(!callout.rect.intersects(&child));
+    assert!(!callout.rect.intersects(&parent_rect));
+    // 引线存在。
+    let cidx = l
+        .nodes
+        .iter()
+        .position(|n| n.aux.as_deref() == Some("callout"))
+        .expect("标注在布局里");
+    assert!(l.links.iter().any(|link| link.node == cidx), "标注应有引线");
+    // SVG 画出标注标题。
+    let dir = TempDir::new("p1-aux");
+    let svg_path = dir.path("callout.svg");
+    ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
+    let svg = std::fs::read_to_string(&svg_path).unwrap();
+    assert!(svg.contains("我的标注"), "SVG 应画出标注文字");
+    // 只读拒绝。
+    let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    assert_eq!(
+        run(&mut ro, "topic.addCallout", json!({ "topic": "x" }))
+            .unwrap_err()
+            .code(),
+        "read-only"
+    );
+}

@@ -12,7 +12,7 @@
 //! 向左的结构不单独实现：都按向右算，再整支左右翻转。
 
 use crate::tidy::Tree;
-use crate::{Connector, Kind, LineClass, Link, Placed, Seg, Side, Structure};
+use crate::{Connector, Kind, LineClass, Link, Placed, Rect, Seg, Side, Structure};
 use mm_model::Document;
 
 /// 主题怎样给自己的子主题排位。方向都是翻转之前的。
@@ -628,9 +628,15 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
     let mut ordinal = vec![0usize; n];
     let mut previous: Vec<Option<usize>> = vec![None; n];
     for kids in &tree.children {
-        for (i, &kid) in kids.iter().enumerate() {
+        // 附属主题不参与序数（编号计数、交替分侧都只看普通子主题）。
+        let plain: Vec<usize> = kids
+            .iter()
+            .copied()
+            .filter(|&k| tree.nodes[k].aux.is_none())
+            .collect();
+        for (i, &kid) in plain.iter().enumerate() {
             ordinal[kid] = i;
-            previous[kid] = i.checked_sub(1).map(|p| kids[p]);
+            previous[kid] = i.checked_sub(1).map(|p| plain[p]);
         }
     }
 
@@ -737,7 +743,12 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
     for index in (0..n).rev() {
         let node = &tree.nodes[index];
         let half = (node.rect.w / 2.0, node.rect.h / 2.0);
-        let kids = tree.children[index].clone();
+        // 概要与标注不占普通子主题位次，位置由第三遍后的附属物规则计算。
+        let kids: Vec<usize> = tree.children[index]
+            .iter()
+            .copied()
+            .filter(|&k| tree.nodes[k].aux.is_none())
+            .collect();
         let (table_major, minor) = spacing(node.style.kind);
         let class = node.style.line_class;
         let major = if doubles_major(class) {
@@ -1128,6 +1139,156 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         node.rect.y = anchor[index].1 - node.rect.h / 2.0;
     }
 
+    // 概要与标注的后处理（docs/format/06 §3.3、§3.4）：
+    // 位置依赖普通主题的排布结果，所以在第三遍后统一改写。
+    // 附属主题的子树随它一起平移。
+    let mut aux_links: Vec<(usize, Connector, crate::Color, f32)> = Vec::new();
+    for index in 0..n {
+        let Some(kind) = tree.nodes[index].aux.clone() else {
+            continue;
+        };
+        let Some(parent) = tree.nodes[index].parent else {
+            continue;
+        };
+        let (dx, dy, connector) = match kind.as_str() {
+            "summary" => {
+                // 范围 = summaries 条目里 range "(start,end)" 按父主题子主题序数。
+                let range = doc
+                    .topic(tree.nodes[parent].topic)
+                    .and_then(|t| t.extra.get("summaries"))
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| {
+                        let topic_id = doc.topic(tree.nodes[index].topic)?.id.clone();
+                        arr.iter().find_map(|e| {
+                            (e.get("topicId").and_then(|v| v.as_str()) == Some(&*topic_id))
+                                .then(|| {
+                                    e.get("range").and_then(|v| v.as_str()).map(str::to_string)
+                                })
+                                .flatten()
+                        })
+                    })
+                    .and_then(|range| {
+                        let inner = range.trim_matches(|c| c == '(' || c == ')');
+                        let (a, b) = inner.split_once(',')?;
+                        Some((
+                            a.trim().parse::<usize>().ok()?,
+                            b.trim().parse::<usize>().ok()?,
+                        ))
+                    });
+                let visible = &tree.children[parent];
+                let Some((start, end)) = range else {
+                    continue;
+                };
+                if visible.is_empty() || start >= visible.len() {
+                    continue;
+                }
+                let end = end.min(visible.len() - 1);
+                let (mut top, mut bottom, mut right) = (f32::MAX, f32::MIN, f32::MIN);
+                for &m in &visible[start..=end.max(start).min(visible.len() - 1)] {
+                    let r = tree.nodes[m].rect;
+                    top = top.min(r.y);
+                    bottom = bottom.max(r.bottom());
+                    right = right.max(r.right());
+                }
+                // 括号与参考位置（规范坐标向右生长，lw 取概要线宽，最小 1）。
+                let lw = tree.nodes[index].style.line_width.max(1.0);
+                let ref_x = right + 2.5 * lw + 40.0;
+                let ref_y = (top - 2.0 - lw / 2.0 + bottom + 2.0 + lw / 2.0) / 2.0;
+                let rect = tree.nodes[index].rect;
+                // 概要主题分支盒左边 = 参考 x：用节点盒近似（简化，见文件头注释）。
+                let target = (ref_x, ref_y - rect.h / 2.0);
+                // 括线：右缘竖线 + 尖端横线（angle 形状的简化路径）。
+                let brace_x = right + 9.0 + lw / 2.0;
+                let tip_x = brace_x + lw + 22.0 + lw;
+                let connector = Connector::Polyline {
+                    points: vec![
+                        (brace_x, top - 2.0 - lw / 2.0),
+                        (brace_x, bottom + 2.0 + lw / 2.0),
+                        (tip_x, ref_y),
+                    ],
+                    rounded: false,
+                };
+                (target.0 - rect.x, target.1 - rect.y, Some(connector))
+            }
+            _ => {
+                // 标注：position 是相对父锚点的偏移，缺省放父节点正上方、
+                // 水平居中、间隔 5；与父节点及可见后代的外盒碰撞时推开 5。
+                let parent_rect = tree.nodes[parent].rect;
+                let rect = tree.nodes[index].rect;
+                let explicit = doc
+                    .topic(tree.nodes[index].topic)
+                    .and_then(crate::tidy::floating_position);
+                let (tx, mut ty) = match explicit {
+                    Some((px, py)) => (
+                        parent_rect.x + parent_rect.w / 2.0 + px - rect.w / 2.0,
+                        parent_rect.y + parent_rect.h / 2.0 + py - rect.h / 2.0,
+                    ),
+                    None => (
+                        parent_rect.x + (parent_rect.w - rect.w) / 2.0,
+                        parent_rect.y - rect.h - 5.0,
+                    ),
+                };
+                // 防重叠：对所有已排好的普通主题外盒（不含标注自己与其子树）。
+                let mut guard = 0;
+                'outer: loop {
+                    guard += 1;
+                    if guard > 64 {
+                        break;
+                    }
+                    let me = Rect {
+                        x: tx,
+                        y: ty,
+                        w: rect.w,
+                        h: rect.h,
+                    };
+                    for (j, other) in tree.nodes.iter().enumerate() {
+                        if j == index || other.aux.is_some() {
+                            continue;
+                        }
+                        // 标注自己的后代不是障碍（它们随标注移动）。
+                        if tree.nodes[j].parent == Some(index) {
+                            continue;
+                        }
+                        if me.intersects(&other.rect) {
+                            let above = ty + rect.h / 2.0 < parent_rect.y + parent_rect.h / 2.0;
+                            if above || explicit.is_none() {
+                                ty = other.rect.y - rect.h - 5.0;
+                            } else {
+                                ty = other.rect.bottom() + 5.0;
+                            }
+                            continue 'outer;
+                        }
+                    }
+                    break;
+                }
+                // 引线：标注底部中心到父节点顶部中心。
+                let connector = Connector::Polyline {
+                    points: vec![
+                        (tx + rect.w / 2.0, ty + rect.h),
+                        (parent_rect.x + parent_rect.w / 2.0, parent_rect.y),
+                    ],
+                    rounded: false,
+                };
+                (tx - rect.x, ty - rect.y, Some(connector))
+            }
+        };
+        if dx.abs() > 0.001 || dy.abs() > 0.001 {
+            // 平移附属主题与其全部后代（显式栈）。
+            let mut stack = vec![index];
+            while let Some(m) = stack.pop() {
+                tree.nodes[m].rect.x += dx;
+                tree.nodes[m].rect.y += dy;
+                for &c in &tree.children[m] {
+                    stack.push(c);
+                }
+            }
+        }
+        if let Some(shape) = connector {
+            let style = &tree.nodes[index].style;
+            aux_links.push((index, shape, style.line_color, style.line_width.max(1.0)));
+        }
+    }
+
     let mut links = Vec::with_capacity(n.saturating_sub(1));
     for (index, &route) in route.iter().enumerate().skip(1) {
         let Some(parent) = tree.nodes[index].parent else {
@@ -1135,6 +1296,10 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         };
         // 表格内部（两端都由求解器定位）不画连线；格内主题的子树连线保留。
         if is_table_member[index] && is_table_member[parent] {
+            continue;
+        }
+        // 附属主题的引导线/括线由后处理单独生成。
+        if tree.nodes[index].aux.is_some() {
             continue;
         }
         let aligned = matches!(family[parent], Family::Tree { aligned: true, .. });
@@ -1181,6 +1346,15 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 points: vec![(from, rect.center_y()), (to, rect.center_y())],
                 rounded: false,
             },
+        });
+    }
+
+    for (node, shape, color, width) in aux_links {
+        links.push(Link {
+            node,
+            color,
+            width,
+            shape,
         });
     }
 

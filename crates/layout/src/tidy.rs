@@ -70,9 +70,7 @@ pub(crate) fn measure(
         let numbering_size = numbering_text
             .as_ref()
             .map(|t| measurer.measure(t, font_size));
-        let numbering_input = numbering_text
-            .as_deref()
-            .zip(numbering_size);
+        let numbering_input = numbering_text.as_deref().zip(numbering_size);
         // 外形有斜边或弧线时盒子要更大，文字居中，内边距按最终的盒子重算。
         let content = content(topic, text, font_size, numbering_input);
         let (w, h) = crate::draw::grow(
@@ -87,6 +85,12 @@ pub(crate) fn measure(
             ..r
         };
         let index = tree.nodes.len();
+        let aux_kind =
+            matches!(topic.slot(), mm_model::Slot::Aux(k) if k == "summary" || k == "callout")
+                .then(|| match topic.slot() {
+                    mm_model::Slot::Aux(k) => k.clone(),
+                    _ => String::new(),
+                });
         counters.push(std::collections::HashMap::new());
         full_texts.push(numbering_text.clone());
         // 自由分支不受中心主题折叠影响。先入栈，让它们在主树之后绘制和命中。
@@ -106,6 +110,10 @@ pub(crate) fn measure(
                     && doc.topic(*child_key).and_then(floating_position).is_some()
                 {
                     stack.push((*child_key, None, 0));
+                } else if matches!(group.kind.as_str(), "summary" | "callout") && !topic.folded {
+                    // 概要与标注参与排版：位置由 engine 的后处理按规则计算
+                    //（docs/format/06 §3.3、§3.4），不占父主题的普通子主题位次。
+                    stack.push((*child_key, Some(index), depth + 1));
                 } else {
                     let subtree_count = doc.walk(*child_key).count();
                     if topic.folded {
@@ -155,6 +163,7 @@ pub(crate) fn measure(
                     text,
                     rect: shift(rect),
                 }),
+            aux: aux_kind,
         });
         tree.children.push(Vec::new());
         if let Some(parent) = parent {

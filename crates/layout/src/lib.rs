@@ -321,6 +321,9 @@ pub struct Placed {
     pub image: Option<PlacedImage>,
     /// 编号文本和它在盒子里的位置（相对主题盒子左上角）。没有编号时为 `None`。
     pub numbering: Option<PlacedNumbering>,
+    /// 附属主题类别（"summary" / "callout"）。普通主题为 `None`。
+    /// 附属主题不占父主题的普通子主题位次，位置由概要/标注规则计算。
+    pub aux: Option<String>,
 }
 
 /// 主题的编号。位置相对主题盒子的左上角，宽上限 300（docs/format/06 §1.1）。
