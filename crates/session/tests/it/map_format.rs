@@ -894,3 +894,82 @@ fn p1_ics_export_serializes_count_until_exdate_roundtrip() {
         "往返保留 EXDATE"
     );
 }
+
+#[test]
+fn p1_task_sheet_settings_roundtrip_through_xmind_package() {
+    // 规格核心要求：原版字段与扩展必须随真实 .xmind 包往返。
+    let dir = TempDir::new("p1-task-sheet-roundtrip");
+    let mut s = Session::blank_seeded(8310);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "往返任务");
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": t, "start": 4u64 * 86_400_000, "due": 5u64 * 86_400_000 - 1 }),
+    );
+    ok(&mut s, "task.displayInTopic", json!({ "enabled": true }));
+    ok(
+        &mut s,
+        "task.globalSettings",
+        json!({ "skipNonWorkingDays": true, "hideCreator": true }),
+    );
+    ok(
+        &mut s,
+        "task.workingDays",
+        json!({
+            "workingDays": [1, 2, 3, 4, 5],
+            "name": "往返日历",
+            "exceptions": [{ "date": "2026-10-01", "working": false, "repeat": "yearly", "count": 5, "until": "2030-10-01" }]
+        }),
+    );
+    ok(&mut s, "insert.todo", json!({ "topic": t }));
+    ok(&mut s, "todo.check", json!({ "topic": t }));
+    ok(&mut s, "task.highlight", json!({ "filter": "done" }));
+
+    let path = dir.path("task-sheet.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": path }));
+    let reopened = Session::open(std::path::Path::new(&path)).unwrap();
+
+    // 原版画布字段往返
+    let sheet0 = &reopened.doc().sheets()[0];
+    assert_eq!(
+        sheet0
+            .extra
+            .get("nonWorkingDaysSkipping")
+            .and_then(Value::as_str),
+        Some("skip"),
+        "nonWorkingDaysSkipping 随包往返"
+    );
+    assert_eq!(
+        sheet0
+            .extra
+            .get("topicTasksCreatorVisibility")
+            .and_then(Value::as_str),
+        Some("hidden"),
+        "topicTasksCreatorVisibility 随包往返"
+    );
+    // 画布扩展往返：日历与 highlight
+    let exts = sheet0
+        .extra
+        .get("extensions")
+        .and_then(Value::as_array)
+        .expect("画布扩展随包往返");
+    let cal = exts
+        .iter()
+        .find(|e| e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task.calendar"))
+        .and_then(|e| e.get("content").cloned())
+        .expect("日历扩展往返");
+    assert_eq!(cal["name"], "往返日历");
+    assert_eq!(cal["exceptions"][0]["count"], 5, "例外 count 往返");
+    assert_eq!(
+        cal["exceptions"][0]["until"], "2030-10-01",
+        "例外 until 往返"
+    );
+    let hl = exts
+        .iter()
+        .find(|e| e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task.highlight"))
+        .and_then(|e| e.get("content").cloned())
+        .expect("highlight 扩展往返");
+    assert_eq!(hl["filter"], "done");
+    assert_eq!(hl["topics"], json!([t]), "highlight 主题集合往返");
+}
