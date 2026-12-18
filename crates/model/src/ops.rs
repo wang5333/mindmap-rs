@@ -29,6 +29,14 @@ pub enum Op {
         start: usize,
         end: usize,
     },
+    /// 改某个概要对象（`summaries[index]`）的非结构字段（如 `style`），语义同 [`Op::SetBoundaryField`]。
+    SetSummaryField {
+        topic: TopicKey,
+        index: usize,
+        key: String,
+        value: Option<Value>,
+        position: Option<usize>,
+    },
     /// 换掉主题的 `boundaries` 数组：`value` 为 `None` 时删掉这个字段。外框的范围用
     /// 子主题下标表示，调用方负责校验；连列表一起换，撤销才能原样放回去。
     SetBoundaryList {
@@ -330,6 +338,34 @@ impl Document {
                     topic,
                     start: old_s,
                     end: old_e,
+                }
+            }
+            Op::SetSummaryField {
+                topic,
+                index,
+                key,
+                value,
+                position,
+            } => {
+                self.require_live(topic)?;
+                if matches!(key.as_str(), "id" | "range" | "topicId") {
+                    return Err(ModelError::ReservedField("summaries".into()));
+                }
+                let obj = self
+                    .topic_mut(topic)?
+                    .extra
+                    .get_mut("summaries")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|items| items.get_mut(index))
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(|| ModelError::ReservedField("summaries".into()))?;
+                let (value, position) = set_field(obj, &key, value, position);
+                Op::SetSummaryField {
+                    topic,
+                    index,
+                    key,
+                    value,
+                    position,
                 }
             }
             Op::SetBoundaryList { topic, value } => {

@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 335 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 335 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 345 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 345 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,9 +21,9 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 251 | 251 | 63 |
-| Free（有限制） | 56 | 14 | 14 | 27 |
-| Pro | 78 | 52 | 52 | 3 |
+| Free | 361 | 258 | 258 | 63 |
+| Free（有限制） | 56 | 15 | 15 | 27 |
+| Pro | 78 | 54 | 54 | 3 |
 | Pro+ | 28 | 14 | 14 | 4 |
 | 不适用 | 20 | 4 | 4 | 10 |
 
@@ -43,11 +43,11 @@
 | 关系与区域 | 24 | 24 | 24 | 0 |
 | 主题元素 | 61 | 43 | 43 | 0 |
 | 编号 | 8 | 8 | 8 | 0 |
-| 文本样式 | 14 | 13 | 13 | 0 |
-| 主题样式 | 21 | 14 | 14 | 0 |
-| 附属对象样式 | 13 | 9 | 9 | 0 |
+| 文本样式 | 14 | 14 | 14 | 0 |
+| 主题样式 | 21 | 18 | 18 | 0 |
+| 附属对象样式 | 13 | 13 | 13 | 0 |
 | 结构 | 13 | 3 | 3 | 0 |
-| 画布 | 29 | 28 | 28 | 0 |
+| 画布 | 29 | 29 | 29 | 0 |
 | 风格 | 10 | 0 | 0 | 0 |
 | 视图 | 30 | 25 | 25 | 5 |
 | 大纲 | 12 | 11 | 11 | 0 |
@@ -428,7 +428,7 @@
 | 有测试 | 下划线 | `text.underline` |  | Free | ⌘U |
 | 有测试 | 删除线 | `text.strikethrough` |  | Free |  |
 | 有测试 | 文字颜色（取色） | `text.color` |  | Free |  |
-| 未做 | 文字颜色「跟随分支」（从原 text.color 拆出，文件里怎么记未查） | `text.colorFollowBranch` |  | Free |  |
+| 有测试 | 文字颜色「跟随分支」（从原 text.color 拆出，文件里怎么记未查） | `text.colorFollowBranch` |  | Free |  |
 | 有测试 | 大小写：无 / 全大写 / 全小写 / 首字母大写 | `text.transform` |  | Free |  |
 | 有测试 | 文字对齐：左 / 中 / 右 | `text.align` |  | Free |  |
 | 有测试 | 中日韩字体（画布级） | `text.cjkFont` |  | Free |  |
@@ -446,15 +446,15 @@
 | 有测试 | 边框样式（实线/虚线/点划线等，含手绘） | `style.borderPattern` |  | Free |  |
 | 有测试 | 分支线形状（直角折线/圆角折线/直线/曲线/钝角折线/圆钝角折线/括号线） | `style.branchShape` |  | Free |  |
 | 有测试 | 分支线颜色 | `style.branchColor` |  | Free |  |
-| 未做 | 分支线粗细（极细/细/中等/粗/极粗，各带渐细变体） | `style.branchWidth` |  | Free |  |
+| 有测试 | 分支线粗细（极细/细/中等/粗/极粗，各带渐细变体） | `style.branchWidth` |  | Free |  |
 | 有测试 | 分支线样式（实线/虚线/圆点/点划线/点点划线/手绘实线/手绘虚线） | `style.branchPattern` |  | Free |  |
 | 有测试 | 分支线终点样式（箭头 11 种） | `style.branchEndArrow` |  | Free |  |
-| 未做 | 该分支彩虹色 | `style.branchColored` |  | Free（部分配色 Pro） |  |
+| 有测试 | 该分支彩虹色 | `style.branchColored` |  | Free（部分配色 Pro） |  |
 | 有测试 | 更新样式至所有同级主题 | `style.updateSameLevel` |  | Free |  |
 | 有测试 | 更新样式至所有同类主题 | `style.updateSameType` |  | Free | ⌥⌘U |
 | 有测试 | 更新样式至所有细分主题 | `style.updateSubtopics` |  | Free |  |
-| 未做 | 网格列数 | `style.grid.columns` |  | Pro |  |
-| 未做 | 网格单元格对齐（左上…右下 9 位） | `style.grid.cellAlign` |  | Pro |  |
+| 有测试 | 网格列数 | `style.grid.columns` |  | Pro |  |
+| 有测试 | 网格单元格对齐（左上…右下 9 位） | `style.grid.cellAlign` |  | Pro |  |
 | 未做 | 网格单元格填充 | `style.grid.cellFill` |  | Pro |  |
 | 未做 | 网格单元格边框（样式/颜色/粗细） | `style.grid.cellBorder` |  | Pro |  |
 | 未做 | 矩阵边框：更少边框 / 更多边框（单元格合并） | `style.matrix.borders` |  | Free |  |
@@ -471,11 +471,11 @@
 | 有测试 | 外框填充色 | `style.boundary.fill` |  | Free |  |
 | 有测试 | 外框边框颜色/粗细/样式 | `style.boundary.border` |  | Free |  |
 | 有测试 | 外框标题文字样式 | `style.boundary.text` |  | Free |  |
-| 未做 | 概要形状（5 种） | `style.summary.shape` |  | Free |  |
-| 未做 | 概要线颜色/粗细/样式 | `style.summary.line` |  | Free |  |
+| 有测试 | 概要形状（5 种） | `style.summary.shape` |  | Free |  |
+| 有测试 | 概要线颜色/粗细/样式 | `style.summary.line` |  | Free |  |
 | 有测试 | 标注形状（圆角矩形/矩形/椭圆） | `style.callout.shape` |  | Free |  |
-| 未做 | 专区填充 | `style.zone.fill` |  | Free |  |
-| 未做 | 专区边框颜色/粗细/样式 | `style.zone.border` |  | Free |  |
+| 有测试 | 专区填充 | `style.zone.fill` |  | Free |  |
+| 有测试 | 专区边框颜色/粗细/样式 | `style.zone.border` |  | Free |  |
 
 ### 结构
 
@@ -527,7 +527,7 @@
 | 有测试 | 显示主题数统计（主题数/字数/字符数） | `map.topicCount` |  | Free |  |
 | 有测试 | 画布概览（小地图） | `map.overview` |  | Free |  |
 | 有测试 | 显示外框标题（风格设置） | `map.showBoundaryTitle` |  | Free |  |
-| 未做 | 显示联系标题（风格设置） | `map.showRelTitle` |  | Free |  |
+| 有测试 | 显示联系标题（风格设置） | `map.showRelTitle` |  | Free |  |
 
 ### 风格
 

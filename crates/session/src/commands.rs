@@ -4,6 +4,7 @@
 //! 调用的都是同一条命令。`crates/catalog` 里的功能清单按命令 ID 对照这张表，
 //! 生成 `docs/parity-checklist.md`。
 
+mod advanced_style;
 pub(super) mod alignment;
 mod boundary;
 pub(crate) mod clipboard;
@@ -3961,6 +3962,149 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[SHEET, ENABLED],
         run: map_format::map_show_boundary_title,
+    },
+    CommandSpec {
+        id: "map.showRelTitle",
+        title: "切换是否显示联系标题",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: advanced_style::map_show_rel_title,
+    },
+    CommandSpec {
+        id: "text.colorFollowBranch",
+        title: "开关主题文字颜色跟随分支",
+        effect: Effect::Edit,
+        params: &[TOPIC, ENABLED],
+        run: advanced_style::text_color_follow_branch,
+    },
+    CommandSpec {
+        id: "style.branchWidth",
+        title: "设置或清除主题分支线粗细与渐细开关",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "线宽如 2、2pt、thin/medium/thick，空串清除",
+            ),
+            opt("tapered", ParamKind::Bool, "是否开启渐细"),
+        ],
+        run: advanced_style::style_branch_width,
+    },
+    CommandSpec {
+        id: "style.branchColored",
+        title: "设置或清除主题彩虹分支配色（none/bay/mist/clay）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "none、bay、mist 或 clay，省略或空串清除",
+            ),
+        ],
+        run: advanced_style::style_branch_colored,
+    },
+    CommandSpec {
+        id: "style.summary.shape",
+        title: "设置或清除概要括号形状（org.xmind.summaryShape.*）",
+        effect: Effect::Edit,
+        params: &[
+            req("topic", ParamKind::Topic, "概要主题 ID"),
+            opt(
+                "value",
+                ParamKind::Text,
+                "形状短名如 curly/bracket/angle，空串或省略清除",
+            ),
+        ],
+        run: advanced_style::summary_shape,
+    },
+    CommandSpec {
+        id: "style.summary.line",
+        title: "设置或清除概要线条颜色、粗细与线型",
+        effect: Effect::Edit,
+        params: &[
+            req("topic", ParamKind::Topic, "概要主题 ID"),
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt("width", ParamKind::Text, "线宽如 2 或 2pt，空串清除"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "线型如 solid/dash/dot，空串清除",
+            ),
+        ],
+        run: advanced_style::summary_line,
+    },
+    CommandSpec {
+        id: "style.zone.fill",
+        title: "设置或清除专区填充颜色、不透明度与填充方式",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt("opacity", ParamKind::Text, "不透明度 0–1，空串清除"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "填充方式如 solid/hachure，空串清除",
+            ),
+        ],
+        run: advanced_style::zone_fill,
+    },
+    CommandSpec {
+        id: "style.zone.border",
+        title: "设置或清除专区边框颜色、粗细与线型",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt("width", ParamKind::Text, "线宽如 2 或 2pt，空串清除"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "线型如 solid/dash/dot，空串清除",
+            ),
+        ],
+        run: advanced_style::zone_border,
+    },
+    CommandSpec {
+        id: "style.grid.columns",
+        title: "设置或清除网格列数（1–999）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("columns", ParamKind::Index, "网格列数 1–999，省略则清除"),
+        ],
+        run: advanced_style::grid_columns,
+    },
+    CommandSpec {
+        id: "style.grid.cellAlign",
+        title: "设置或清除网格单元格内容对齐方式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "align",
+                ParamKind::Text,
+                "九宫格对齐如 top-left/center/bottom-right，空串或省略清除",
+            ),
+        ],
+        run: advanced_style::grid_cell_align,
     },
     CommandSpec {
         id: "style.rel.shape",
