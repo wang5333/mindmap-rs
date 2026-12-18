@@ -430,25 +430,74 @@ fn column(parent_half: (f32, f32), kids: &[Kid], c: &Column) -> Vec<(f32, f32)> 
         .collect()
 }
 
-/// 思维导图里前几个主分支放右边。
-fn right_count(heights: &[f32], minor: f32) -> usize {
+/// 切口 i 在外框或概要内部时，分支 i 必须与上一支同侧。
+/// 按起点记最远终点，线性合并交叠的范围（布局规则 §2.3）。
+fn group_cuts(extra: &mm_model::Extra, n: usize) -> Vec<bool> {
+    let mut ends = vec![0usize; n + 1];
+    for key in ["summaries", "boundaries"] {
+        let Some(items) = extra.get(key).and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for item in items {
+            if let Some(range) = item.get("range").and_then(|v| v.as_str())
+                && let Some(inner) = range.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+                && let Some((start, end)) = inner.split_once(',')
+                && let (Ok(s), Ok(e)) = (start.trim().parse::<usize>(), end.trim().parse::<usize>())
+                && s < e
+                && e < n
+            {
+                ends[s + 1] = ends[s + 1].max(e);
+            }
+        }
+    }
+    let mut max_end = 0;
+    ends.into_iter()
+        .enumerate()
+        .map(|(i, e)| {
+            max_end = max_end.max(e);
+            i > 0 && i <= max_end
+        })
+        .collect()
+}
+
+/// 从两端按高度分配，连续同组的主分支一次放完。
+fn right_count(heights: &[f32], minor: f32, cuts: &[bool]) -> usize {
     let n = heights.len();
-    let (mut right, mut left) = (0usize, n);
-    let (mut sum_right, mut sum_left) = (0.0f32, 0.0f32);
+    let mut right = 0;
+    let mut left = n;
+    let mut sum_right = 0.0f32;
+    let mut sum_left = 0.0f32;
     while right < left {
-        if sum_right > sum_left {
-            left -= 1;
-            sum_left += heights[left] + if left + 1 < n { minor } else { 0.0 };
+        if sum_right <= sum_left {
+            loop {
+                sum_right += heights[right];
+                if right > 0 {
+                    sum_right += minor;
+                }
+                right += 1;
+                if right >= left || !cuts[right] {
+                    break;
+                }
+            }
         } else {
-            sum_right += heights[right] + if right > 0 { minor } else { 0.0 };
-            right += 1;
+            loop {
+                left -= 1;
+                sum_left += heights[left];
+                if left < n - 1 {
+                    sum_left += minor;
+                }
+                if right >= left || !cuts[left] {
+                    break;
+                }
+            }
         }
     }
     let limit = 180.0 * ((n.max(1) as f32).ln() + 1.0);
-    if n >= 2 && heights[0] < limit && heights[1] < limit {
-        right = right.max(2);
+    if n >= 2 && !cuts[2] && heights[0] < limit && heights[1] < limit {
+        right.max(2)
+    } else {
+        right
     }
-    right
 }
 
 /// 不平衡导图记在中心主题上的「右侧放几个」。
@@ -623,9 +672,17 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 } else {
                     None
                 };
-                let k = fixed
-                    .unwrap_or_else(|| right_count(&heights, minor))
-                    .min(kids.len());
+                let cuts = doc
+                    .topic(node.topic)
+                    .map(|t| group_cuts(&t.extra, kids.len()))
+                    .unwrap_or_else(|| vec![false; kids.len() + 1]);
+                let k = if let Some(fixed) = fixed {
+                    (fixed..kids.len())
+                        .find(|&i| !cuts[i])
+                        .unwrap_or(fixed.min(kids.len()))
+                } else {
+                    right_count(&heights, minor, &cuts)
+                };
                 for (part, side, secondary) in [
                     (&kids[..k], Side::Right, Side::Down),
                     (&kids[k..], Side::Left, Side::Up),
@@ -1246,7 +1303,7 @@ mod tests {
     #[test]
     fn mind_map_halves_match_the_documented_example() {
         let heights = [30.0; 3];
-        assert_eq!(right_count(&heights, 35.0), 2);
+        assert_eq!(right_count(&heights, 35.0, &[false; 4]), 2);
         let mut right = params(Side::Right, Side::Down, 50.0, 35.0);
         right.min_baseline = 130.0;
         right.snap = Some(50.0);

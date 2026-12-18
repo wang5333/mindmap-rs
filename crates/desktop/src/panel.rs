@@ -534,6 +534,12 @@ impl App {
             .structure
             .as_deref()
             .map(|s| s.strip_prefix("org.xmind.ui.").unwrap_or(s));
+        if let Some(mut enabled) =
+            mm_session::commands::auto_balance(self.session.doc().topic(root)?)
+            && ui.checkbox(&mut enabled, "自动左右平衡").changed()
+        {
+            pick = Some(("map.balance", json!({"sheet": sheet, "enabled": enabled})));
+        }
         if let Some(Some(value)) = choice(ui, "画布结构", structure, STRUCTURES, DEFAULT) {
             pick = Some((
                 "structure.set",

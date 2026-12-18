@@ -268,6 +268,9 @@ impl Session {
         let previous_clipboard = self.topic_clipboard.clone();
         self.txn = Some(Txn::default());
         let result = match (layout, commands::alignment::mode(id)) {
+            (Some(layout), _) if id == "map.balance" => {
+                commands::structure::balance_in(self, args, Some(layout))
+            }
             (Some(layout), Some(mode)) => {
                 commands::alignment::align(self, args, Some(layout), mode)
             }

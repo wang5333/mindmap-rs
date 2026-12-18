@@ -1,6 +1,12 @@
-//! 结构：只负责把 structureClass 写到主题上，怎么排版由布局层决定。
+//! 主题结构和导图分侧设置。坐标和分组由布局层决定。
 
-use super::{Args, required_topic, text};
+use super::{
+    Args,
+    fields::{Owner, set_extension, unknown_shape},
+    flag, required_topic,
+    selection::visible_layout,
+    sheet, text,
+};
 use crate::{CommandError, Session};
 use mm_model::Op;
 use serde_json::{Value, json};
@@ -101,4 +107,119 @@ fn apply(
         })?;
     }
     Ok(())
+}
+
+const MANUAL: &str = "org.xmind.ui.map.unbalanced";
+
+/// 面板和命令按同一规则读状态。无法安全切换时隐藏开关。
+pub fn auto_balance(topic: &mm_model::Topic) -> Option<bool> {
+    balance_state(topic).ok().map(|(enabled, _)| enabled)
+}
+
+fn balance_state(topic: &mm_model::Topic) -> Result<(bool, &[Value]), CommandError> {
+    let manual = match topic.structure.as_deref() {
+        None
+        | Some(
+            "org.xmind.ui.map" | "org.xmind.ui.map.clockwise" | "org.xmind.ui.map.anticlockwise",
+        ) => false,
+        Some(MANUAL | "org.xmind.ui.map.unbalanced.symmetric") => true,
+        _ => return Err(CommandError::BadArgs("只有思维导图支持自动左右平衡".into())),
+    };
+    let Some(exts) = topic.extra.get("extensions") else {
+        return Ok((true, &[]));
+    };
+    let mut providers = exts
+        .as_array()
+        .ok_or_else(|| unknown_shape("extensions"))?
+        .iter()
+        .filter(|e| e.get("provider").and_then(Value::as_str) == Some(MANUAL));
+    let Some(ext) = providers.next() else {
+        return Ok((true, &[]));
+    };
+    if providers.next().is_some() {
+        return Err(unknown_shape(MANUAL));
+    }
+    let content = ext
+        .get("content")
+        .and_then(Value::as_array)
+        .ok_or_else(|| unknown_shape(MANUAL))?;
+    let mut counts = content
+        .iter()
+        .filter(|c| c.get("name").and_then(Value::as_str) == Some("right-number"));
+    let Some(count) = counts.next() else {
+        return Ok((true, content));
+    };
+    if counts.next().is_some()
+        || count
+            .get("content")
+            .and_then(Value::as_str)
+            .and_then(|v| v.parse::<i64>().ok())
+            .is_none_or(|n| n < 0)
+    {
+        return Err(unknown_shape("right-number"));
+    }
+    Ok((!manual, content))
+}
+
+pub(super) fn balance(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    balance_in(s, args, None)
+}
+
+pub(crate) fn balance_in(
+    s: &mut Session,
+    args: &Args,
+    visible: Option<&mm_layout::SheetLayout>,
+) -> Result<Value, CommandError> {
+    let page = sheet(s, args)?;
+    let root = s.doc().sheets()[page].root;
+    let topic = s
+        .doc()
+        .topic(root)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+
+    let (current, manual) = balance_state(topic)?;
+
+    let target = flag(args, "enabled").unwrap_or(!current);
+
+    if target == current {
+        return Ok(json!({
+            "enabled": target,
+            "sheetIndex": page,
+        }));
+    }
+
+    // 未经原版确认：打开时保留手动分侧扩展，关闭时优先恢复旧值。
+    if target {
+        apply(s, root, Some("org.xmind.ui.map.clockwise".into()))?;
+    } else {
+        let has_right = manual
+            .iter()
+            .any(|v| v.get("name").and_then(Value::as_str) == Some("right-number"));
+
+        let symmetric = topic.structure.as_deref() == Some("org.xmind.ui.map.unbalanced.symmetric");
+        if !has_right {
+            if topic.folded && !topic.children().is_empty() {
+                return Err(CommandError::BadArgs(
+                    "请先展开中心主题再固定左右分支".into(),
+                ));
+            }
+            let layout = visible_layout(s, page, visible)?;
+            let right_count = layout
+                .nodes
+                .iter()
+                .filter(|n| n.parent == Some(0) && n.side == mm_layout::Side::Right)
+                .count();
+
+            let mut arr = manual.to_vec();
+            arr.push(json!({
+                "name": "right-number",
+                "content": right_count.to_string(),
+            }));
+            set_extension(s, Owner::Topic(root), MANUAL, Some(Value::Array(arr)))?;
+        }
+        if !symmetric {
+            apply(s, root, Some(MANUAL.into()))?;
+        }
+    }
+    Ok(json!({"enabled":target,"sheetIndex":page}))
 }

@@ -4262,3 +4262,30 @@ fn paste_sheet_desktop() {
     assert_eq!(result["sheetIndex"], 2);
     assert_eq!(h.state().sheet(), 2);
 }
+
+#[test]
+fn balance_panel() {
+    fn right(h: &Harness<'_, App>) -> usize {
+        let layout = h.state().layout().unwrap();
+        let root_x = layout.nodes[0].rect.x;
+        layout
+            .nodes
+            .iter()
+            .filter(|nd| nd.parent == Some(0) && nd.rect.x > root_x)
+            .count()
+    }
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/embed-viewer-test-1.xmind"),
+    ));
+    h.run();
+    h.state_mut().perform(Action::MapPanel);
+    h.run();
+    assert_eq!(right(&h), 3);
+    h.get_by_label("自动左右平衡").click();
+    h.run();
+    assert_eq!(right(&h), 2);
+    press_with(&mut h, Modifiers::COMMAND, Key::Z);
+    assert_eq!(right(&h), 3);
+}

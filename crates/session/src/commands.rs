@@ -16,7 +16,8 @@ mod palette;
 pub use palette::PALETTES;
 mod selection;
 mod sheet_fields;
-mod structure;
+pub(super) mod structure;
+pub use structure::auto_balance;
 mod style;
 mod topic_edit;
 mod transfer;
@@ -2160,6 +2161,13 @@ static REGISTRY: &[CommandSpec] = &[
             opt("value", ParamKind::Text, "字体名；不填则清除画布的设置"),
         ],
         run: sheet_fields::cjk_font,
+    },
+    CommandSpec {
+        id: "map.balance",
+        title: "思维导图自动左右平衡（关闭时恢复原手动分侧，首次关闭固定当前分侧）",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: structure::balance,
     },
     CommandSpec {
         id: "map.taperedLine",
