@@ -1358,6 +1358,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: file_save_as,
     },
     CommandSpec {
+        id: "file.properties",
+        title: "读取文件属性：路径、大小、创建与修改时间、包内作者/创建者、画布数、主题数、字数和字符数",
+        effect: Effect::Query,
+        params: &[],
+        run: file_properties,
+    },
+    CommandSpec {
         id: "export.saveAttachment",
         title: "把指定主题的包内附件原样另存到本地，不下载外链，不改变导图",
         effect: Effect::File,
@@ -3377,6 +3384,75 @@ fn file_save_as(session: &mut Session, args: &Args) -> Result<Value, CommandErro
     let path = Path::new(text(args, "path").unwrap_or_default());
     let written = session.save_to(path, flag(args, "overwrite") == Some(true))?;
     Ok(json!({ "path": path.display().to_string(), "written": written }))
+}
+
+fn system_time_ms(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {
+    let dur = t.ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(dur.as_millis()).ok()
+}
+
+fn file_properties(session: &mut Session, _: &Args) -> Result<Value, CommandError> {
+    let doc = session.doc();
+    let (mut topics, mut words, mut characters) = (0usize, 0usize, 0usize);
+    for s in doc.sheets() {
+        let (t, w, c) = sheet_fields::count_sheet_text(doc, s.root);
+        topics += t;
+        words += w;
+        characters += c;
+    }
+
+    let meta_json: Option<Value> = session
+        .package()
+        .entry_bytes("metadata.json")
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let author = meta_json
+        .as_ref()
+        .and_then(|m| {
+            m.get("author")
+                .and_then(Value::as_str)
+                .or_else(|| m.pointer("/creator/name").and_then(Value::as_str))
+        })
+        .map(str::to_string);
+    let creator = meta_json.as_ref().and_then(|m| m.get("creator")).cloned();
+
+    let (size_bytes, created, modified) =
+        match session.path().and_then(|p| std::fs::metadata(p).ok()) {
+            Some(m) => (
+                Some(m.len()),
+                system_time_ms(m.created()),
+                system_time_ms(m.modified()),
+            ),
+            None => (None, None, None),
+        };
+
+    let generation = match session.generation() {
+        crate::Generation::Json => "json",
+        crate::Generation::LegacyXml => "legacyXml",
+        crate::Generation::Unknown => "unknown",
+    };
+    let access = match session.access() {
+        Access::Editable => "editable",
+        Access::ReadOnly(_) => "readOnly",
+    };
+
+    Ok(json!({
+        "path": session.path().map(|p| p.display().to_string()),
+        "sizeBytes": size_bytes,
+        "created": created,
+        "modified": modified,
+        "author": author,
+        "creator": creator,
+        "sheets": doc.sheets().len(),
+        "topics": topics,
+        "words": words,
+        "characters": characters,
+        "dirty": session.is_dirty(),
+        "generation": generation,
+        "access": access,
+        "unconfirmed": "本地文件属性取自 metadata.json 与磁盘文件元数据，不含云端版本数",
+    }))
 }
 
 /// 导出文件落盘：未授权覆盖时由 `store::write_new` 原子拒绝已存在目标，消除 check-then-write 竞态。

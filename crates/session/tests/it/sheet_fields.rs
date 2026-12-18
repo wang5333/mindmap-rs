@@ -424,3 +424,28 @@ fn paste_sheet_keeps_external_links_only_in_their_document() {
     assert!(run(&mut s, "sheet.paste", json!({})).is_err());
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn file_properties_reports_counts_metadata_and_disk_info() {
+    let mut s = from_content(
+        r#"[{"id":"s1","title":"第一","rootTopic":{"id":"r1","title":"计划 Q1","children":{"attached":[{"id":"a","title":"子项"}]}}},
+            {"id":"s2","title":"第二","rootTopic":{"id":"r2","title":"总结"}}]"#,
+    );
+    let unsaved = ok(&mut s, "file.properties", json!({}));
+    assert_eq!(unsaved["path"], Value::Null);
+    assert_eq!(unsaved["sheets"], 2);
+    assert_eq!(unsaved["topics"], 3);
+    assert_eq!(unsaved["words"], 7);
+    assert_eq!(unsaved["characters"], 9);
+    assert_eq!(unsaved["sizeBytes"], Value::Null);
+    assert_eq!(unsaved["dirty"], false);
+
+    let dir = TempDir::new("file-props");
+    let path = dir.path("props.xmind");
+    ok(&mut s, "file.saveAs", json!({"path": path}));
+    let saved = ok(&mut s, "file.properties", json!({}));
+    assert_eq!(saved["path"], path);
+    assert!(saved["sizeBytes"].as_u64().unwrap_or(0) > 0);
+    assert!(saved["modified"].as_u64().is_some());
+    assert!(!s.is_dirty() && !s.can_undo());
+}

@@ -167,19 +167,25 @@ pub(super) fn move_sheet(session: &mut Session, args: &Args) -> Result<Value, Co
     Ok(json!({ "index": to, "moved": true }))
 }
 
-/// 只统计标题，不含笔记和标签。字数按汉字和连续字母数字计，字符按 Unicode 标量值计。
-/// docs/observed/01 只有 C 档开关记录，计数规则未经原版确认。
-pub(super) fn topic_count(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let index = sheet(session, args)?;
-    let doc = session.doc();
+pub(super) fn count_sheet_text(
+    doc: &mm_model::Document,
+    root: mm_model::TopicKey,
+) -> (usize, usize, usize) {
     let (mut topics, mut words, mut characters) = (0usize, 0usize, 0usize);
-    for key in doc.walk(doc.sheets()[index].root) {
+    for key in doc.walk(root) {
         let Some(node) = doc.topic(key) else { continue };
         topics += 1;
         let mut in_word = false;
         for ch in node.title_str().chars() {
             characters += 1;
-            let han = matches!(ch as u32,0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x2fa1f | 0x30000..=0x3347f);
+            let han = matches!(
+                ch as u32,
+                0x3400..=0x4dbf
+                    | 0x4e00..=0x9fff
+                    | 0xf900..=0xfaff
+                    | 0x20000..=0x2fa1f
+                    | 0x30000..=0x3347f
+            );
             let word = !han && ch.is_alphanumeric();
             if han || (word && !in_word) {
                 words += 1;
@@ -187,6 +193,15 @@ pub(super) fn topic_count(session: &mut Session, args: &Args) -> Result<Value, C
             in_word = word;
         }
     }
+    (topics, words, characters)
+}
+
+/// 只统计标题，不含笔记和标签。字数按汉字和连续字母数字计，字符按 Unicode 标量值计。
+/// docs/observed/01 只有 C 档开关记录，计数规则未经原版确认。
+pub(super) fn topic_count(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let index = sheet(session, args)?;
+    let doc = session.doc();
+    let (topics, words, characters) = count_sheet_text(doc, doc.sheets()[index].root);
     Ok(
         json!({"sheetIndex":index,"topics":topics,"words":words,"characters":characters,"enabled":flag(args,"enabled").unwrap_or(true)}),
     )
