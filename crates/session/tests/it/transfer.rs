@@ -247,12 +247,16 @@ fn freemind_import_converts_titles_notes_folding_and_web_links() {
     let local = id(&mut s, "本地链接");
     assert_eq!(field(&s, &local, "href"), None);
     // 没有转换的内容如实列出。
+    // P1 #39 后 arrowlink 不再是 skipped：可解析的目标建为真实关系线（见下方断言）。
     let skipped = &result["skipped"];
     assert_eq!(skipped["icon"], 1);
-    assert_eq!(skipped["arrowlink"], 1);
     assert_eq!(skipped["@POSITION"], 1);
     assert_eq!(skipped["@COLOR"], 1);
     assert_eq!(skipped["@LINK（非网页链接）"], 1);
+    // 该 fixture 的 arrowlink 指向中心主题自身（自环）：关系线不支持自环，
+    // 如实计入 skipped 而不是乱建（跨主题 arrowlink 建线见 p1_edit 的 #39 测试）。
+    assert_eq!(result["relationships"], 0);
+    assert_eq!(skipped["arrowlink（指向自身的自环，关系线不支持）"], 1);
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(sheets(&mut s), 1);
 }
