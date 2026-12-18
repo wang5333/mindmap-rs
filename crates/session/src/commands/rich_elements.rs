@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 const EXTENDED_STYLE_PROVIDER: &str = "org.xmind.ui.extended-style";
 const AUDIO_NOTES_PROVIDER: &str = "org.xmind.ui.audionotes";
 const EQUATION_PROVIDER: &str = "org.xmind.ui.equation";
+const MATHJAX_PROVIDER: &str = "org.xmind.ui.mathJax";
 const LINK_PREVIEW_PROVIDER: &str = "org.xmind.ui.linkPreview";
 
 const LINE_PATTERNS: &[&str] = &[
@@ -328,7 +329,7 @@ pub(super) fn audio_remove(session: &mut Session, args: &Args) -> Result<Value, 
     Ok(json!({ "topic": id_of(session, key), "changed": changed }))
 }
 
-/// 6. `insert.equation`：在主题上插入或更新数学方程（`org.xmind.ui.equation`）。
+/// 6. `insert.equation`：真实排版 LaTeX 为矢量 SVG 并以 isMathJaxImage 图片打包（`org.xmind.ui.mathJax`）。
 pub(super) fn insert_equation(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let latex = text(args, "latex")
@@ -339,30 +340,61 @@ pub(super) fn insert_equation(session: &mut Session, args: &Args) -> Result<Valu
     if let Some(sz) = size
         && !matches!(sz, "small" | "medium" | "large")
     {
-        length(sz)?;
+        return Err(CommandError::BadArgs(format!(
+            "size 仅支持 small/medium/large，收到 {sz}"
+        )));
     }
+
+    // 真实排版：LaTeX 子集 → 几何精确 SVG（无占位图，失败如实报错且不写任何状态）。
+    let font = super::equation_typeset::font_size_for(size);
+    let (svg, w_em, h_em, _baseline) = super::equation_typeset::typeset_latex(latex, font)
+        .map_err(|e| CommandError::BadArgs(format!("公式排版失败：{e}")))?;
+    let width_px = (w_em * font * 10.0).round() / 10.0;
+    let height_px = (h_em * font * 10.0).round() / 10.0;
+
+    // 打包 SVG 字节为图片资源（xap 引用随文件走）。
+    let file_name = format!("mathjax-{}.svg", session.fresh_id());
+    let (_entry, src) = session.stage_resource(svg.into_bytes(), Some(&file_name));
 
     let owner = Owner::Topic(key);
-    let mut map = match extension(session, owner, EQUATION_PROVIDER)? {
-        None => Map::new(),
-        Some((_, Value::Object(m))) => m,
-        Some(_) => return Err(unknown_shape(EQUATION_PROVIDER)),
-    };
-    map.insert("content".into(), Value::String(latex.to_string()));
-    if let Some(sz) = size {
-        map.insert("size".into(), Value::String(sz.to_string()));
-    }
+    let mut img = Map::new();
+    img.insert("src".into(), json!(src));
+    img.insert("width".into(), json!(width_px));
+    img.insert("height".into(), json!(height_px));
+    img.insert("align".into(), json!("right"));
+    img.insert("lockRatio".into(), json!(true));
+    img.insert("isMathJaxImage".into(), json!(true));
+    set_field(session, owner, "image", Some(Value::Object(img)))?;
 
-    let next = Value::Object(map);
-    let changed = set_extension(session, owner, EQUATION_PROVIDER, Some(next.clone()))?;
+    // 公式源写入 mathJax 扩展（docs/format/02 §13：{content: <LaTeX>}）
+    let mut ext = Map::new();
+    ext.insert("content".into(), Value::String(latex.to_string()));
+    if let Some(sz) = size {
+        ext.insert("size".into(), Value::String(sz.to_string()));
+    }
+    set_extension(
+        session,
+        owner,
+        MATHJAX_PROVIDER,
+        Some(Value::Object(ext.clone())),
+    )?;
+    // 兼容旧实现写入的错误扩展名：清理之（不迁移其他键）
+    let _ = set_extension(session, owner, EQUATION_PROVIDER, None)?;
+
     Ok(json!({
         "topic": id_of(session, key),
-        "changed": changed,
-        "equation": next,
+        "changed": true,
+        "latex": latex,
+        "src": src,
+        "width": width_px,
+        "height": height_px,
+        "typeset": true,
+        "vector": true,
+        "packaged": true,
     }))
 }
 
-/// 7. `equation.resize`：调整主题方程尺寸（同步更新 `org.xmind.ui.equation` 与 `isMathJaxImage` 图片）。
+/// 7. `equation.resize`：按目标尺寸重新排版（缩放字号），同步更新 mathJax 图片与包内资源。
 pub(super) fn equation_resize(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let width = opt_f64(args, "width")?;
@@ -382,7 +414,7 @@ pub(super) fn equation_resize(session: &mut Session, args: &Args) -> Result<Valu
     }
 
     let owner = Owner::Topic(key);
-    let ext_existing = extension(session, owner, EQUATION_PROVIDER)?;
+    let ext_existing = extension(session, owner, MATHJAX_PROVIDER)?;
     let img_existing = object_field(session, owner, "image")?;
     let has_mathjax_img = img_existing
         .as_ref()
@@ -393,37 +425,66 @@ pub(super) fn equation_resize(session: &mut Session, args: &Args) -> Result<Valu
     if ext_existing.is_none() && !has_mathjax_img {
         return Err(CommandError::BadArgs("该主题没有方程".into()));
     }
+    let Some((_, ext_val)) = ext_existing else {
+        return Err(CommandError::BadArgs(
+            "该主题只有公式图片但缺少 mathJax 公式源，无法重新排版".into(),
+        ));
+    };
+    let Value::Object(ext_map) = ext_val else {
+        return Err(unknown_shape(MATHJAX_PROVIDER));
+    };
+    let latex = ext_map
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| unknown_shape(MATHJAX_PROVIDER))?
+        .to_string();
+    let size_name = ext_map
+        .get("size")
+        .and_then(Value::as_str)
+        .map(str::to_string);
 
-    let mut changed = false;
-    if let Some((_, val)) = ext_existing {
-        let mut map = match val {
-            Value::Object(m) => m,
-            _ => return Err(unknown_shape(EQUATION_PROVIDER)),
-        };
-        if let Some(w) = width {
-            map.insert("width".into(), json_number_from_f64(w));
-        }
-        if let Some(h) = height {
-            map.insert("height".into(), json_number_from_f64(h));
-        }
-        changed |= set_extension(session, owner, EQUATION_PROVIDER, Some(Value::Object(map)))?;
+    // 由目标尺寸反推字号缩放（宽度优先，其次高度），重新排版并重打包资源。
+    let base_font = super::equation_typeset::font_size_for(size_name.as_deref());
+    let (_, w_em, h_em, _) = super::equation_typeset::typeset_latex(&latex, base_font)
+        .map_err(|e| CommandError::BadArgs(format!("公式排版失败：{e}")))?;
+    let base_w = w_em * base_font;
+    let base_h = h_em * base_font;
+    let scale = if let Some(w) = width {
+        w / base_w
+    } else {
+        height.unwrap_or(base_h) / base_h
+    };
+    if !(scale.is_finite() && scale > 0.01 && scale < 100.0) {
+        return Err(CommandError::BadArgs(format!(
+            "目标尺寸导致的缩放比例 {scale:.3} 超出合理范围"
+        )));
     }
+    let new_font = base_font * scale;
+    let (svg, w2, h2, _) = super::equation_typeset::typeset_latex(&latex, new_font)
+        .map_err(|e| CommandError::BadArgs(format!("公式排版失败：{e}")))?;
+    let final_w = width.unwrap_or(w2 * new_font);
+    let final_h = height.unwrap_or(h2 * new_font);
 
-    if has_mathjax_img && let Some(mut img) = img_existing {
-        if let Some(w) = width {
-            img.insert("width".into(), json_number_from_f64(w));
-        }
-        if let Some(h) = height {
-            img.insert("height".into(), json_number_from_f64(h));
-        }
-        changed |= set_field(session, owner, "image", Some(Value::Object(img)))?;
-    }
+    let file_name = format!("mathjax-{}.svg", session.fresh_id());
+    let (_entry, src) = session.stage_resource(svg.into_bytes(), Some(&file_name));
+
+    let mut img = img_existing.unwrap_or_default();
+    img.insert("src".into(), json!(src));
+    img.insert("width".into(), json_number_from_f64(final_w));
+    img.insert("height".into(), json_number_from_f64(final_h));
+    img.insert("align".into(), json!("right"));
+    img.insert("lockRatio".into(), json!(true));
+    img.insert("isMathJaxImage".into(), json!(true));
+    set_field(session, owner, "image", Some(Value::Object(img)))?;
 
     Ok(json!({
         "topic": id_of(session, key),
-        "width": width,
-        "height": height,
-        "changed": changed,
+        "width": final_w,
+        "height": final_h,
+        "scale": (scale * 1000.0).round() / 1000.0,
+        "retypeset": true,
+        "src": src,
+        "changed": true,
     }))
 }
 

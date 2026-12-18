@@ -12,6 +12,7 @@ mod boundary;
 pub(crate) mod clipboard;
 mod element_style;
 mod elements;
+mod equation_typeset;
 pub use elements::marker_groups;
 mod export_edit_ext;
 mod fields;

@@ -1323,3 +1323,222 @@ fn p1_insert_illustration_real_vector_packaged_and_roundtrip() {
     let b2 = s2.package().entry_bytes(e2).unwrap().unwrap();
     assert_eq!(b1, b2, "同一插画 ID 必须生成同一矢量字节");
 }
+
+// ---- 批次五：insert.equation / equation.resize ----
+
+#[test]
+fn p1_insert_equation_typesets_real_vector_and_roundtrips() {
+    let mut s = Session::blank_seeded(4501);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "公式");
+
+    // 真实排版二次公式
+    let v = ok(
+        &mut s,
+        "insert.equation",
+        json!({ "topic": t, "latex": "\\frac{-\\beta\\pm\\sqrt{\\beta^{2}-4\\alpha c}}{2\\alpha}", "size": "medium" }),
+    );
+    assert_eq!(v["typeset"], true);
+    assert_eq!(v["vector"], true);
+    assert_eq!(v["packaged"], true);
+    let src = v["src"].as_str().unwrap();
+    assert!(src.starts_with("xap:resources/"), "公式图必须真实打包");
+    let entry = src.strip_prefix("xap:").unwrap();
+    let bytes = s
+        .package()
+        .entry_bytes(entry)
+        .unwrap()
+        .expect("包内必须有公式 SVG");
+    let svg = String::from_utf8_lossy(&bytes);
+    assert!(svg.starts_with("<svg"), "公式必须是真实 SVG 矢量而非占位图");
+    assert!(svg.contains("<rect"), "必须有分数线/根号横杠");
+    assert!(svg.contains("<polyline"), "必须有根号斜钩");
+    assert!(svg.contains("β"), "希腊字母必须输出");
+    assert!(svg.contains("±"), "± 必须输出");
+    assert!(svg.contains("font-style=\"italic\""), "变量必须为数学斜体");
+
+    // mathJax 扩展与 isMathJaxImage 图片对象（docs/format/02 §13）
+    let img = field(&s, &t, "image").unwrap();
+    assert_eq!(img["isMathJaxImage"], true);
+    assert_eq!(img["src"], src);
+    assert!(
+        img["width"].as_f64().unwrap() > 30.0,
+        "宽度必须来自真实排版"
+    );
+    assert!(
+        img["height"].as_f64().unwrap() > 10.0,
+        "分数公式必须堆出高度"
+    );
+    let exts = field(&s, &t, "extensions")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    let mathjax = exts
+        .iter()
+        .find(|e| e["provider"] == "org.xmind.ui.mathJax")
+        .expect("必须有 mathJax 扩展");
+    assert!(mathjax.to_string().contains("beta"), "扩展必须存 LaTeX 源");
+    assert!(
+        exts.iter()
+            .all(|e| e["provider"] != "org.xmind.ui.equation"),
+        "不得残留错误扩展名"
+    );
+
+    // 保存重开：SVG 字节逐字节一致、公式源保留
+    let dir = TempDir::new("equation-roundtrip");
+    let xmind = dir.path("eq.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind }));
+    let reopened = Session::open(PathBuf::from(&xmind).as_path()).unwrap();
+    let bytes2 = reopened
+        .package()
+        .entry_bytes(entry)
+        .unwrap()
+        .expect("重开后公式 SVG 必须在包内");
+    assert_eq!(bytes, bytes2, "公式 SVG 字节必须逐字节往返");
+    let exts2 = field(&reopened, &t, "extensions")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        exts2
+            .iter()
+            .any(|e| e["provider"] == "org.xmind.ui.mathJax")
+    );
+
+    // 撤销/重做链条
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(field(&s, &t, "image").is_none(), "撤销必须移除公式图");
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(field(&s, &t, "image").is_some(), "重做必须恢复公式图");
+
+    // 不支持命令明确报错且不写任何状态
+    let rev_before = s.doc().revision();
+    let t2 = add(&mut s, &r, "坏公式");
+    let err = run(
+        &mut s,
+        "insert.equation",
+        json!({ "topic": t2, "latex": "\\begin{matrix}1\\end{matrix}" }),
+    )
+    .expect_err("不支持的命令必须报错");
+    assert!(err.to_string().contains("排版失败") || err.to_string().contains("不支持"));
+    assert!(
+        field(&s, &t2, "image").is_none(),
+        "排版失败不得写半个 image"
+    );
+    assert_eq!(
+        s.doc().revision(),
+        rev_before + 1,
+        "只有 add 的一次修订，insert 失败不得产生新修订"
+    );
+
+    // 尺寸档影响真实排版结果
+    let small = ok(
+        &mut s,
+        "insert.equation",
+        json!({ "topic": t2, "latex": "x^{2}+y^{2}", "size": "small" }),
+    );
+    let large = ok(
+        &mut s,
+        "insert.equation",
+        json!({ "topic": t2, "latex": "x^{2}+y^{2}", "size": "large" }),
+    );
+    assert!(
+        large["width"].as_f64().unwrap() > small["width"].as_f64().unwrap(),
+        "large 排版必须真实大于 small"
+    );
+}
+
+#[test]
+fn p1_equation_resize_retypesets_and_scales_real_vector() {
+    let mut s = Session::blank_seeded(4502);
+    let r = root(&mut s, 0);
+    let t = add(&mut s, &r, "缩放");
+    let v = ok(
+        &mut s,
+        "insert.equation",
+        json!({ "topic": t, "latex": "\\frac{a+b}{c}" }),
+    );
+    let orig_w = v["width"].as_f64().unwrap();
+    let orig_src = v["src"].as_str().unwrap().to_string();
+
+    // 放大 2 倍：重新排版、SVG 字节真实更新、字号真实缩放
+    let target = orig_w * 2.0;
+    let rz = ok(
+        &mut s,
+        "equation.resize",
+        json!({ "topic": t, "width": target }),
+    );
+    assert_eq!(rz["retypeset"], true);
+    assert!(
+        (rz["scale"].as_f64().unwrap() - 2.0).abs() < 0.05,
+        "缩放比例必须如实报告"
+    );
+    let new_w = rz["width"].as_f64().unwrap();
+    assert!((new_w - target).abs() < 1.0, "宽度必须命中目标");
+    let new_src = rz["src"].as_str().unwrap();
+    assert_ne!(new_src, orig_src, "重排版必须产生新资源引用");
+    let e1 = orig_src.strip_prefix("xap:").unwrap();
+    let e2 = new_src.strip_prefix("xap:").unwrap();
+    let b1 = s
+        .package()
+        .entry_bytes(e1)
+        .unwrap()
+        .expect("旧资源保留（数据不丢）");
+    let b2 = s
+        .package()
+        .entry_bytes(e2)
+        .unwrap()
+        .expect("新资源真实打包");
+    assert_ne!(b1, b2, "缩放后 SVG 字节必须真实变化");
+    // 字号在 SVG 中真实放大
+    let fs1 = max_font_size(&String::from_utf8_lossy(&b1));
+    let fs2 = max_font_size(&String::from_utf8_lossy(&b2));
+    assert!(fs2 > fs1 * 1.5, "重排版字号必须真实放大：{fs1} → {fs2}");
+
+    // image 对象同步
+    let img = field(&s, &t, "image").unwrap();
+    assert_eq!(img["width"].as_f64().unwrap(), new_w);
+    assert_eq!(img["isMathJaxImage"], true);
+
+    // 无方程主题明确报错
+    let t2 = add(&mut s, &r, "无公式");
+    assert!(
+        run(
+            &mut s,
+            "equation.resize",
+            json!({ "topic": t2, "width": 100.0 })
+        )
+        .is_err(),
+        "无方程主题必须报错"
+    );
+
+    // 撤销恢复原始资源引用与尺寸（第一次撤销移除「无公式」子主题，第二次才是 resize）
+    ok(&mut s, "edit.undo", json!({}));
+    ok(&mut s, "edit.undo", json!({}));
+    let img_back = field(&s, &t, "image").unwrap();
+    assert_eq!(img_back["src"], orig_src, "撤销必须恢复原始资源引用");
+    assert!(
+        (img_back["width"].as_f64().unwrap() - orig_w).abs() < 0.5,
+        "撤销必须恢复原始宽度"
+    );
+}
+
+/// 提取 SVG 中最大 font-size 数值。
+fn max_font_size(svg: &str) -> f64 {
+    let mut max = 0.0f64;
+    let mut rest = svg;
+    while let Some(at) = rest.find("font-size=\"") {
+        let tail = &rest[at + 11..];
+        if let Some(end) = tail.find('"') {
+            if let Ok(v) = tail[..end].parse::<f64>() {
+                max = max.max(v);
+            }
+            rest = &tail[end..];
+        } else {
+            break;
+        }
+    }
+    max
+}

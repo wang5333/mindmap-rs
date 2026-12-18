@@ -79,3 +79,17 @@
   - `p1_insert_illustration_real_vector_packaged_and_roundtrip`：12 类 240 目录核验；分层场景构图（linearGradient）核验；字节往返逐字节一致；搜索命中；同 ID 两次生成字节逐字节一致（确定性）。
 - **受限项（如实汇报）**：素材为程序化原创几何构图而非手绘美术作品（这是硬约束「必须全新创作」的直接满足）；关键词搜索为子串匹配，不做语义联想。
 - **commit**：见 git log。
+
+## 批次五：#275 `insert.equation`、#276 `equation.resize`（2 项 P1）
+
+- **改前问题**：`insert.equation` 只把 LaTeX 字符串存进错误命名的 `org.xmind.ui.equation` 扩展，完全不排版、无渲染图、无打包资源（审计判定「只记录 LaTeX 内容」）；`equation.resize` 只是往扩展里写两个数字（「只更新尺寸字段」）。
+- **改后实现**：
+  - 新增 `crates/session/src/commands/equation_typeset.rs` **真实 LaTeX 子集排版器**（零依赖、无 unsafe/unwrap/expect/panic）：支持希腊字母（大小写）、上下标（含 `x_i^2` 组合）、`\frac`（分子分母居中 + 数学轴横线）、`\sqrt`（覆盖横杠 + 斜钩折线）、`\sum/\prod/\int`（放大字形）、二元运算符间距、`\times/\cdot/\div/\pm/\mp/\le/\ge/\ne/\approx/\infty/\partial/\nabla/\in/\subset/\cup/\cap/\to`、`\sin/\cos/\tan/\log/\ln` 等函数正体、`\text` 正体文本；不支持命令/括号不配对/重复脚标/嵌套超 48 层全部如实报错。输出为几何精确的绝对定位 `<text>` 字形（数学斜体/正体、真实字号缩放与基线偏移）+ `<rect>` 分数线 + `<polyline>` 根号钩——非占位图。
+  - `insert.equation`：排版失败明确报错且**不写任何状态**；成功后 SVG 字节 `stage_resource` 打包为 `isMathJaxImage:true` 图片（align/lockRatio 齐备），LaTeX 源写 `org.xmind.ui.mathJax` 扩展（docs/format/02 §13），顺带清理旧错误扩展名。
+  - `equation.resize`：由目标尺寸反推字号缩放系数（宽度优先），重新排版并重打包新矢量资源，image 对象同步；缩放比例如实返回。
+- **验证证据**：
+  - 单元测试 11 项（`equation_typeset`）：斜体、分数线/横杠/根号钩存在性、分子在分母上方（真实 y 坐标）、上标缩小且高于基线、下标低于基线、希腊字母与函数逐字形、二次公式复合排版、不支持命令报错、括号失衡报错、病态 60 层嵌套明确拒绝、确定性输出。
+  - 集成测试：`p1_insert_equation_typesets_real_vector_and_roundtrips`（SVG 打包逐字节往返、mathJax 扩展、无错误扩展名残留、撤销/重做、失败零副作用、small<large 真实尺寸差）；`p1_equation_resize_retypesets_and_scales_real_vector`（2 倍缩放命中目标宽度、新旧资源字节不同且旧资源保留、SVG 内字号真实放大 >1.5×、撤销恢复原始引用与尺寸）。
+- **修复记录**：clippy 清理 `pending_script` 死代码时误删主循环兜底分支导致解析死循环（表现为全量测试挂起），已修复兜底分支并回归全绿。
+- **受限项（如实汇报）**：LaTeX 子集不覆盖矩阵/多行对齐/定界符自适应（遇之如实报错）；`\frac/\sqrt` 操作数沿嵌套路径传递有界深度（48 层硬上限，防栈溢出）；导出 SVG 时图片经既有 svg_with_images data URI 通道嵌入（既有管线）；桌面端实际展示由渲染层负责。
+- **commit**：见 git log。
