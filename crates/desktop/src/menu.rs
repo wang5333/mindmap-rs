@@ -162,6 +162,7 @@ impl Action {
             Action::Minimize => "window.minimize",
             Action::MinimizeAll => "window.minimizeAll",
             Action::BringAllFront => "window.bringAllFront",
+            Action::PitchPresent => "pitch.present",
             Action::ToggleZen => "zen.toggle",
             Action::ToggleFullScreen => "view.fullScreen",
             Action::ToggleStatusBar => "view.statusBar",
@@ -677,6 +678,13 @@ impl App {
                         Action::NextTab,
                         key(Modifiers::CTRL, Key::Tab),
                         true,
+                        false,
+                    ),
+                    entry(
+                        "全屏演说",
+                        Action::PitchPresent,
+                        key(CMD | Modifiers::ALT, Key::P),
+                        self.session.view().zen.is_none() && self.session.view().pitch.is_none(),
                         false,
                     ),
                     entry(

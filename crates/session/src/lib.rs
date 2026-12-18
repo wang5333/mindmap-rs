@@ -38,6 +38,7 @@ pub struct ViewState {
     pub full_screen: bool,
     /// 专注时保存进入前的全屏状态。
     pub zen: Option<bool>,
+    pub pitch: Option<commands::Pitch>,
     pub zen_style: &'static str,
     pub zen_keys: bool,
     pub zen_popup: Option<&'static str>,
@@ -66,6 +67,7 @@ impl Default for ViewState {
             maximized: false,
             full_screen: false,
             zen: None,
+            pitch: None,
             zen_style: "original",
             zen_keys: false,
             zen_popup: None,

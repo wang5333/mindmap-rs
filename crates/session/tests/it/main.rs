@@ -3561,3 +3561,5 @@ fn test_zen_popover_session() {
     assert_eq!(s.view().zen, None);
     assert_eq!(s.view().zen_popup, None);
 }
+
+mod pitch;

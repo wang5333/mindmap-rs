@@ -14,6 +14,8 @@ mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
 mod palette;
 pub use palette::PALETTES;
+mod pitch;
+pub use pitch::Pitch;
 mod selection;
 mod sheet_fields;
 pub(super) mod structure;
@@ -814,6 +816,19 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pitch.present",
+        title: "按画布普通主题的先序快照启动全屏演说，enabled=false 结束演说",
+        effect: Effect::View,
+        params: &[SHEET, ENABLED],
+        run: |s, args| {
+            if flag(args, "enabled") == Some(false) {
+                s.view.pitch = None;
+                return Ok(json!({"enabled":false}));
+            }
+            Pitch::start(s, args, true)
+        },
+    },
+    CommandSpec {
         id: "zen.toggle",
         title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
         effect: Effect::View,
@@ -821,9 +836,9 @@ static REGISTRY: &[CommandSpec] = &[
         run: |s, args| {
             let entering = flag(args, "enabled").unwrap_or(s.view.zen.is_none());
             if entering {
-                if s.view.outliner {
+                if s.view.outliner || s.view.pitch.is_some() {
                     return Err(CommandError::BadArgs(
-                        "大纲视图下不能进入专注模式".to_string(),
+                        "大纲视图或演说期间不能进入专注模式".to_string(),
                     ));
                 }
                 if s.view.zen.is_none() {

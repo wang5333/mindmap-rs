@@ -1,0 +1,81 @@
+use super::*;
+
+#[test]
+fn test_pitch_present() {
+    let mut s = launch_plan();
+    assert!(run(&mut s, "pitch.present", json!({"sheet":99})).is_err());
+
+    // 第一张画布普通树：先序 发布会/内容/讲稿/第二版/演示/场地/投影/确认
+    let v = ok(&mut s, "pitch.present", json!({"sheet": 0}));
+    assert_eq!(v["index"], 0);
+    assert_eq!(v["total"], 8);
+    assert_eq!(v["fullScreen"], true);
+    assert_eq!(v["sheetIndex"], 0);
+
+    let pitch = s.view().pitch.as_ref().unwrap();
+    let expected_titles = [
+        "发布会",
+        "内容",
+        "讲稿",
+        "第二版",
+        "演示",
+        "场地",
+        "投影",
+        "确认",
+    ];
+    let expected_parents = [
+        None,
+        Some(0),
+        Some(1),
+        Some(2),
+        Some(1),
+        Some(0),
+        Some(5),
+        Some(0),
+    ];
+
+    let slides = &pitch.slides;
+    assert_eq!(slides.len(), expected_titles.len());
+    for (i, (slide, title)) in slides.iter().zip(expected_titles.iter()).enumerate() {
+        assert_eq!(slide.title, *title, "第{}个标题不匹配", i);
+        assert_eq!(slide.parent, expected_parents[i], "第{}个父页索引不匹配", i);
+    }
+
+    // 演说期间也不允许切换到另一画布重启
+    let r = run(&mut s, "pitch.present", json!({"sheet": 1}));
+    assert!(r.is_err());
+
+    // 重复启动应拒绝
+    let r2 = run(&mut s, "pitch.present", json!({"sheet": 0}));
+    assert!(r2.is_err());
+
+    // 退出演说
+    let _v2 = ok(&mut s, "pitch.present", json!({"enabled": false}));
+    assert!(s.view().pitch.is_none());
+}
+
+#[test]
+fn pitch_and_zen_are_exclusive() {
+    let mut s = Session::blank();
+
+    // 初始状态：pitch.present 成功，total=1，index=0
+    let v = ok(&mut s, "pitch.present", json!({}));
+    assert_eq!(v["total"], json!(1));
+    assert_eq!(v["index"], json!(0));
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+
+    // 演说期间 zen.toggle 应被拒绝
+    let r = run(&mut s, "zen.toggle", json!({}));
+    assert!(r.is_err());
+
+    // 退出演说
+    ok(&mut s, "pitch.present", json!({"enabled": false}));
+
+    // 反过来：先 zen.toggle 再 pitch.present 也应拒绝
+    let mut s2 = Session::blank();
+    let r2 = run(&mut s2, "zen.toggle", json!({}));
+    assert!(r2.is_ok());
+    let r3 = run(&mut s2, "pitch.present", json!({}));
+    assert!(r3.is_err());
+}

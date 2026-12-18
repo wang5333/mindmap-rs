@@ -15,6 +15,7 @@ pub mod native_menu;
 mod outliner;
 mod overview;
 mod panel;
+mod pitch;
 mod search;
 mod toolbar;
 mod zen;
@@ -124,6 +125,7 @@ pub enum Action {
     Minimize,
     MinimizeAll,
     BringAllFront,
+    PitchPresent,
     ToggleZen,
     ToggleFullScreen,
     ToggleStatusBar,
@@ -597,6 +599,11 @@ impl App {
     fn run_window(&mut self, id: &str, args: &Args) -> Result<Value, mm_session::CommandError> {
         if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
+        }
+        if id == "pitch.present" {
+            let mut args = args.clone();
+            args.entry("sheet").or_insert(json!(self.sheet));
+            return self.session.run(id, &args);
         }
         if matches!(id, "rel.editTitle" | "rel.resetPoints") {
             let mut args = args.clone();
@@ -1563,6 +1570,9 @@ impl App {
             Action::Minimize => {
                 self.run("window.minimize", json!({}));
             }
+            Action::PitchPresent => {
+                self.run("pitch.present", json!({}));
+            }
             Action::ToggleZen => {
                 self.run("zen.toggle", json!({}));
             }
@@ -2199,6 +2209,7 @@ impl App {
                 }
             });
 
+        self.pitch_window(&ctx);
         self.zen_popover(&ctx);
         self.zen_shortcuts(&ctx);
         self.show_preview(&ctx);
