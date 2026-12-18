@@ -15,6 +15,7 @@ mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
 mod palette;
 pub use palette::PALETTES;
+mod pdf;
 mod pitch;
 pub use pitch::Pitch;
 mod selection;
@@ -1487,6 +1488,22 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: raster::export_jpeg,
+    },
+    CommandSpec {
+        id: "export.pdf",
+        title: "导出为 PDF：content 选导图（map，默认）、大纲（outline）或演说（pitch）",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .pdf 文件路径"),
+            opt(
+                "content",
+                ParamKind::Text,
+                "map 导图（默认）、outline 大纲、pitch 演说三种内容",
+            ),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: pdf::export_pdf,
     },
     CommandSpec {
         id: "file.export.svg",
