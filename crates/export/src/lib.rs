@@ -41,6 +41,7 @@ pub fn svg_with_images(
         image,
         (width, height),
         Some(layout.background.to_hex()),
+        None,
     )
 }
 
@@ -50,11 +51,20 @@ fn render_svg(
     image: &dyn Fn(&str) -> Option<Vec<u8>>,
     (width, height): (f32, f32),
     background: Option<String>,
+    date: Option<(&str, bool)>,
 ) -> String {
     let bounds = layout.bounds;
     let (dx, dy) = (
         (width - bounds.w) * 0.5 - bounds.x,
-        (height - bounds.h) * 0.5 - bounds.y,
+        (height
+            - bounds.h
+            - if date.is_some() {
+                raster::DATE_HEIGHT
+            } else {
+                0.
+            })
+            * 0.5
+            - bounds.y,
     );
 
     let mut out = String::new();
@@ -110,7 +120,11 @@ fn render_svg(
     for node in &layout.nodes {
         draw_node(&mut out, doc, node, image);
     }
-    out.push_str("</g></svg>\n");
+    out.push_str("</g>");
+    if let Some((label, light)) = date {
+        draw_date(&mut out, width, height, label, light);
+    }
+    out.push_str("</svg>\n");
     out
 }
 
@@ -361,6 +375,17 @@ fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+fn draw_date(out: &mut String, width: f32, height: f32, date: &str, light_text: bool) {
+    let x = width / 2.0;
+    let y = height - 12.0;
+    let color = if light_text { "#ffffff" } else { "#333333" };
+    let _ = write!(
+        out,
+        r#"<text x="{x}" y="{y}" text-anchor="middle" font-size="14" fill="{color}">{date}</text>"#,
+        date = escape(date),
+    );
 }
 
 #[cfg(test)]

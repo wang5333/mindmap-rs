@@ -124,3 +124,13 @@ fn desktop_shadow_checkbox_toggles_flag() {
     h.run();
     assert!(h.state().session().view().raster.shadow);
 }
+
+#[test]
+fn test_export_image_date_checkbox() {
+    let mut h = harness();
+    h.get_by_label("图片导出").click();
+    h.run();
+    h.get_by_label("添加当前日期").click();
+    h.run();
+    assert!(h.state().session().view().raster.date);
+}

@@ -84,6 +84,10 @@ impl App {
             if ui.checkbox(&mut enabled, "投影").changed() {
                 self.run("export.image.shadow", json!({"shadow": enabled}));
             }
+            let mut enabled = self.session.view().raster.date;
+            if ui.checkbox(&mut enabled, "添加当前日期").changed() {
+                self.run("export.image.date", json!({"date": enabled}));
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 for (label, action) in [

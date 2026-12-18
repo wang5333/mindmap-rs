@@ -517,3 +517,71 @@ fn shadow_changes_transparent_center_pixels() {
             .all(|(x, y, p)| p[3] != 255 || after.get_pixel(x + 12, y + 12) == p)
     );
 }
+
+#[test]
+fn test_export_date_png_and_info() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("date-footer");
+
+    // 启用日期导出
+    ok(
+        &mut s,
+        "export.image.background",
+        json!({"background": "#1234ab"}),
+    );
+    ok(&mut s, "export.image.date", json!({"date": true}));
+    ok(
+        &mut s,
+        "export.image.transparent",
+        json!({"transparent":true}),
+    );
+    let p_on = dir.path("on.png");
+    let date_before = time::OffsetDateTime::now_local()
+        .unwrap()
+        .date()
+        .to_string();
+    let info_on = ok(&mut s, "export.png", json!({"path": p_on}));
+    let img_on = image::open(&p_on).unwrap().to_rgba8();
+
+    // 关闭日期导出
+    ok(&mut s, "export.image.date", json!({"date": false}));
+    let p_off = dir.path("off.png");
+    let info_off = ok(&mut s, "export.png", json!({"path": p_off}));
+    let img_off = image::open(&p_off).unwrap().to_rgba8();
+
+    // 高度比关闭多 32
+    assert_eq!(img_on.height(), img_off.height() + 32);
+
+    // 底部最后 32 像素内有 alpha 像素（字形）
+    let bottom_start = img_on.height() - 32;
+    let has_glyph = img_on.pixels().enumerate().any(|(i, px)| {
+        let row = (i as u32) / img_on.width();
+        row >= bottom_start && px[3] > 0
+    });
+    assert!(has_glyph, "底部 32 像素内应有字形像素");
+
+    // 导出 info 中 date 与本地日期一致（防跨午夜：取前后两次本地日期之一匹配）
+    let date_after = time::OffsetDateTime::now_local()
+        .unwrap()
+        .date()
+        .to_string();
+    let info_date = info_on["date"].as_str().unwrap();
+    assert!(
+        info_date == date_before || info_date == date_after,
+        "info date {} 应匹配本地日期 {} 或 {}",
+        info_date,
+        date_before,
+        date_after,
+    );
+
+    // 关闭时返回 null
+    assert!(info_off["date"].is_null());
+}
+#[test]
+fn date_rejects_bad_options() {
+    let mut s = launch_plan();
+    assert!(run(&mut s, "export.image.date", json!({"date":"today"})).is_err());
+    let err = run(&mut s, "export.image.date", json!({}));
+    assert!(err.is_err());
+    assert!(!s.view().raster.date);
+}

@@ -1456,6 +1456,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::shadow,
     },
     CommandSpec {
+        id: "export.image.date",
+        title: "设置图片导出日期",
+        effect: Effect::View,
+        params: &[req(
+            "date",
+            ParamKind::Bool,
+            "true 在底部标注导出当天的本地日期 YYYY-MM-DD，默认 false",
+        )],
+        run: raster::date,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,

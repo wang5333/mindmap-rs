@@ -34,8 +34,10 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
     let image =
         |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
 
+    let stamp = export_date(session.view().raster.date)?;
     let (bytes, width, height, skipped) = mm_export::rasterize(
         &session.view().raster,
+        stamp.as_deref(),
         format,
         session.doc(),
         &layout,
@@ -46,7 +48,7 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
     store::write_atomic(path, &bytes)?;
 
     Ok(json!({
-        "path": path_str,
+        "path": path_str,"date":stamp,
         "topics": layout.nodes.len(),
         "width": width,
         "skippedImages": skipped,
@@ -141,4 +143,22 @@ pub(super) fn shadow(s: &mut Session, args: &Args) -> Result<Value, CommandError
     };
     s.view.raster.shadow = enabled;
     Ok(json!({"shadow": enabled}))
+}
+
+pub(super) fn date(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let enabled: Option<bool> = flag(args, "date");
+    let enabled = match enabled {
+        Some(v) => v,
+        None => return Err(CommandError::BadArgs(String::from("缺少 date 参数"))),
+    };
+    s.view.raster.date = enabled;
+    Ok(json!({"date": enabled}))
+}
+fn export_date(enabled: bool) -> Result<Option<String>, CommandError> {
+    if !enabled {
+        return Ok(None);
+    }
+    let now = time::OffsetDateTime::now_local()
+        .map_err(|e| CommandError::BadArgs(format!("获取本地时间失败: {}", e)))?;
+    Ok(Some(now.date().to_string()))
 }

@@ -58,6 +58,7 @@ pub struct RasterOptions {
     pub background: Option<[u8; 3]>,
     pub radius: u32,
     pub shadow: bool,
+    pub date: bool,
     pub transparent: bool,
 }
 impl Default for RasterOptions {
@@ -69,11 +70,13 @@ impl Default for RasterOptions {
             background: None,
             radius: 0,
             shadow: false,
+            date: false,
             transparent: false,
         }
     }
 }
 
+pub(super) const DATE_HEIGHT: f32 = 32.;
 /// 把文档渲染为图片字节流，同时返回像素宽高。
 ///
 /// * `doc`    — 文档模型。
@@ -81,6 +84,7 @@ impl Default for RasterOptions {
 /// * `image`  — 按路径查找嵌入图片的回调。
 pub fn rasterize(
     options: &RasterOptions,
+    date: Option<&str>,
     format: RasterFormat,
     doc: &Document,
     layout: &SheetLayout,
@@ -127,9 +131,14 @@ pub fn rasterize(
     // 为阴影留出两轮模糊半径和向下偏移，再校正最终长宽比。
     let inset = if options.shadow { 12u32 } else { 0 };
     let extra = (2 * inset) as f32;
+    let (footer_width, footer_height) = if date.is_some() {
+        (128.0 + 2.0 * options.radius as f32, DATE_HEIGHT)
+    } else {
+        (0.0, 0.0)
+    };
     let outer = fit_ratio(
-        layout.bounds.w + margin * 2.0 + extra,
-        layout.bounds.h + margin * 2.0 + extra,
+        (layout.bounds.w + margin * 2.0).max(footer_width) + extra,
+        layout.bounds.h + margin * 2.0 + extra + footer_height,
         options.aspect,
     )?;
     let size = (outer.0 - extra, outer.1 - extra);
@@ -143,7 +152,14 @@ pub fn rasterize(
     } else {
         Some(background)
     };
-    let svg = render_svg(doc, layout, safe_image, size, background);
+    let date = date.map(|label| {
+        let bg = layout.background;
+        let [r, g, b] = options.background.unwrap_or([bg.r, bg.g, bg.b]);
+        let light =
+            background.is_some() && (299 * r as u32 + 587 * g as u32 + 114 * b as u32) < 128000;
+        (label, light)
+    });
+    let svg = render_svg(doc, layout, safe_image, size, background, date);
     let skipped = layout
         .nodes
         .iter()
