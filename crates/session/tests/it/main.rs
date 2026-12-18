@@ -14,6 +14,7 @@ mod resources;
 mod sheet_fields;
 mod structure;
 mod style;
+mod task;
 mod topic_edit;
 mod transfer;
 

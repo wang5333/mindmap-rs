@@ -26,6 +26,7 @@ mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
 mod style;
+mod task;
 mod topic_edit;
 mod transfer;
 
@@ -2544,6 +2545,92 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[TOPIC],
         run: elements::remove_sticker_image,
+    },
+    CommandSpec {
+        id: "insert.todo",
+        title: "插入待办事项（写入 org.xmind.ui.task 扩展的 status=todo，保留其他字段）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: task::insert_todo,
+    },
+    CommandSpec {
+        id: "todo.check",
+        title: "将待办标记为已完成（status=done）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: task::todo_check,
+    },
+    CommandSpec {
+        id: "todo.uncheck",
+        title: "将待办标记为未完成（status=todo）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: task::todo_uncheck,
+    },
+    CommandSpec {
+        id: "todo.cancel",
+        title: "将待办标记为已取消（unconfirmed：暂写 status=cancelled）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: task::todo_cancel,
+    },
+    CommandSpec {
+        id: "todo.remove",
+        title: "移除主题上的待办事项（移除 org.xmind.ui.task 扩展）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: task::todo_remove,
+    },
+    CommandSpec {
+        id: "insert.task",
+        title: "插入任务（写入 org.xmind.ui.task 扩展，默认 status=todo、progress=0.0）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("progress", ParamKind::Number, "初始进度百分比 0–100"),
+            opt("priority", ParamKind::Index, "初始优先级 0–9"),
+        ],
+        run: task::insert_task,
+    },
+    CommandSpec {
+        id: "task.remove",
+        title: "移除主题上的任务（移除 org.xmind.ui.task 扩展）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: task::task_remove,
+    },
+    CommandSpec {
+        id: "task.progress",
+        title: "设置任务进度（入参 0–100%，写入 0.0–1.0）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("progress", ParamKind::Number, "进度百分比 0–100"),
+        ],
+        run: task::task_progress,
+    },
+    CommandSpec {
+        id: "task.priority",
+        title: "设置任务优先级（整数 0–9）",
+        effect: Effect::Edit,
+        params: &[TOPIC, req("priority", ParamKind::Index, "优先级 0–9")],
+        run: task::task_priority,
+    },
+    CommandSpec {
+        id: "task.dates",
+        title: "设置或清除任务的开始日期、截止日期、时长与锁定状态",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("start", ParamKind::Index, "开始时间戳（毫秒）"),
+            opt("due", ParamKind::Index, "截止时间戳（毫秒）"),
+            opt("duration", ParamKind::Index, "时长（毫秒）"),
+            opt("lockDuration", ParamKind::Bool, "是否锁定时长"),
+            opt("clearStart", ParamKind::Bool, "true 清除开始时间"),
+            opt("clearDue", ParamKind::Bool, "true 清除截止时间"),
+            opt("clearDuration", ParamKind::Bool, "true 清除时长"),
+        ],
+        run: task::task_dates,
     },
     CommandSpec {
         id: "numbering.setPattern",
