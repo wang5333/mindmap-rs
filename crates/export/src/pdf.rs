@@ -140,11 +140,13 @@ pub fn render_print_pages_full(
             &raster_opts,
             None,
             RasterFormat::Png,
-            doc,
-            layout,
-            image,
-            adornments,
-            overlays,
+            &crate::SceneInput {
+                doc,
+                layout,
+                image,
+                adornments,
+                overlays,
+            },
         )?
         .0
     };

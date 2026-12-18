@@ -244,11 +244,13 @@ pub(super) fn export_branch(session: &mut Session, args: &Args) -> Result<Value,
                 &session.view().raster,
                 None,
                 RasterFormat::Jpeg,
-                session.doc(),
-                &layout,
-                &image,
-                Some(&adornments),
-                &overlays,
+                &mm_export::SceneInput {
+                    doc: session.doc(),
+                    layout: &layout,
+                    image: &image,
+                    adornments: Some(&adornments),
+                    overlays: &overlays,
+                },
             )
             .map_err(CommandError::BadArgs)?;
             let page = mm_export::PdfImagePage {
@@ -525,17 +527,21 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
     if matches!(format, "pdf" | "docx" | "xlsx" | "pptx" | "markdown") {
         return export_zone_document(
             session,
-            sheet_idx,
-            zone_id,
-            &title,
-            &zone,
-            format,
-            path,
-            overwrite,
-            &layout,
-            &adornments,
-            &overlays,
-            zone_rect,
+            &ZoneDocArgs {
+                sheet_idx,
+                zone_id,
+                title: &title,
+                zone: &zone,
+                format,
+                path,
+                overwrite,
+            },
+            &ZoneRenderCtx {
+                layout: &layout,
+                adornments: &adornments,
+                overlays: &overlays,
+                zone_rect,
+            },
         );
     }
 
@@ -598,21 +604,41 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
 
 /// 专区文档格式导出：PDF 用专区视口渲染；Office/Markdown 按专区 items
 /// 主题层级输出文档结构（items 之外的区级上下文不进文档，如实只含 items）。
-#[allow(clippy::too_many_arguments)]
+/// 专区文档导出的渲染上下文：布局、附加物、叠加层与专区视口装箱。
+struct ZoneRenderCtx<'a> {
+    layout: &'a mm_layout::SheetLayout,
+    adornments: &'a mm_export::Adornments,
+    overlays: &'a mm_export::Overlays,
+    zone_rect: mm_layout::Rect,
+}
+
+/// 专区身份与输出参数装箱。
+struct ZoneDocArgs<'a> {
+    sheet_idx: usize,
+    zone_id: &'a str,
+    title: &'a str,
+    zone: &'a Value,
+    format: &'a str,
+    path: &'a Path,
+    overwrite: bool,
+}
+
 fn export_zone_document(
     session: &Session,
-    sheet_idx: usize,
-    zone_id: &str,
-    title: &str,
-    zone: &Value,
-    format: &str,
-    path: &Path,
-    overwrite: bool,
-    layout: &mm_layout::SheetLayout,
-    adornments: &mm_export::Adornments,
-    overlays: &mm_export::Overlays,
-    zone_rect: mm_layout::Rect,
+    args: &ZoneDocArgs,
+    ctx: &ZoneRenderCtx,
 ) -> Result<Value, CommandError> {
+    let (sheet_idx, zone_id, title, zone, format, path, overwrite) = (
+        args.sheet_idx,
+        args.zone_id,
+        args.title,
+        args.zone,
+        args.format,
+        args.path,
+        args.overwrite,
+    );
+    let (layout, adornments, overlays, zone_rect) =
+        (ctx.layout, ctx.adornments, ctx.overlays, ctx.zone_rect);
     let item_count = zone
         .get("items")
         .and_then(Value::as_array)
@@ -862,11 +888,13 @@ pub(super) fn copy_as_image(session: &mut Session, args: &Args) -> Result<Value,
             &session.view().raster,
             None,
             RasterFormat::Png,
-            session.doc(),
-            &layout,
-            &image,
-            Some(&adornments),
-            &overlays,
+            &mm_export::SceneInput {
+                doc: session.doc(),
+                layout: &layout,
+                image: &image,
+                adornments: Some(&adornments),
+                overlays: &overlays,
+            },
         )
         .map_err(CommandError::BadArgs)?;
         let encoded = encode_base64(&bytes);
@@ -908,7 +936,6 @@ pub(super) fn copy_as_image(session: &mut Session, args: &Args) -> Result<Value,
 /// 把 PNG 字节写进系统剪贴板。返回如实状态对象：
 /// `{ requested, written, note? }`。失败不报错——剪贴板不是引擎职责，
 /// 但失败原因必须写清楚。svg 格式时先渲染 PNG 版本再写。
-#[allow(clippy::too_many_arguments)]
 fn write_image_clipboard(
     png_bytes: Option<&[u8]>,
     session: &Session,
@@ -918,9 +945,7 @@ fn write_image_clipboard(
 ) -> Value {
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (
-            png_bytes, format, session, sheet_idx, branch_key, layout, adornments, overlays,
-        );
+        let _ = (png_bytes, session, layout, adornments, overlays);
         return json!({
             "requested": true,
             "written": false,
@@ -941,11 +966,13 @@ fn write_image_clipboard(
                     &session.view().raster,
                     None,
                     RasterFormat::Png,
-                    session.doc(),
-                    layout,
-                    &image,
-                    Some(adornments),
-                    overlays,
+                    &mm_export::SceneInput {
+                        doc: session.doc(),
+                        layout,
+                        image: &image,
+                        adornments: Some(adornments),
+                        overlays,
+                    },
                 ) {
                     Ok((b, _, _, _)) => {
                         owned = b;
@@ -1383,11 +1410,13 @@ fn render_branch_to_path(
         &session.view().raster,
         None,
         rf,
-        session.doc(),
-        &layout,
-        &image,
-        Some(&adornments),
-        &overlays,
+        &mm_export::SceneInput {
+            doc: session.doc(),
+            layout: &layout,
+            image: &image,
+            adornments: Some(&adornments),
+            overlays: &overlays,
+        },
     )
     .map_err(CommandError::BadArgs)?;
     write_export(path, &bytes, overwrite)?;

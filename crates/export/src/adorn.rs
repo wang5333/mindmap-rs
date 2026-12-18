@@ -190,20 +190,16 @@ pub fn adorn_sheet(
         let Some(&pi) = at.get(&key) else {
             continue;
         };
-        boundaries_for(
+        let cx = AuxCtx {
             doc,
-            key,
-            topic,
-            pi,
             layout,
-            &at,
-            &mut done_boundaries,
-            &mut out,
-        );
-        summaries_for(
-            doc, key, topic, pi, layout, &at, measurer, style_of, &mut out,
-        );
-        callouts_for(doc, key, pi, layout, &at, measurer, style_of, &mut out);
+            at: &at,
+            measurer,
+            style_of,
+        };
+        boundaries_for(&cx, key, topic, pi, &mut done_boundaries, &mut out);
+        summaries_for(&cx, key, topic, pi, &mut out);
+        callouts_for(&cx, key, pi, &mut out);
     }
     compute_numbering(doc, sheet_obj.root, layout, &at, measurer, &mut out);
     out
@@ -439,19 +435,27 @@ fn range_union(
     acc
 }
 
+/// 附加物几何计算的共享上下文：文档、布局与测量服务装箱传递，
+/// 避免外框/概要/标注/编号各函数的参数清单膨胀。
+pub(crate) struct AuxCtx<'a> {
+    pub doc: &'a Document,
+    pub layout: &'a SheetLayout,
+    pub at: &'a HashMap<TopicKey, usize>,
+    pub measurer: &'a dyn TextMeasurer,
+    pub style_of: &'a dyn Fn(TopicKey) -> Option<TopicStyle>,
+}
+
 // ---- 外框 ----
 
-#[allow(clippy::too_many_arguments)]
 fn boundaries_for(
-    doc: &Document,
+    cx: &AuxCtx,
     parent_key: TopicKey,
     topic: &mm_model::Topic,
     parent_index: usize,
-    layout: &SheetLayout,
-    at: &HashMap<TopicKey, usize>,
     done: &mut std::collections::HashSet<String>,
     out: &mut Adornments,
 ) {
+    let (doc, layout, at) = (cx.doc, cx.layout, cx.at);
     let Some(items) = topic.extra.get("boundaries").and_then(Value::as_array) else {
         return;
     };
@@ -687,18 +691,15 @@ fn aux_placed(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn summaries_for(
-    doc: &Document,
+    cx: &AuxCtx,
     parent_key: TopicKey,
     topic: &mm_model::Topic,
     parent_index: usize,
-    layout: &SheetLayout,
-    at: &HashMap<TopicKey, usize>,
-    measurer: &dyn TextMeasurer,
-    style_of: &dyn Fn(TopicKey) -> Option<TopicStyle>,
     out: &mut Adornments,
 ) {
+    let (doc, layout, at) = (cx.doc, cx.layout, cx.at);
+    let (measurer, style_of) = (cx.measurer, cx.style_of);
     let Some(items) = topic.extra.get("summaries").and_then(Value::as_array) else {
         return;
     };
@@ -869,17 +870,8 @@ fn brace_rect_node(node: &Placed) -> Rect {
 
 // ---- 标注 ----
 
-#[allow(clippy::too_many_arguments)]
-fn callouts_for(
-    doc: &Document,
-    parent_key: TopicKey,
-    parent_index: usize,
-    layout: &SheetLayout,
-    _at: &HashMap<TopicKey, usize>,
-    measurer: &dyn TextMeasurer,
-    style_of: &dyn Fn(TopicKey) -> Option<TopicStyle>,
-    out: &mut Adornments,
-) {
+fn callouts_for(cx: &AuxCtx, parent_key: TopicKey, parent_index: usize, out: &mut Adornments) {
+    let (doc, layout, measurer, style_of) = (cx.doc, cx.layout, cx.measurer, cx.style_of);
     let Some(parent_topic) = doc.topic(parent_key) else {
         return;
     };

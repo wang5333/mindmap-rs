@@ -109,16 +109,20 @@ pub fn svg_full(
     };
     let (width, height) = (bounds.w + MARGIN * 2.0, bounds.h + MARGIN * 2.0);
     render_svg(
-        doc,
-        layout,
-        image,
-        (width, height),
-        Some(layout.background.to_hex()),
-        None,
-        bounds,
-        adornments,
-        overlays,
-        None,
+        &SceneInput {
+            doc,
+            layout,
+            image,
+            adornments,
+            overlays,
+        },
+        &SvgFrame {
+            size: (width, height),
+            background: Some(layout.background.to_hex()),
+            date: None,
+            bounds,
+            frame: None,
+        },
     )
 }
 
@@ -136,16 +140,20 @@ pub fn svg_zone(
     let (w, h) = (zone.w + PAD * 2.0, zone.h + PAD * 2.0);
     let frame = Some((w, h, PAD - zone.x, PAD - zone.y));
     render_svg(
-        doc,
-        layout,
-        image,
-        (w, h),
-        Some(layout.background.to_hex()),
-        None,
-        layout.bounds,
-        adornments,
-        overlays,
-        frame,
+        &SceneInput {
+            doc,
+            layout,
+            image,
+            adornments,
+            overlays,
+        },
+        &SvgFrame {
+            size: (w, h),
+            background: Some(layout.background.to_hex()),
+            date: None,
+            bounds: layout.bounds,
+            frame,
+        },
     )
 }
 
@@ -162,19 +170,48 @@ fn union_rect(a: mm_layout::Rect, b: mm_layout::Rect) -> mm_layout::Rect {
 
 /// `frame` 覆盖整张图尺寸与内容平移：专区导出用它把专区范围对齐到视口。
 /// 四元组为 (宽, 高, dx, dy)。
-#[allow(clippy::too_many_arguments)]
-fn render_svg(
-    doc: &Document,
-    layout: &SheetLayout,
-    image: &dyn Fn(&str) -> Option<Vec<u8>>,
-    (width, height): (f32, f32),
-    background: Option<String>,
-    date: Option<(&str, bool)>,
-    bounds: mm_layout::Rect,
-    adornments: Option<&Adornments>,
-    overlays: &Overlays,
-    frame: Option<(f32, f32, f32, f32)>,
-) -> String {
+/// 画布渲染输入：把共享的文档/布局/图片解析器装箱，
+/// 避免 svg/raster/pdf 三条管线各自展开同一份参数清单。
+pub struct SceneInput<'a> {
+    /// 导图文档。
+    pub doc: &'a Document,
+    /// 布局结果。
+    pub layout: &'a SheetLayout,
+    /// 包内资源解析器（`xap:` 路径 → 字节）。
+    pub image: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// 附加物几何（None 退化为纯主题渲染）。
+    pub adornments: Option<&'a Adornments>,
+    /// 叠加层配置（水印/署名）。
+    pub overlays: &'a Overlays,
+}
+
+/// SVG 画面规格：画布尺寸、背景、日期条与视口裁切。
+pub(crate) struct SvgFrame {
+    /// 画面宽高。
+    pub size: (f32, f32),
+    /// 背景色（None 透明）。
+    pub background: Option<String>,
+    /// 日期条 `(日期文本, 是否显示)`。
+    pub date: Option<(String, bool)>,
+    /// 内容包围盒（用于居中）。
+    pub bounds: mm_layout::Rect,
+    /// 视口裁切 `(宽,高,内容偏移x,内容偏移y)`。
+    pub frame: Option<(f32, f32, f32, f32)>,
+}
+
+fn render_svg(scene: &SceneInput, spec: &SvgFrame) -> String {
+    let (doc, layout, image, adornments, overlays) = (
+        scene.doc,
+        scene.layout,
+        scene.image,
+        scene.adornments,
+        scene.overlays,
+    );
+    let bounds = spec.bounds;
+    let (width, height) = spec.size;
+    let background = spec.background.as_deref();
+    let date = spec.date.as_ref().map(|(d, show)| (d.as_str(), *show));
+    let frame = spec.frame;
     let (width, height, dx, dy) = match frame {
         Some((w, h, dx, dy)) => (w, h, dx, dy),
         None => (
