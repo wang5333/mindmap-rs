@@ -935,6 +935,21 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pitch.toggleAnimation",
+        title: "切换本次演说的翻页淡入动效，默认关闭",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s: &mut Session, args| {
+            let pitch = s
+                .view
+                .pitch
+                .as_mut()
+                .ok_or_else(|| CommandError::BadArgs("请先开始演说".into()))?;
+            pitch.animation = flag(args, "enabled").unwrap_or(!pitch.animation);
+            Ok(json!({"enabled": pitch.animation}))
+        },
+    },
+    CommandSpec {
         id: "zen.toggle",
         title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
         effect: Effect::View,
@@ -3681,6 +3696,7 @@ pub fn pitch_keys() -> Vec<(&'static str, &'static str)> {
         ("← / ↑", "上一步"),
         ("Shift + →", "跳过分支"),
         ("Shift + ←", "返回上级"),
+        ("A", "切换动效"),
         ("Esc / Q", "退出演说"),
         ("?", "快捷键"),
     ]

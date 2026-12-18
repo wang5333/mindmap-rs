@@ -12,6 +12,7 @@ pub struct Slide {
 pub struct Pitch {
     pub slides: Vec<Slide>,
     pub index: usize,
+    pub animation: bool,
     pub shortcuts: bool,
     pub full_screen: bool,
     pub sheet: usize,
@@ -82,6 +83,7 @@ impl Pitch {
             slides,
             index: 0,
             full_screen,
+            animation: false,
             shortcuts: false,
             sheet: page,
         };

@@ -153,3 +153,14 @@ fn test_pitch_back_parent_desktop() {
     press_with(&mut h, Modifiers::SHIFT, Key::ArrowLeft);
     assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 0);
 }
+
+#[test]
+fn test_pitch_toggle_animation_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::PitchWindowed);
+    h.run();
+    press(&mut h, Key::A);
+    assert!(h.state().session().view().pitch.as_ref().unwrap().animation);
+    press(&mut h, Key::A);
+    assert!(!h.state().session().view().pitch.as_ref().unwrap().animation);
+}

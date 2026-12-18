@@ -27,6 +27,7 @@ fn pitch_key(ctx: &egui::Context) -> Option<&'static str> {
                 }
                 (egui::Key::ArrowRight, true) => Some("pitch.skipBranch"),
                 (egui::Key::ArrowLeft, true) => Some("pitch.backParent"),
+                (egui::Key::A, false) => Some("pitch.toggleAnimation"),
                 _ => None,
             };
             action = action.or(command);
@@ -85,6 +86,9 @@ impl App {
                                 if ui.button("返回上级").clicked() {
                                     action = Some("pitch.backParent");
                                 }
+                                if ui.selectable_label(pitch.animation, "动效").clicked() {
+                                    action = Some("pitch.toggleAnimation");
+                                }
                                 end |= ui.button("退出演说").clicked();
                             });
                             // 页码（高对比度）
@@ -105,6 +109,7 @@ impl App {
                                             );
                                         }
                                     }
+                                    fade(ui, index, pitch.animation);
                                     // 父主题
                                     if let Some(ref pt) = parent_title {
                                         ui.label(
@@ -135,5 +140,98 @@ impl App {
             self.run(cmd, json!({}));
             ctx.request_repaint();
         }
+    }
+}
+
+// 只在切换页时淡入，当前页开关动效始终保持可见。
+fn fade_frame(
+    prev: Option<(usize, f64)>,
+    index: usize,
+    enabled: bool,
+    now: f64,
+) -> ((usize, f64), f32) {
+    match prev {
+        None => ((index, f64::NEG_INFINITY), 1.0),
+        Some((prev_index, prev_start)) => {
+            if !enabled {
+                ((index, f64::NEG_INFINITY), 1.0)
+            } else {
+                let start = if index != prev_index { now } else { prev_start };
+                let opacity = ((now - start) / 0.18).clamp(0.0, 1.0) as f32;
+                ((index, start), opacity)
+            }
+        }
+    }
+}
+
+fn fade(ui: &mut egui::Ui, index: usize, enabled: bool) {
+    let now = ui.input(|i| i.time);
+    let key = egui::Id::unique("pitch-fade");
+    let prev = ui.data_mut(|d| d.get_temp::<(usize, f64)>(key));
+    let (state, opacity) = fade_frame(prev, index, enabled, now);
+    ui.data_mut(|d| d.insert_temp(key, state));
+    ui.multiply_opacity(opacity);
+    if opacity < 1.0 {
+        ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fade_frame;
+    #[test]
+    fn first_frame_is_visible() {
+        let ((idx, start), opacity) = fade_frame(None, 0, true, 1.0);
+        assert_eq!(idx, 0);
+        assert!(start.is_infinite() && start < 0.0);
+        assert!((opacity - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn page_change_starts_fade() {
+        let prev = Some((0, 0.0_f64));
+        let ((idx, start), opacity) = fade_frame(prev, 1, true, 5.0);
+        assert_eq!(idx, 1);
+        assert!((start - 5.0).abs() < f64::EPSILON);
+        assert!(opacity.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn halfway_opacity() {
+        let prev = Some((1, 0.0_f64));
+        let ((idx, start), opacity) = fade_frame(prev, 1, true, 0.09);
+        assert_eq!(idx, 1);
+        assert!((start - 0.0).abs() < f64::EPSILON);
+        assert!((opacity - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn finished_opacity() {
+        let prev = Some((1, 0.0_f64));
+        let ((idx, start), opacity) = fade_frame(prev, 1, true, 0.18);
+        assert_eq!(idx, 1);
+        assert!((start - 0.0).abs() < f64::EPSILON);
+        assert!((opacity - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn disable_during_fade() {
+        // 先开启并换页，产生 prev
+        let prev = Some((1, 0.0_f64));
+        let ((idx, start), opacity) = fade_frame(prev, 1, true, 0.05);
+        assert_eq!(idx, 1);
+        assert!(opacity > 0.0 && opacity < 1.0);
+
+        // 关闭动效：返回完全可见，不闪
+        let ((idx2, start2), opacity2) = fade_frame(Some((1, start)), 1, false, 0.06);
+        assert_eq!(idx2, 1);
+        assert!(start2.is_infinite() && start2 < 0.0);
+        assert!((opacity2 - 1.0).abs() < f32::EPSILON);
+
+        // 再开启：prev 的 start 为 NEG_INFINITY，elapsed 极大，opacity 钳位到 1.0，不闪
+        let ((idx3, start3), opacity3) = fade_frame(Some((1, start2)), 1, true, 0.07);
+        assert_eq!(idx3, 1);
+        assert!(start3.is_infinite() && start3 < 0.0);
+        assert!((opacity3 - 1.0).abs() < f32::EPSILON);
     }
 }

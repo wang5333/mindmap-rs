@@ -333,3 +333,16 @@ fn test_pitch_back_parent() {
     let result = ok(&mut s, "pitch.backParent", json!({}));
     assert_eq!(result["index"], json!(0));
 }
+
+#[test]
+fn test_pitch_toggle_animation() {
+    let mut s = Session::blank();
+    assert!(run(&mut s, "pitch.toggleAnimation", json!({})).is_err());
+    ok(&mut s, "pitch.present", json!({}));
+    let r = ok(&mut s, "pitch.toggleAnimation", json!({}));
+    assert_eq!(r["enabled"], json!(true));
+    let r = ok(&mut s, "pitch.toggleAnimation", json!({"enabled": true}));
+    assert_eq!(r["enabled"], json!(true));
+    let r = ok(&mut s, "pitch.toggleAnimation", json!({}));
+    assert_eq!(r["enabled"], json!(false));
+}
