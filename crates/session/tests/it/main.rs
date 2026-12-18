@@ -3497,3 +3497,29 @@ fn zen_timer_toggle() {
     let bad = run(&mut s, "zen.timer", json!({"enabled": "x"}));
     assert!(bad.is_err());
 }
+
+#[test]
+fn zen_marker_popover_session() {
+    let mut s = Session::blank();
+    // 未进入专注模式时拒绝
+    assert!(run(&mut s, "zen.markerPopover", json!({})).is_err());
+    let panel = s.view().format_panel;
+    ok(&mut s, "zen.toggle", json!({}));
+    // 打开标记弹层
+    let v = ok(&mut s, "zen.markerPopover", json!({}));
+    assert_eq!(v["enabled"], true);
+    let v = ok(&mut s, "zen.markerPopover", json!({"enabled":true}));
+    assert_eq!(v["enabled"], true);
+    // 关闭
+    let v = ok(&mut s, "zen.markerPopover", json!({"enabled": false}));
+    assert_eq!(v["enabled"], false);
+    assert_eq!(s.view().zen_popup, None);
+    ok(&mut s, "zen.markerPopover", json!({}));
+    assert_eq!(s.view().zen_popup, Some("marker"));
+    assert_eq!(s.view().format_panel, panel);
+    ok(&mut s, "zen.toggle", json!({}));
+    assert_eq!(s.view().zen_popup, None);
+    // 文档未脏、不可撤销
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

@@ -2199,6 +2199,7 @@ impl App {
                 }
             });
 
+        self.zen_marker(&ctx);
         self.zen_shortcuts(&ctx);
         self.show_preview(&ctx);
         self.home_dialog(&ctx);

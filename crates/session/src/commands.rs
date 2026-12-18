@@ -834,6 +834,7 @@ static REGISTRY: &[CommandSpec] = &[
             } else if let Some(prev) = s.view.zen.take() {
                 s.view.full_screen = prev;
                 s.view.zen_keys = false;
+                s.view.zen_popup = None;
                 s.view.focus.stop();
             }
             Ok(json!({
@@ -900,6 +901,24 @@ static REGISTRY: &[CommandSpec] = &[
             let enabled = flag(args, "enabled").unwrap_or(!s.view.zen_timer);
             s.view.zen_timer = enabled;
             Ok(json!({"enabled": enabled, "seconds": s.view.focus_seconds()}))
+        },
+    },
+    CommandSpec {
+        id: "zen.markerPopover",
+        title: "在专注模式切换标记弹层，单选主题后可编辑标记",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            if s.view.zen.is_none() {
+                return Err(CommandError::BadArgs("请先进入专注模式".into()));
+            }
+            let enabled = flag(args, "enabled").unwrap_or(s.view.zen_popup != Some("marker"));
+            if enabled {
+                s.view.zen_popup = Some("marker");
+            } else if s.view.zen_popup == Some("marker") {
+                s.view.zen_popup = None;
+            }
+            Ok(json!({"enabled": enabled}))
         },
     },
     CommandSpec {

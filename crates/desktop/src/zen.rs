@@ -9,6 +9,12 @@ impl App {
                 }
                 self.zen_appearance(ui);
                 self.zen_timer(ui);
+                if ui
+                    .selectable_label(self.session.view().zen_popup == Some("marker"), "标记")
+                    .clicked()
+                {
+                    self.run("zen.markerPopover", json!({}));
+                }
                 if ui.button("快捷键").clicked() {
                     self.run("zen.shortcuts", json!({}));
                 }

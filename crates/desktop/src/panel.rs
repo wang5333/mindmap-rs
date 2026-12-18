@@ -596,3 +596,34 @@ fn set_value(pick: &mut Pick, id: &str, command: &'static str, value: Option<Str
     }
     *pick = Some((command, args));
 }
+
+impl App {
+    pub(super) fn zen_marker(&mut self, ctx: &egui::Context) {
+        if self.session.view().zen_popup != Some("marker") {
+            return;
+        }
+        let mut open = true;
+        let mut pick: Pick = None;
+        egui::Window::new("专注标记")
+            .default_width(270.0)
+            .collapsible(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(
+                            matches!(self.session.access(), Access::Editable),
+                            |ui| pick = self.marker_controls(ui),
+                        );
+                    });
+            });
+        if let Some((cmd, args)) = pick {
+            self.commit_edit();
+            self.run(cmd, args);
+        }
+        if !open {
+            self.run("zen.markerPopover", json!({"enabled": false}));
+        }
+    }
+}

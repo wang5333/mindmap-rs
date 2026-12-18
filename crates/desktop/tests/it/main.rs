@@ -5069,3 +5069,30 @@ fn desktop_zen_timer_button() {
     assert!(h.query_by_label("显示计时").is_some());
     assert!(!h.state().session().view().zen_timer);
 }
+
+#[test]
+fn zen_marker_popover_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    let a = id_by_title(&h, "A");
+    h.state_mut().select(Some(&a));
+    // 进入专注模式
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+    // 打开标记弹层
+    h.get_by_label("标记").click();
+    h.run();
+    // 选择 priority-1 标记
+    h.get_by_label("priority-1").click();
+    h.run();
+    // 验证标记已写入
+    let d = doc(&h);
+    let topic = d.topic(d.find(&a).unwrap()).unwrap();
+    assert_eq!(topic.extra["markers"][0]["markerId"], "priority-1");
+    // 撤销后标记消失
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    let d = doc(&h);
+    let topic = d.topic(d.find(&a).unwrap()).unwrap();
+    assert!(topic.extra.get("markers").is_none());
+}

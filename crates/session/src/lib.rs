@@ -40,6 +40,7 @@ pub struct ViewState {
     pub zen: Option<bool>,
     pub zen_style: &'static str,
     pub zen_keys: bool,
+    pub zen_popup: Option<&'static str>,
     pub zen_timer: bool,
     focus: focus::FocusClock,
     pub status_bar: bool,
@@ -67,6 +68,7 @@ impl Default for ViewState {
             zen: None,
             zen_style: "original",
             zen_keys: false,
+            zen_popup: None,
             zen_timer: true,
             focus: focus::FocusClock::default(),
             status_bar: true,
@@ -531,6 +533,7 @@ impl Session {
         next.view.zen = self.view.zen.take();
         next.view.zen_style = self.view.zen_style;
         next.view.zen_keys = std::mem::take(&mut self.view.zen_keys);
+        next.view.zen_popup = self.view.zen_popup.take();
         next.view.zen_timer = self.view.zen_timer;
         next.view.focus = std::mem::take(&mut self.view.focus);
         next.view.full_screen = self.view.full_screen;
