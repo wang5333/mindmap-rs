@@ -53,6 +53,7 @@ pub enum Action {
     RemoveAttachment,
     PreviewImage,
     SaveTopicImage,
+    ExportPng,
     ExportSvg,
     ExportMarkdown,
     ExportOpml,
@@ -1327,6 +1328,7 @@ impl App {
                 "图片",
                 mm_session::commands::topic_image_entry,
             ),
+            Action::ExportPng => self.export("导图.png", "png", "export.png"),
             Action::ExportSvg => self.export("导图.svg", "svg", "file.export.svg"),
             Action::ExportMarkdown => self.export("导图.md", "md", "export.markdown"),
             Action::ExportOpml => self.export("导图.opml", "opml", "export.opml"),
@@ -1961,8 +1963,15 @@ impl App {
             command,
             json!({ "path": path.display().to_string(), "sheet": self.sheet, "overwrite": true }),
         );
-        if done.is_some() {
-            self.status = Some(format!("已导出到 {}", path.display()));
+        if let Some(result) = done {
+            let mut message = format!("已导出到 {}", path.display());
+            if result["skippedTopics"].as_u64().unwrap_or(0) > 0
+                || result["skippedImages"].as_u64().unwrap_or(0) > 0
+                || !result["unsupportedStructure"].is_null()
+            {
+                message.push_str("（部分主题、图片或结构无法完整绘制）");
+            }
+            self.status = Some(message);
         }
     }
 

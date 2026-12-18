@@ -10,6 +10,7 @@ mod elements;
 pub use elements::marker_groups;
 mod fields;
 mod find_replace;
+mod raster;
 mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
 mod palette;
@@ -1376,6 +1377,17 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: resources::save_topic_image,
+    },
+    CommandSpec {
+        id: "export.png",
+        title: "导出当前画布为 PNG",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .png 图片路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: raster::export_png,
     },
     CommandSpec {
         id: "file.export.svg",

@@ -51,18 +51,18 @@ pub const LAYERS: &[Layer] = &[
         level: 2,
         external: &[],
     },
-    // L3：导出
+    // L3：导出。resvg 和 image（MIT 或 Apache-2.0）用已有纯 Rust 功能集渲染和编解码图片。
     Layer {
         package: "mm-export",
         level: 3,
-        external: &["serde_json"],
+        external: &["serde_json", "resvg", "image"],
     },
     // L4：引擎（命令注册表、事务、保存）
     Layer {
         package: "mm-session",
         level: 4,
         // time：按系统本地日期划分专注时长，MIT OR Apache-2.0，仅调用系统时间接口。
-        external: &["serde_json", "time"],
+        external: &["serde_json", "time", "image"],
     },
     // L5：给 AI Agent 的接口（MCP 服务、连到窗口的通道）
     // getrandom：生成连接口令，MIT OR Apache-2.0。
@@ -97,7 +97,6 @@ pub const LAYERS: &[Layer] = &[
     },
     // 工具
     // resvg：`cargo xtask compare` 把 SVG 转成位图和原版缩略图并排，Apache-2.0 OR MIT，纯 Rust。
-    // 只用在检查工具里，产品不依赖它。
     Layer {
         package: "xtask",
         level: 9,

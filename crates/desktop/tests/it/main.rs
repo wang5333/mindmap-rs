@@ -5159,3 +5159,5 @@ fn zen_popovers_without_selection() {
 }
 
 mod pitch;
+
+mod raster;

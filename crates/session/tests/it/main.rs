@@ -3563,3 +3563,5 @@ fn test_zen_popover_session() {
 }
 
 mod pitch;
+
+mod raster;

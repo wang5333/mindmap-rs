@@ -1905,8 +1905,10 @@ dependencies = [
 name = "mm-export"
 version = "0.1.0"
 dependencies = [
+ "image",
  "mm-layout",
  "mm-model",
+ "resvg",
  "serde_json",
 ]
 
@@ -1946,6 +1948,7 @@ dependencies = [
 name = "mm-session"
 version = "0.1.0"
 dependencies = [
+ "image",
  "mm-catalog",
  "mm-export",
  "mm-format-xmind",
