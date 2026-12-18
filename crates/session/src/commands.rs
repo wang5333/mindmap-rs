@@ -1445,6 +1445,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::radius,
     },
     CommandSpec {
+        id: "export.image.shadow",
+        title: "设置图片导出阴影",
+        effect: Effect::View,
+        params: &[req(
+            "shadow",
+            ParamKind::Bool,
+            "true 添加向下投影，四边各留 12 像素并随倍率缩放，默认 false",
+        )],
+        run: raster::shadow,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,

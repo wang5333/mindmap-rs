@@ -114,3 +114,13 @@ fn test_desktop_radius_buttons() {
         );
     }
 }
+
+#[test]
+fn desktop_shadow_checkbox_toggles_flag() {
+    let mut h = harness();
+    h.get_by_label("图片导出").click();
+    h.run();
+    h.get_by_label("投影").click();
+    h.run();
+    assert!(h.state().session().view().raster.shadow);
+}

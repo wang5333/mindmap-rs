@@ -80,6 +80,10 @@ impl App {
                 }
             });
 
+            let mut enabled = self.session.view().raster.shadow;
+            if ui.checkbox(&mut enabled, "投影").changed() {
+                self.run("export.image.shadow", json!({"shadow": enabled}));
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 for (label, action) in [

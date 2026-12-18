@@ -133,3 +133,12 @@ pub(super) fn radius(s: &mut Session, args: &Args) -> Result<Value, CommandError
     s.view.raster.radius = r as u32;
     Ok(json!({ "radius": r }))
 }
+
+pub(super) fn shadow(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let enabled = match flag(args, "shadow") {
+        Some(v) => v,
+        None => return Err(CommandError::BadArgs(String::from("缺少参数 shadow"))),
+    };
+    s.view.raster.shadow = enabled;
+    Ok(json!({"shadow": enabled}))
+}

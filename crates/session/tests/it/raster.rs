@@ -453,3 +453,67 @@ fn test_radius_invalid_keeps_previous() {
     assert!(result2.is_err(), "缺少 radius 应返回错误");
     assert_eq!(s.view().raster.radius, 32, "缺少参数后 radius 应保持 32");
 }
+
+#[test]
+fn shadow_export_png_grows_canvas_and_darkens_bottom() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("shadow");
+    let plain = dir.path("plain.png");
+    ok(&mut s, "export.png", json!({"path": plain}));
+    let before = image::open(&plain).unwrap().to_rgba8();
+
+    ok(&mut s, "export.image.shadow", json!({"shadow": true}));
+    let shadowed = dir.path("shadow.png");
+    ok(&mut s, "export.png", json!({"path": shadowed}));
+    let after = image::open(&shadowed).unwrap().to_rgba8();
+
+    assert_eq!(after.width(), before.width() + 24);
+    assert_eq!(after.height(), before.height() + 24);
+
+    let mid = after.width() / 2;
+    let inset = 11u32;
+    let top = after.get_pixel(mid, inset).0[3];
+    let bottom = after.get_pixel(mid, after.height() - 1 - inset).0[3];
+    assert!(top > 0 && top < 255);
+    assert!(bottom > top);
+
+    ok(&mut s, "export.image.shadow", json!({"shadow": false}));
+    let flat = dir.path("flat.png");
+    ok(&mut s, "export.png", json!({"path": flat}));
+    let again = image::open(&flat).unwrap().to_rgba8();
+    assert_eq!(again.width(), before.width());
+    assert_eq!(again.height(), before.height());
+
+    let bad = run(&mut s, "export.image.shadow", json!({}));
+    assert!(bad.is_err());
+}
+
+#[test]
+fn shadow_changes_transparent_center_pixels() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("clear-shadow");
+    ok(
+        &mut s,
+        "export.image.transparent",
+        json!({"transparent":true}),
+    );
+    let plain = dir.path("clear.png");
+    ok(&mut s, "export.png", json!({"path": plain}));
+    let before = image::open(&plain).unwrap().to_rgba8();
+
+    ok(&mut s, "export.image.shadow", json!({"shadow": true}));
+    let shadowed = dir.path("clear-shadow.png");
+    ok(&mut s, "export.png", json!({"path": shadowed}));
+    let after = image::open(&shadowed).unwrap().to_rgba8();
+
+    assert!(
+        before
+            .enumerate_pixels()
+            .any(|(x, y, p)| p[3] == 0 && after.get_pixel(x + 12, y + 12)[3] > 0)
+    );
+    assert!(
+        before
+            .enumerate_pixels()
+            .all(|(x, y, p)| p[3] != 255 || after.get_pixel(x + 12, y + 12) == p)
+    );
+}

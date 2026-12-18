@@ -57,6 +57,7 @@ pub struct RasterOptions {
     pub margin: u32,
     pub background: Option<[u8; 3]>,
     pub radius: u32,
+    pub shadow: bool,
     pub transparent: bool,
 }
 impl Default for RasterOptions {
@@ -67,6 +68,7 @@ impl Default for RasterOptions {
             margin: 32,
             background: None,
             radius: 0,
+            shadow: false,
             transparent: false,
         }
     }
@@ -122,11 +124,15 @@ pub fn rasterize(
     let margin = (options.margin as f32)
         .max((options.radius as f32 * (1.0 - std::f32::consts::FRAC_1_SQRT_2)).ceil())
         + ink_padding(layout);
-    let size = fit_ratio(
-        layout.bounds.w + margin * 2.0,
-        layout.bounds.h + margin * 2.0,
+    // 为阴影留出两轮模糊半径和向下偏移，再校正最终长宽比。
+    let inset = if options.shadow { 12u32 } else { 0 };
+    let extra = (2 * inset) as f32;
+    let outer = fit_ratio(
+        layout.bounds.w + margin * 2.0 + extra,
+        layout.bounds.h + margin * 2.0 + extra,
         options.aspect,
     )?;
+    let size = (outer.0 - extra, outer.1 - extra);
     let background: String = match options.background {
         Some([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
         None => layout.background.to_hex(),
@@ -153,7 +159,8 @@ pub fn rasterize(
     let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default(), &resolvers)
         .map_err(|e| format!("SVG 解析失败: {e}"))?;
 
-    let size = tree.size().to_int_size();
+    let size = tiny_skia::IntSize::from_wh(outer.0 as u32, outer.1 as u32)
+        .ok_or_else(|| "非法图像尺寸".to_string())?;
     let scale = options.scale;
     if scale == 0 || scale > 3 {
         return Err(format!("非法倍数: {scale}"));
@@ -175,17 +182,29 @@ pub fn rasterize(
     if pixels > 32_000_000 {
         return Err(format!("像素总数超限: {pixels}"));
     }
-    let transform = tiny_skia::Transform::from_scale(scale as f32, scale as f32);
+    let pad = inset * scale;
+    let transform = tiny_skia::Transform::from_scale(scale as f32, scale as f32)
+        .post_translate(pad as f32, pad as f32);
     let mut pixmap =
         tiny_skia::Pixmap::new(w, h).ok_or_else(|| format!("画布创建失败: {w}x{h}"))?;
 
     // JPEG 不存透明度。先铺白色以免预乘像素的边缘变暗。
-    if format == RasterFormat::Jpeg {
+    if format == RasterFormat::Jpeg && !options.shadow {
         pixmap.fill(tiny_skia::Color::WHITE);
     }
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
-    round_corners(&mut pixmap, options.radius.saturating_mul(scale), format);
+    if options.shadow {
+        round_corners(
+            &mut pixmap,
+            options.radius.saturating_mul(scale),
+            RasterFormat::Png,
+            pad,
+        );
+        add_shadow(&mut pixmap, scale, format);
+    } else {
+        round_corners(&mut pixmap, options.radius.saturating_mul(scale), format, 0);
+    }
     let bytes = format.encode(&pixmap)?;
 
     Ok((bytes, w, h, skipped))
@@ -235,10 +254,11 @@ fn ink_padding(layout: &SheetLayout) -> f32 {
     max_pad.ceil()
 }
 
-fn round_corners(map: &mut tiny_skia::Pixmap, radius: u32, format: RasterFormat) {
+fn round_corners(map: &mut tiny_skia::Pixmap, radius: u32, format: RasterFormat, pad: u32) {
     let w = map.width();
     let h = map.height();
-    let r = radius.min(w.min(h) / 2);
+    let r = radius.min((w.min(h) / 2).saturating_sub(pad));
+    let pad = pad as usize;
     if r == 0 {
         return;
     }
@@ -255,6 +275,7 @@ fn round_corners(map: &mut tiny_skia::Pixmap, radius: u32, format: RasterFormat)
             let dx = r as f32 - x as f32 - 0.5;
             let dy = r as f32 - y as f32 - 0.5;
             let a = (r as f32 + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+            let (x, y) = (x + pad, y + pad);
             let positions = [
                 y * w + x,
                 y * w + (w - 1 - x),
@@ -270,4 +291,66 @@ fn round_corners(map: &mut tiny_skia::Pixmap, radius: u32, format: RasterFormat)
             }
         }
     }
+}
+
+/// 滑动窗口在边界外补零，横纵各扫描一遍。
+fn blur(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horizontal: bool) {
+    let (len, lines, stride, step) = if horizontal {
+        (w, h, 1usize, w)
+    } else {
+        (h, w, w, 1usize)
+    };
+    let win = (2 * r + 1) as u32;
+    for line in 0..lines {
+        let base = line * step;
+        let mut sum: u32 = 0u32;
+        for k in 0..=r.min(len - 1) {
+            sum += src[base + k * stride] as u32;
+        }
+        for i in 0..len {
+            let half = win / 2;
+            dst[base + i * stride] = ((sum + half) / win) as u8;
+            if i >= r {
+                sum -= src[base + (i - r) * stride] as u32;
+            }
+            if i + r + 1 < len {
+                sum += src[base + (i + r + 1) * stride] as u32;
+            }
+        }
+    }
+}
+
+/// 预乘像素下，黑色投影位于图像后方，只增加不透明度。
+fn add_shadow(map: &mut tiny_skia::Pixmap, scale: u32, format: RasterFormat) {
+    let w = map.width() as usize;
+    let h = map.height() as usize;
+    let r = (4 * scale) as usize;
+    let mut alpha: Vec<u8> = map.data().as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+    let mut tmp: Vec<u8> = vec![0u8; alpha.len()];
+    for _ in 0..2 {
+        blur(&alpha, &mut tmp, w, h, r, true);
+        blur(&tmp, &mut alpha, w, h, r, false);
+    }
+    map.data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+        .for_each(|(i, p)| {
+            let sa = i
+                .checked_sub(r * w)
+                .and_then(|j| alpha.get(j))
+                .copied()
+                .unwrap_or(0u8);
+            let sa = (sa as u32 * 28 + 50) / 100;
+            let a = p[3] as u32 + ((255 - p[3] as u32) * sa + 127) / 255;
+            if format == RasterFormat::Jpeg {
+                p[0] = (p[0] as u32 + 255 - a) as u8;
+                p[1] = (p[1] as u32 + 255 - a) as u8;
+                p[2] = (p[2] as u32 + 255 - a) as u8;
+                p[3] = 255;
+            } else {
+                p[3] = a as u8;
+            }
+        });
 }
