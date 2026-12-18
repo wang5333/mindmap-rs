@@ -12,14 +12,23 @@
 //! 向左的结构不单独实现：都按向右算，再整支左右翻转。
 
 use crate::tidy::Tree;
-use crate::{Connector, Kind, LineClass, Link, Placed, Seg, Side, Structure};
+use crate::{Connector, Kind, LineClass, Link, Placed, Rect, Seg, Side, Structure};
 use mm_model::Document;
 
 /// 主题怎样给自己的子主题排位。方向都是翻转之前的。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Family {
     /// 分支分列左右。只用在中心主题上。
-    Map { unbalanced: bool, symmetric: bool },
+    /// `clockwise` 为真时前段分支在右侧从上往下、后段在左侧从下往上（右上→右下→左下→左上）；
+    /// 为假（逆时针）时镜像：前段在左、后段在右（左上→左下→右下→右上）。
+    /// 原版核心对逆时针没有单独分支，这里是按「顺时针的左右镜像」做的延伸实现，
+    /// 目的是让设置顺逆时针在画面上确实可区分；右侧主分支数（right-number）
+    /// 在两种方向下都表示「画面右侧的分支个数」。
+    Map {
+        unbalanced: bool,
+        symmetric: bool,
+        clockwise: bool,
+    },
     /// 子主题在右侧排成一列。
     Logic,
     /// 和逻辑图一样排，连线是一个大括号。
@@ -40,10 +49,16 @@ enum Family {
     Axis { vertical: bool, symmetric: bool },
     /// 侧挂的水平时间轴：子主题在轴线上下交替。
     SidedAxis,
+    /// 离轴的水平时间轴：子主题的中心都压在轴线上，但所有子主题的子树统一
+    /// 挂在同一侧（`above` 为真挂上方）。与 SidedAxis 的差别是不再上下交替。
+    OneSidedAxis { above: bool },
     /// 鱼骨图的鱼头：子主题是斜着的大骨，上下交替。
     FishHead,
     /// 鱼骨图的大骨：子主题沿着斜骨排在它和脊线之间。
     Bone,
+    /// 表格族里由表格求解器定位的主题（矩阵主表头、矩阵内容、树型表格节点、网格子格）。
+    /// 不产生排位偏移，最终矩形由 crate::table 在第三遍之后统一写入。
+    Table,
 }
 
 impl Family {
@@ -54,8 +69,10 @@ impl Family {
             | Family::Logic
             | Family::Axis { .. }
             | Family::SidedAxis
+            | Family::OneSidedAxis { .. }
             | Family::FishHead
-            | Family::Bone => Family::Logic,
+            | Family::Bone
+            | Family::Table => Family::Logic,
             // 说明里没有写括号图的子主题默认用什么。这里沿用括号图，未经原版确认。
             Family::Brace => Family::Brace,
             Family::Org { up } => Family::Org { up },
@@ -96,6 +113,7 @@ impl Family {
                 Family::Map {
                     unbalanced: true,
                     symmetric: true,
+                    clockwise: true,
                 },
                 false,
                 false,
@@ -105,6 +123,17 @@ impl Family {
                 vertical: true,
                 symmetric: false,
             } => Some((Family::Logic, odd, false)),
+            // 离轴水平时间轴：轴上主题把子主题统一挂在上方或下方。
+            // 挂上方的树要回退整列，使第 1 个子主题离轴最远。
+            Family::OneSidedAxis { above } => Some((
+                Family::Tree {
+                    up: above,
+                    aligned: false,
+                    reverse: above,
+                },
+                false,
+                false,
+            )),
             // 鱼骨：第一根大骨在上。
             Family::FishHead => Some((Family::Bone, false, odd)),
             _ => None,
@@ -129,6 +158,18 @@ fn parse(class: &str) -> Option<(Structure, Family, bool, bool)> {
             Structure::TimelineHorizontalRtl,
             axis(false, false),
             true,
+            false,
+        )),
+        "timeline.horizontal.up" => Some((
+            Structure::TimelineHorizontalUp,
+            Family::OneSidedAxis { above: true },
+            false,
+            false,
+        )),
+        "timeline.horizontal.down" => Some((
+            Structure::TimelineHorizontalDown,
+            Family::OneSidedAxis { above: false },
+            false,
             false,
         )),
         "timeline.through.vertical" => {
@@ -166,14 +207,19 @@ fn parse(class: &str) -> Option<(Structure, Family, bool, bool)> {
         )),
         _ => None,
     };
-    extra.or_else(|| parse_basic(class).map(|(s, f, left)| (s, f, left, false)))
+    extra
+        .or_else(|| {
+            crate::table::parse(class).map(|structure| (structure, Family::Table, false, false))
+        })
+        .or_else(|| parse_basic(class).map(|(s, f, left)| (s, f, left, false)))
 }
 
 fn parse_basic(class: &str) -> Option<(Structure, Family, bool)> {
     let name = class.strip_prefix("org.xmind.ui.")?;
-    let balanced = Family::Map {
+    let balanced = |clockwise: bool| Family::Map {
         unbalanced: false,
         symmetric: false,
+        clockwise,
     };
     let tree = |up, aligned| Family::Tree {
         up,
@@ -181,18 +227,21 @@ fn parse_basic(class: &str) -> Option<(Structure, Family, bool)> {
         reverse: false,
     };
     Some(match name {
-        // 逆时针在原版的布局里没有单独的排法；floating 系列没有注册，按普通导图排。
-        "map"
-        | "map.clockwise"
-        | "map.anticlockwise"
-        | "map.floating"
-        | "map.floating.clockwise"
-        | "map.floating.anticlockwise" => (Structure::MindMap, balanced, false),
+        // 逆时针在原版核心里没有单独的排法；本软件把它实现为顺时针的左右镜像，
+        // 让两个方向在画面上确实不同（详见 Family::Map 的注释）。
+        // floating 系列原版核心没有注册，按普通导图排。
+        "map" | "map.clockwise" | "map.floating" | "map.floating.clockwise" => {
+            (Structure::MindMap, balanced(true), false)
+        }
+        "map.anticlockwise" | "map.floating.anticlockwise" => {
+            (Structure::MindMap, balanced(false), false)
+        }
         "map.unbalanced" => (
             Structure::MindMapUnbalanced,
             Family::Map {
                 unbalanced: true,
                 symmetric: false,
+                clockwise: true,
             },
             false,
         ),
@@ -201,6 +250,7 @@ fn parse_basic(class: &str) -> Option<(Structure, Family, bool)> {
             Family::Map {
                 unbalanced: true,
                 symmetric: true,
+                clockwise: true,
             },
             false,
         ),
@@ -302,7 +352,7 @@ fn turned(dir: Side, flip: bool, flop: bool) -> Side {
 }
 
 /// 父子间距和兄弟间距，按正在排子主题的那个主题的类别取。
-fn spacing(kind: Kind) -> (f32, f32) {
+pub(crate) fn spacing(kind: Kind) -> (f32, f32) {
     match kind {
         Kind::Central => (50.0, 35.0),
         Kind::Main => (26.0, 6.0),
@@ -558,6 +608,7 @@ pub(crate) struct Arranged {
     pub structure: Structure,
     pub unsupported: Option<String>,
     pub links: Vec<Link>,
+    pub table_cells: Vec<crate::table::TableCell>,
 }
 
 pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
@@ -569,6 +620,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
             structure,
             unsupported,
             links: Vec::new(),
+            table_cells: Vec::new(),
         };
     }
 
@@ -576,9 +628,15 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
     let mut ordinal = vec![0usize; n];
     let mut previous: Vec<Option<usize>> = vec![None; n];
     for kids in &tree.children {
-        for (i, &kid) in kids.iter().enumerate() {
+        // 附属主题不参与序数（编号计数、交替分侧都只看普通子主题）。
+        let plain: Vec<usize> = kids
+            .iter()
+            .copied()
+            .filter(|&k| tree.nodes[k].aux.is_none())
+            .collect();
+        for (i, &kid) in plain.iter().enumerate() {
             ordinal[kid] = i;
-            previous[kid] = i.checked_sub(1).map(|p| kids[p]);
+            previous[kid] = i.checked_sub(1).map(|p| plain[p]);
         }
     }
 
@@ -587,6 +645,8 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
     let mut family = vec![Family::Logic; n];
     let mut flip = vec![false; n];
     let mut flop = vec![false; n];
+    // 表格求解器定位的主题（矩阵主表头与内容、树型表格节点、网格子格）。
+    let mut is_table_member = vec![false; n];
     for index in 0..n {
         let class = doc
             .topic(tree.nodes[index].topic)
@@ -616,6 +676,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     Family::Map {
                         unbalanced: false,
                         symmetric: false,
+                        clockwise: true,
                     },
                     false,
                     false,
@@ -624,6 +685,9 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 family[index] = f;
                 flip[index] = left;
                 flop[index] = up;
+                if f == Family::Table {
+                    is_table_member[index] = true;
+                }
             }
             Some(parent) => {
                 if let Some((f, left, up)) = family[parent].forces(ordinal[index]) {
@@ -632,6 +696,27 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     flop[index] = up;
                     continue;
                 }
+                // 表格族的后代由表格求解器定位：矩阵到孙主题（内容格成员），
+                // 树型表格到全部后代，网格只到一级子格；更深的后代继承普通结构、
+                // 按格内父主题的相对偏移排位（见 crate::table 的简化说明）。
+                if family[parent] == Family::Table {
+                    let member = match structure {
+                        Structure::Matrix | Structure::MatrixColumn => tree.nodes[index].depth <= 2,
+                        Structure::TreeTable
+                        | Structure::TreeTableTop
+                        | Structure::TreeTableRight
+                        | Structure::TreeTableBottom => true,
+                        Structure::Grid | Structure::GridBrainstorming => {
+                            tree.nodes[index].depth <= 1
+                        }
+                        _ => false,
+                    };
+                    if member {
+                        family[index] = Family::Table;
+                        is_table_member[index] = true;
+                        continue;
+                    }
+                }
                 // 只能用在中心主题上的结构，子主题上写了也不生效。
                 let own = parsed.filter(|(_, f, _, _)| {
                     !matches!(
@@ -639,6 +724,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                         Family::Map { .. }
                             | Family::Axis { .. }
                             | Family::SidedAxis
+                            | Family::OneSidedAxis { .. }
                             | Family::FishHead
                     )
                 });
@@ -657,7 +743,12 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
     for index in (0..n).rev() {
         let node = &tree.nodes[index];
         let half = (node.rect.w / 2.0, node.rect.h / 2.0);
-        let kids = tree.children[index].clone();
+        // 概要与标注不占普通子主题位次，位置由第三遍后的附属物规则计算。
+        let kids: Vec<usize> = tree.children[index]
+            .iter()
+            .copied()
+            .filter(|&k| tree.nodes[k].aux.is_none())
+            .collect();
         let (table_major, minor) = spacing(node.style.kind);
         let class = node.style.line_class;
         let major = if doubles_major(class) {
@@ -675,6 +766,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
             Family::Map {
                 unbalanced,
                 symmetric,
+                clockwise,
             } => {
                 let heights: Vec<f32> = kids.iter().map(|&k| bounds[k].b - bounds[k].t).collect();
                 let fixed = if unbalanced {
@@ -686,17 +778,39 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     .topic(node.topic)
                     .map(|t| group_cuts(&t.extra, kids.len()))
                     .unwrap_or_else(|| vec![false; kids.len() + 1]);
+                // k 是前段分支的个数。顺时针时前段在右、后段在左；逆时针互为镜像，
+                // 平衡模式直接取两侧互换（前 n−k 个在左）。right-number（文件里的
+                // 右侧主分支数）在两种方向下都表示画面右侧的分支个数：逆时针时
+                // 右侧是后段，所以前段个数 = 总数 − right-number。
                 let k = if let Some(fixed) = fixed {
-                    (fixed..=kids.len())
+                    let m = (fixed..=kids.len())
                         .find(|&i| !cuts[i])
-                        .unwrap_or(fixed.min(kids.len()))
+                        .unwrap_or(fixed.min(kids.len()));
+                    if clockwise {
+                        m
+                    } else {
+                        kids.len().saturating_sub(m)
+                    }
                 } else {
-                    right_count(&heights, minor, &cuts)
+                    let balanced = right_count(&heights, minor, &cuts);
+                    if clockwise {
+                        balanced
+                    } else {
+                        kids.len() - balanced
+                    }
                 };
-                for (part, side, secondary) in [
-                    (&kids[..k], Side::Right, Side::Down),
-                    (&kids[k..], Side::Left, Side::Up),
-                ] {
+                let (first_side, second_side) = if clockwise {
+                    (Side::Right, Side::Left)
+                } else {
+                    (Side::Left, Side::Right)
+                };
+                // 绕向：右上→右下→左下→左上为顺时针。镜像后同侧分支的堆叠方向翻转。
+                for (part, side) in [(&kids[..k], first_side), (&kids[k..], second_side)] {
+                    let secondary = if (side == Side::Right) == clockwise {
+                        Side::Down
+                    } else {
+                        Side::Up
+                    };
                     let left = side == Side::Left;
                     let items: Vec<Kid> = part.iter().map(|&c| kid(c, left, flop[c])).collect();
                     let spots = column(
@@ -724,13 +838,15 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     }
                 }
             }
-            Family::Logic | Family::Brace | Family::Org { .. } => {
+            Family::Logic | Family::Brace | Family::Org { .. } | Family::Table => {
                 let (primary, secondary) = match family[index] {
                     Family::Org { up: true } => (Side::Up, Side::Right),
                     Family::Org { up: false } => (Side::Down, Side::Right),
                     _ => (Side::Right, Side::Down),
                 };
                 let brace = family[index] == Family::Brace;
+                // 表格定位主题自己由求解器摆放（offset 不用），但它的非表格后代
+                // 按普通 logic 列排开，格内分支由此成形。
                 let items: Vec<Kid> = kids.iter().map(|&c| kid(c, flip[c], flop[c])).collect();
                 let spots = column(
                     half,
@@ -863,6 +979,19 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     ));
                 }
             }
+            Family::OneSidedAxis { above } => {
+                // 离轴排布：所有轴上主题的中心都压在轴线上（垂直偏移为 0），
+                // 沿轴依次排开，相邻主题按「分支盒不重叠」让位。子主题的子树由
+                // forces() 统一挂向同一侧（见 Family::OneSidedAxis 的注释）。
+                let start = half.0 + AXIS_GAP;
+                let mut floor = start;
+                for &c in kids.iter() {
+                    let item = kid(c, flip[c], flop[c]);
+                    let x = floor - item.bounds.l;
+                    floor = x + item.bounds.r + AXIS_GAP;
+                    placed.push((c, (x, 0.0), if above { Side::Up } else { Side::Down }));
+                }
+            }
             Family::FishHead => {
                 // 关节是大骨和脊线相交的点。每侧记两个下限：分支盒的和关节的。
                 let start = half.0 + table_major;
@@ -914,6 +1043,27 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         bounds[index] = own;
     }
 
+    // 表格族：第二遍的分支盒尺寸喂给求解器，把格内主题的锚点直接写到
+    // 画布坐标（表格只用在画布根上，没有翻转坐标系），第三遍的后代按它累加。
+    let mut table_anchor: Vec<Option<(f32, f32)>> = vec![None; n];
+    let mut table_cells = Vec::new();
+    if family[0] == Family::Table
+        && let Some(plan) = crate::table::plan(
+            doc,
+            tree,
+            &|i| {
+                let b = bounds[i];
+                (b.r - b.l, b.b - b.t)
+            },
+            structure,
+        )
+    {
+        for (index, rect) in plan.rects {
+            table_anchor[index] = Some((rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        }
+        table_cells = plan.cells;
+    }
+
     // 第三遍：画布坐标。中心主题的锚点在原点。
     let mut anchor = vec![(0.0f32, 0.0f32); n];
     let mut flipped = vec![false; n];
@@ -923,10 +1073,13 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         if let Some(parent) = tree.nodes[index].parent {
             flipped[index] = flipped[parent] ^ flip[index];
             flopped[index] = flopped[parent] ^ flop[index];
-            let (dx, dy) = offset[index];
-            let dx = if flipped[parent] { -dx } else { dx };
-            let dy = if flopped[parent] { -dy } else { dy };
-            anchor[index] = (anchor[parent].0 + dx, anchor[parent].1 + dy);
+            if family[index] != Family::Table {
+                let (dx, dy) = offset[index];
+                let dx = if flipped[parent] { -dx } else { dx };
+                let dy = if flopped[parent] { -dy } else { dy };
+                anchor[index] = (anchor[parent].0 + dx, anchor[parent].1 + dy);
+            }
+            // 表格定位主题没有排位偏移：锚点已由表格求解器直接写好（见上）。
             tree.nodes[index].side = turned(placed_on[index], flipped[parent], flopped[parent]);
             route[index] = match family[parent] {
                 Family::Map { .. } => Route::Radial,
@@ -939,6 +1092,8 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 } => Route::AxisH,
                 Family::Axis { vertical: true, .. } => Route::AxisV,
                 Family::SidedAxis => Route::Hang,
+                Family::OneSidedAxis { .. } => Route::AxisH,
+                Family::Table => Route::Side,
                 Family::FishHead => Route::Bone,
                 Family::Bone => Route::Rib,
             };
@@ -972,12 +1127,166 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 vertical: false, ..
             }
             | Family::SidedAxis
+            | Family::OneSidedAxis { .. }
             | Family::FishHead => Some(turned(Side::Right, flipped[index], false)),
             _ => None,
         };
 
+        if let Some((ax, ay)) = table_anchor[index] {
+            anchor[index] = (ax, ay);
+        }
         node.rect.x = anchor[index].0 - node.rect.w / 2.0;
         node.rect.y = anchor[index].1 - node.rect.h / 2.0;
+    }
+
+    // 概要与标注的后处理（docs/format/06 §3.3、§3.4）：
+    // 位置依赖普通主题的排布结果，所以在第三遍后统一改写。
+    // 附属主题的子树随它一起平移。
+    let mut aux_links: Vec<(usize, Connector, crate::Color, f32)> = Vec::new();
+    for index in 0..n {
+        let Some(kind) = tree.nodes[index].aux.clone() else {
+            continue;
+        };
+        let Some(parent) = tree.nodes[index].parent else {
+            continue;
+        };
+        let (dx, dy, connector) = match kind.as_str() {
+            "summary" => {
+                // 范围 = summaries 条目里 range "(start,end)" 按父主题子主题序数。
+                let range = doc
+                    .topic(tree.nodes[parent].topic)
+                    .and_then(|t| t.extra.get("summaries"))
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| {
+                        let topic_id = doc.topic(tree.nodes[index].topic)?.id.clone();
+                        arr.iter().find_map(|e| {
+                            (e.get("topicId").and_then(|v| v.as_str()) == Some(&*topic_id))
+                                .then(|| {
+                                    e.get("range").and_then(|v| v.as_str()).map(str::to_string)
+                                })
+                                .flatten()
+                        })
+                    })
+                    .and_then(|range| {
+                        let inner = range.trim_matches(|c| c == '(' || c == ')');
+                        let (a, b) = inner.split_once(',')?;
+                        Some((
+                            a.trim().parse::<usize>().ok()?,
+                            b.trim().parse::<usize>().ok()?,
+                        ))
+                    });
+                let visible = &tree.children[parent];
+                let Some((start, end)) = range else {
+                    continue;
+                };
+                if visible.is_empty() || start >= visible.len() {
+                    continue;
+                }
+                let end = end.min(visible.len() - 1);
+                let (mut top, mut bottom, mut right) = (f32::MAX, f32::MIN, f32::MIN);
+                for &m in &visible[start..=end.max(start).min(visible.len() - 1)] {
+                    let r = tree.nodes[m].rect;
+                    top = top.min(r.y);
+                    bottom = bottom.max(r.bottom());
+                    right = right.max(r.right());
+                }
+                // 括号与参考位置（规范坐标向右生长，lw 取概要线宽，最小 1）。
+                let lw = tree.nodes[index].style.line_width.max(1.0);
+                let ref_x = right + 2.5 * lw + 40.0;
+                let ref_y = (top - 2.0 - lw / 2.0 + bottom + 2.0 + lw / 2.0) / 2.0;
+                let rect = tree.nodes[index].rect;
+                // 概要主题分支盒左边 = 参考 x：用节点盒近似（简化，见文件头注释）。
+                let target = (ref_x, ref_y - rect.h / 2.0);
+                // 括线：右缘竖线 + 尖端横线（angle 形状的简化路径）。
+                let brace_x = right + 9.0 + lw / 2.0;
+                let tip_x = brace_x + lw + 22.0 + lw;
+                let connector = Connector::Polyline {
+                    points: vec![
+                        (brace_x, top - 2.0 - lw / 2.0),
+                        (brace_x, bottom + 2.0 + lw / 2.0),
+                        (tip_x, ref_y),
+                    ],
+                    rounded: false,
+                };
+                (target.0 - rect.x, target.1 - rect.y, Some(connector))
+            }
+            _ => {
+                // 标注：position 是相对父锚点的偏移，缺省放父节点正上方、
+                // 水平居中、间隔 5；与父节点及可见后代的外盒碰撞时推开 5。
+                let parent_rect = tree.nodes[parent].rect;
+                let rect = tree.nodes[index].rect;
+                let explicit = doc
+                    .topic(tree.nodes[index].topic)
+                    .and_then(crate::tidy::floating_position);
+                let (tx, mut ty) = match explicit {
+                    Some((px, py)) => (
+                        parent_rect.x + parent_rect.w / 2.0 + px - rect.w / 2.0,
+                        parent_rect.y + parent_rect.h / 2.0 + py - rect.h / 2.0,
+                    ),
+                    None => (
+                        parent_rect.x + (parent_rect.w - rect.w) / 2.0,
+                        parent_rect.y - rect.h - 5.0,
+                    ),
+                };
+                // 防重叠：对所有已排好的普通主题外盒（不含标注自己与其子树）。
+                let mut guard = 0;
+                'outer: loop {
+                    guard += 1;
+                    if guard > 64 {
+                        break;
+                    }
+                    let me = Rect {
+                        x: tx,
+                        y: ty,
+                        w: rect.w,
+                        h: rect.h,
+                    };
+                    for (j, other) in tree.nodes.iter().enumerate() {
+                        if j == index || other.aux.is_some() {
+                            continue;
+                        }
+                        // 标注自己的后代不是障碍（它们随标注移动）。
+                        if tree.nodes[j].parent == Some(index) {
+                            continue;
+                        }
+                        if me.intersects(&other.rect) {
+                            let above = ty + rect.h / 2.0 < parent_rect.y + parent_rect.h / 2.0;
+                            if above || explicit.is_none() {
+                                ty = other.rect.y - rect.h - 5.0;
+                            } else {
+                                ty = other.rect.bottom() + 5.0;
+                            }
+                            continue 'outer;
+                        }
+                    }
+                    break;
+                }
+                // 引线：标注底部中心到父节点顶部中心。
+                let connector = Connector::Polyline {
+                    points: vec![
+                        (tx + rect.w / 2.0, ty + rect.h),
+                        (parent_rect.x + parent_rect.w / 2.0, parent_rect.y),
+                    ],
+                    rounded: false,
+                };
+                (tx - rect.x, ty - rect.y, Some(connector))
+            }
+        };
+        if dx.abs() > 0.001 || dy.abs() > 0.001 {
+            // 平移附属主题与其全部后代（显式栈）。
+            let mut stack = vec![index];
+            while let Some(m) = stack.pop() {
+                tree.nodes[m].rect.x += dx;
+                tree.nodes[m].rect.y += dy;
+                for &c in &tree.children[m] {
+                    stack.push(c);
+                }
+            }
+        }
+        if let Some(shape) = connector {
+            let style = &tree.nodes[index].style;
+            aux_links.push((index, shape, style.line_color, style.line_width.max(1.0)));
+        }
     }
 
     let mut links = Vec::with_capacity(n.saturating_sub(1));
@@ -985,6 +1294,14 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         let Some(parent) = tree.nodes[index].parent else {
             continue;
         };
+        // 表格内部（两端都由求解器定位）不画连线；格内主题的子树连线保留。
+        if is_table_member[index] && is_table_member[parent] {
+            continue;
+        }
+        // 附属主题的引导线/括线由后处理单独生成。
+        if tree.nodes[index].aux.is_some() {
+            continue;
+        }
         let aligned = matches!(family[parent], Family::Tree { aligned: true, .. });
         let siblings = &tree.children[parent];
         let shape = link_shape(
@@ -1032,10 +1349,20 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         });
     }
 
+    for (node, shape, color, width) in aux_links {
+        links.push(Link {
+            node,
+            color,
+            width,
+            shape,
+        });
+    }
+
     Arranged {
         structure,
         unsupported,
         links,
+        table_cells,
     }
 }
 

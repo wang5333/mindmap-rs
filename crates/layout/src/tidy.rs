@@ -98,6 +98,11 @@ pub(crate) fn measure(
     let tasks_in_topic = sheet_tasks_display != "none" && sheet_tasks_display != "icon";
     let highlight_filter = highlight_filter_owned.as_str();
     let highlight_ids: Vec<&str> = highlight_ids_owned.iter().map(String::as_str).collect();
+    // 编号计数：父节点下标 → pattern → 计数器（docs/format/05 §12）。
+    let mut counters: Vec<std::collections::HashMap<String, u64>> = Vec::new();
+    // 父节点的编号全文本（含 tiered 前缀），供子主题 tiered 拼接。
+    let mut full_texts: Vec<Option<String>> = Vec::new();
+
     let mut stack: Vec<(TopicKey, Option<usize>, usize)> = vec![(root, None, 0)];
     while let Some((key, parent, depth)) = stack.pop() {
         let Some(topic) = doc.topic(key) else {
@@ -108,12 +113,100 @@ pub(crate) fn measure(
         };
         let font_size = style.font_size;
         let (pad_x, pad_y) = crate::padding(&style, styles.builtin_theme, metrics);
-        let text = measurer.measure(topic.title_str(), font_size);
+        // customWidth 是整个节点盒的宽（06 §1.6），上限 3000。
+        // 换算内容宽的精确形状修正（circle 的 √2、ellipse 数值搜索）未实现，
+        // 按 rect/roundedRect 的近似：内容宽 = customWidth − 2·pad_x。
+        let custom_width = topic
+            .extra
+            .get("customWidth")
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| (v as f32).min(3000.0));
+        // 富文本：attributedTitle 段数组，逐段量字（fontSize 段级覆盖有效；
+        // 粗体的宽度修正不在 TextMeasurer 能力内，见 PlacedSpan 说明）。
+        let spans_in: Vec<(String, f32, Option<String>, Option<String>)> = topic
+            .extra
+            .get("attributedTitle")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|span| {
+                        let text = span.get("text")?.as_str()?.to_string();
+                        if text.is_empty() {
+                            return None;
+                        }
+                        let size = ["fo:font-size", "fo:fontSize"]
+                            .iter()
+                            .find_map(|k| span.get(*k))
+                            .and_then(|v| v.as_f64())
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .map(|v| v as f32)
+                            .unwrap_or(font_size);
+                        let weight = ["fo:font-weight", "fo:fontWeight"]
+                            .iter()
+                            .find_map(|k| span.get(*k))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                        let color = span
+                            .get("fo:color")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string);
+                        Some((text, size, weight, color))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let text = if spans_in.is_empty() {
+            match custom_width {
+                Some(cw) => {
+                    // 内容宽减去前缀宽是标题最大宽（06 §1.6）。前缀在 content() 里
+                    // 才知道，这里先用内容宽上限折行（近似，多折一行的情况见简化说明）。
+                    let max_w = (cw - pad_x * 2.0).max(10.0);
+                    wrap_text(topic.title_str(), font_size, max_w, measurer)
+                }
+                None => measurer.measure(topic.title_str(), font_size),
+            }
+        } else {
+            // 富文本单行排开（多段折行未实现，见简化说明）：
+            // 逐段量字求和，高度取各段最大值。
+            let mut w = 0.0f32;
+            let mut h = 0.0f32;
+            for (t, size, _, _) in &spans_in {
+                let m = measurer.measure(t, *size);
+                w += m.w;
+                h = h.max(m.h);
+            }
+            crate::Size { w, h }
+        };
+        // 编号：父主题的 attached 子主题按 pattern 分开计数（05 §12）。
+        // 节点只有 parent 存在时才可能是 attached 子主题（自由分支 parent 为 None）。
+        let numbering_text = parent.and_then(|p| {
+            let spec = crate::numbering::spec_of(doc, key)?;
+            let counter = counters[p].entry(spec.pattern.clone()).or_insert(0);
+            if let Some(fixed) = spec.fixed_index {
+                *counter = fixed;
+            }
+            let own = crate::numbering::format(&spec.pattern, *counter);
+            *counter += 1;
+            if spec.tiered {
+                let prefix = full_texts.get(p).cloned().flatten().unwrap_or_default();
+                Some(format!("{prefix}{own}"))
+            } else {
+                Some(own)
+            }
+        });
+        let numbering_size = numbering_text
+            .as_ref()
+            .map(|t| measurer.measure(t, font_size));
+        let numbering_input = numbering_text.as_deref().zip(numbering_size);
         // 外形有斜边或弧线时盒子要更大，文字居中，内边距按最终的盒子重算。
-        let content = content(topic, text, font_size);
+        let content = content(topic, text, font_size, numbering_input);
+        // customWidth 是硬限制：内容折行后不足时也把盒子撑到 customWidth
+        //（06 §1.6「设了 customWidth 的盒子恰好等于 customWidth，除非内容更宽」）。
+        let width_floor = custom_width.unwrap_or(metrics.min_width);
         let (w, h) = crate::draw::grow(
             style.shape,
-            (content.size.w + pad_x * 2.0).max(metrics.min_width),
+            (content.size.w + pad_x * 2.0).max(width_floor),
             content.size.h + pad_y * 2.0,
         );
         let (pad_x, pad_y) = ((w - content.size.w) / 2.0, (h - content.size.h) / 2.0);
@@ -140,6 +233,14 @@ pub(crate) fn measure(
         let task_h = task_info.as_ref().map_or(0.0, |_| font_size * 0.72 + 8.0);
         let h = h + task_h;
         let index = tree.nodes.len();
+        let aux_kind =
+            matches!(topic.slot(), mm_model::Slot::Aux(k) if k == "summary" || k == "callout")
+                .then(|| match topic.slot() {
+                    mm_model::Slot::Aux(k) => k.clone(),
+                    _ => String::new(),
+                });
+        counters.push(std::collections::HashMap::new());
+        full_texts.push(numbering_text.clone());
         // 自由分支不受中心主题折叠影响。先入栈，让它们在主树之后绘制和命中。
         let mut hidden = if topic.folded {
             topic
@@ -150,13 +251,70 @@ pub(crate) fn measure(
         } else {
             0
         };
+        // 自由主题按画布 arrangeableLayerOrder 排序入栈（02 §1：数组末尾最上层，
+        // 后入后出所以倒序排，出栈时最上层最后排版、最后绘制）。
+        if key == root {
+            let layer_order: Vec<String> = doc
+                .sheet_of(key)
+                .and_then(|page| doc.sheets().get(page))
+                .and_then(|sheet| sheet.extra.get("arrangeableLayerOrder"))
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !layer_order.is_empty() {
+                // 本轮循环统一处理 detached：排序后逐个入栈，跳过下面的通用分支。
+                for group in topic.aux().iter().rev() {
+                    if group.kind != "detached" {
+                        continue;
+                    }
+                    let mut items: Vec<(mm_model::TopicKey, usize)> = group
+                        .items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &k)| (k, i))
+                        .collect();
+                    let rank = |k: mm_model::TopicKey, fallback: usize| {
+                        doc.topic(k)
+                            .and_then(|t| layer_order.iter().position(|id| *id == t.id))
+                            .map(|p| p + group.items.len())
+                            .unwrap_or(fallback)
+                    };
+                    items.sort_by_key(|&(k, i)| rank(k, i));
+                    for &(child_key, _) in items.iter().rev() {
+                        if doc.topic(child_key).and_then(floating_position).is_some() {
+                            stack.push((child_key, None, 0));
+                        } else {
+                            tree.skipped_aux += doc.walk(child_key).count();
+                        }
+                    }
+                }
+            }
+        }
+        let layered = key == root
+            && doc
+                .sheet_of(key)
+                .and_then(|page| doc.sheets().get(page))
+                .and_then(|sheet| sheet.extra.get("arrangeableLayerOrder"))
+                .is_some();
         for group in topic.aux().iter().rev() {
             for child_key in group.items.iter().rev() {
+                if layered && key == root && group.kind == "detached" {
+                    // 已在上面按层序处理。
+                    continue;
+                }
                 if key == root
                     && group.kind == "detached"
                     && doc.topic(*child_key).and_then(floating_position).is_some()
                 {
                     stack.push((*child_key, None, 0));
+                } else if matches!(group.kind.as_str(), "summary" | "callout") && !topic.folded {
+                    // 概要与标注参与排版：位置由 engine 的后处理按规则计算
+                    //（docs/format/06 §3.3、§3.4），不占父主题的普通子主题位次。
+                    stack.push((*child_key, Some(index), depth + 1));
                 } else {
                     let subtree_count = doc.walk(*child_key).count();
                     if topic.folded {
@@ -269,6 +427,38 @@ pub(crate) fn measure(
                 src,
                 rect: shift(rect),
             }),
+            numbering: content
+                .numbering
+                .map(|(text, rect)| crate::PlacedNumbering {
+                    text,
+                    rect: shift(rect),
+                }),
+            aux: aux_kind,
+            spans: if spans_in.is_empty() {
+                None
+            } else {
+                // 段在标题行内依次排开。x 相对盒子左上角（与 text 同一基准）。
+                let base = shift(content.text);
+                let mut cursor = base.x;
+                let mut out = Vec::with_capacity(spans_in.len());
+                for (t, size, weight, color) in spans_in {
+                    let m = measurer.measure(&t, size);
+                    out.push(crate::PlacedSpan {
+                        text: t,
+                        rect: Rect {
+                            x: cursor,
+                            y: base.y,
+                            w: m.w,
+                            h: m.h,
+                        },
+                        weight,
+                        color,
+                        font_size: size,
+                    });
+                    cursor += m.w;
+                }
+                Some(out)
+            },
         });
         tree.children.push(Vec::new());
         if let Some(parent) = parent {
@@ -284,12 +474,48 @@ pub(crate) fn measure(
     tree
 }
 
+/// 用二分法做贪心折行：每行放入尽可能多的字符使宽度不超过 max_w。
+/// 这是排版近似（真实换行按词边界并依赖字体回退），docs/format/06 §2.1
+/// 只说用 foreignObject 测量，没给算法细节。
+fn wrap_text(title: &str, font_size: f32, max_w: f32, measurer: &dyn TextMeasurer) -> crate::Size {
+    let chars: Vec<char> = title.chars().collect();
+    if chars.is_empty() {
+        return measurer.measure(title, font_size);
+    }
+    let line_h = measurer.measure("行", font_size).h;
+    let mut widest = 0.0f32;
+    let mut lines = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        // 二分找这一行能放下的最多字符数。
+        let (mut lo, mut hi) = (1usize, chars.len() - i);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let probe: String = chars[i..i + mid].iter().collect();
+            if measurer.measure(&probe, font_size).w <= max_w {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let line: String = chars[i..i + lo].iter().collect();
+        widest = widest.max(measurer.measure(&line, font_size).w);
+        lines += 1;
+        i += lo;
+    }
+    crate::Size {
+        w: widest,
+        h: line_h * lines.max(1) as f32,
+    }
+}
+
 /// 主题盒子里的内容怎么摆。坐标相对内容区的左上角。
 struct Content {
     size: crate::Size,
     text: Rect,
     markers: Vec<(String, f32, f32, f32)>,
     image: Option<(String, Rect)>,
+    numbering: Option<(String, Rect)>,
 }
 
 /// 横向相邻两项之间的间隔。
@@ -302,8 +528,14 @@ const IMAGE_FALLBACK: f32 = 120.0;
 const IMAGE_MAX: f32 = 4000.0;
 
 /// 标记在标题左边排成一排，互相叠住半个；图片按 `align` 放在标题的上下左右。
-/// 规则来自 docs/format/06 §1.1，未经原版样本核对。
-fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Content {
+/// 编号在最前（docs/format/06 §1.1：前缀 = 横排[编号(右10), 勾选, 标记组(右10), 优先级]），
+/// 宽上限 300、不换行。规则未经原版样本核对。
+fn content(
+    topic: &mm_model::Topic,
+    text: crate::Size,
+    font_size: f32,
+    numbering: Option<(&str, crate::Size)>,
+) -> Content {
     let ids: Vec<String> = topic
         .extra
         .get("markers")
@@ -315,10 +547,15 @@ fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Conten
         .collect();
     let cell = font_size * 4.0 / 3.0;
     let step = cell - font_size / 2.0;
-    let prefix = match ids.len() {
+    let markers_w = match ids.len() {
         0 => 0.0,
         n => cell + step * (n - 1) as f32 + GAP_X,
     };
+    // 编号在标记之前，宽上限 300（06 §1.1）。
+    let numbering_w = numbering
+        .map(|(_, size)| size.w.min(300.0) + GAP_X)
+        .unwrap_or(0.0);
+    let prefix = numbering_w + markers_w;
 
     let picture = topic.extra.get("image").and_then(|image| {
         let src = image.get("src")?.as_str()?.to_string();
@@ -399,6 +636,18 @@ fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Conten
     });
     let bottom =
         (group.1 + lift).max(title_center + lift + if prefix > 0.0 { cell / 2.0 } else { 0.0 });
+    let numbering_at = numbering.map(|(text, size)| {
+        let w = size.w.min(300.0);
+        (
+            text.to_string(),
+            Rect {
+                x: 0.0,
+                y: title_center + lift - size.h / 2.0,
+                w,
+                h: size.h,
+            },
+        )
+    });
     Content {
         size: crate::Size {
             w: prefix + group.0,
@@ -412,6 +661,7 @@ fn content(topic: &mm_model::Topic, text: crate::Size, font_size: f32) -> Conten
         },
         markers,
         image,
+        numbering: numbering_at,
     }
 }
 

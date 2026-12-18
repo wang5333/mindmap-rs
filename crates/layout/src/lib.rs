@@ -9,6 +9,10 @@ mod draw;
 mod engine;
 pub use engine::map_cuts;
 mod marker;
+mod numbering;
+mod table;
+pub(crate) use engine::spacing;
+pub use table::{CellKind, TableCell};
 mod tidy;
 
 pub use draw::{Connector, Outline, Seg, outline};
@@ -148,6 +152,10 @@ pub enum Structure {
     /// 水平时间轴，子主题挂在轴上主题的上下。
     TimelineHorizontal,
     TimelineHorizontalRtl,
+    /// 水平时间轴，子主题统一挂在轴线上方（离轴向上）。
+    TimelineHorizontalUp,
+    /// 水平时间轴，子主题统一挂在轴线下方（离轴向下）。
+    TimelineHorizontalDown,
     /// 竖直时间轴，轴线穿过各个主题。
     TimelineThrough,
     TimelineThroughUp,
@@ -159,11 +167,27 @@ pub enum Structure {
     TimelineSidedRtl,
     FishboneLeftHeaded,
     FishboneRightHeaded,
+    /// 矩阵（按行），根是标题，子主题是主表头，孙主题按标签组合进列。
+    Matrix,
+    /// 矩阵（按列），行列与 Matrix 互换。
+    MatrixColumn,
+    /// 树型表格，标题在左。
+    TreeTable,
+    /// 树型表格，标题置顶。
+    TreeTableTop,
+    /// 树型表格，标题在右。
+    TreeTableRight,
+    /// 树型表格，标题在底。
+    TreeTableBottom,
+    /// 网格（标准）。
+    Grid,
+    /// 网格（头脑风暴，便签式）。
+    GridBrainstorming,
 }
 
 impl Structure {
     /// 已经实现的全部结构。
-    pub const ALL: [Structure; 28] = [
+    pub const ALL: [Structure; 38] = [
         Structure::MindMap,
         Structure::MindMapUnbalanced,
         Structure::LogicRight,
@@ -184,6 +208,8 @@ impl Structure {
         Structure::TimelineVerticalUp,
         Structure::TimelineHorizontal,
         Structure::TimelineHorizontalRtl,
+        Structure::TimelineHorizontalUp,
+        Structure::TimelineHorizontalDown,
         Structure::TimelineThrough,
         Structure::TimelineThroughUp,
         Structure::TimelineSymmetric,
@@ -192,6 +218,14 @@ impl Structure {
         Structure::TimelineSidedRtl,
         Structure::FishboneLeftHeaded,
         Structure::FishboneRightHeaded,
+        Structure::Matrix,
+        Structure::MatrixColumn,
+        Structure::TreeTable,
+        Structure::TreeTableTop,
+        Structure::TreeTableRight,
+        Structure::TreeTableBottom,
+        Structure::Grid,
+        Structure::GridBrainstorming,
     ];
 
     /// 功能清单里的名称，对应清单项 `structure.<名称>`。
@@ -217,6 +251,8 @@ impl Structure {
             Structure::TimelineVerticalUp => "timeline.vertical.up",
             Structure::TimelineHorizontal => "timeline.horizontal",
             Structure::TimelineHorizontalRtl => "timeline.horizontal.rtl",
+            Structure::TimelineHorizontalUp => "timeline.horizontal.up",
+            Structure::TimelineHorizontalDown => "timeline.horizontal.down",
             Structure::TimelineThrough => "timeline.through",
             Structure::TimelineThroughUp => "timeline.through.up",
             Structure::TimelineSymmetric => "timeline.symmetric",
@@ -225,6 +261,14 @@ impl Structure {
             Structure::TimelineSidedRtl => "timeline.sided.rtl",
             Structure::FishboneLeftHeaded => "fishbone.leftHeaded",
             Structure::FishboneRightHeaded => "fishbone.rightHeaded",
+            Structure::Matrix => "matrix",
+            Structure::MatrixColumn => "matrix.column",
+            Structure::TreeTable => "treeTable",
+            Structure::TreeTableTop => "treeTable.top",
+            Structure::TreeTableRight => "treeTable.right",
+            Structure::TreeTableBottom => "treeTable.bottom",
+            Structure::Grid => "grid",
+            Structure::GridBrainstorming => "grid.brainstorming",
         }
     }
 }
@@ -275,12 +319,40 @@ pub struct Placed {
     /// 标记，按文件里的顺序。排在前面的画在上层。
     pub markers: Vec<PlacedMarker>,
     pub image: Option<PlacedImage>,
-    /// 「块」模式显示的笔记卡片（主题盒子下方），没有或不显示时为 `None`。
+    /// 编号文本和它在盒子里的位置（相对主题盒子左上角）。没有编号时为 `None`。
+    pub numbering: Option<PlacedNumbering>,
+    /// 附属主题类别（"summary" / "callout"）。普通主题为 `None`。
+    /// 附属主题不占父主题的普通子主题位次，位置由概要/标注规则计算。
+    pub aux: Option<String>,
+    /// 富文本标题的段（attributedTitle），位置相对主题盒子左上角。
+    /// 纯文本主题为 `None`。粗体的宽度修正在 TextMeasurer 能力之外，
+    /// 量字按普通字重（如实简化，见 tidy.rs）。
+    pub spans: Option<Vec<PlacedSpan>>,    /// 「块」模式显示的笔记卡片（主题盒子下方），没有或不显示时为 `None`。
     pub note: Option<PlacedNote>,
     /// 主题内显示的任务信息行，未开启或无任务时为 `None`。
     pub task: Option<PlacedTask>,
     /// 本主题被 task.highlight 命令列入突出集合（渲染端画高亮底色）。
     pub highlighted: bool,
+
+}
+
+/// 富文本标题的一段。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedSpan {
+    pub text: String,
+    pub rect: Rect,
+    pub weight: Option<String>,
+    pub color: Option<String>,
+    pub font_size: f32,
+}
+
+/// 主题的编号。位置相对主题盒子的左上角，宽上限 300（docs/format/06 §1.1）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedNumbering {
+    /// 编号全文，含 tiered 拼接的父级前缀。
+    pub text: String,
+    pub rect: Rect,
+
 }
 
 /// 主题上的一个标记。位置相对主题盒子的左上角。
@@ -354,6 +426,8 @@ pub struct SheetLayout {
     pub builtin_theme: bool,
     /// 未排版的附属主题及其后代数量，包括缺少有效坐标的自由分支。
     pub skipped_aux: usize,
+    /// 表格族（矩阵/树型表格/网格）的格线几何；其他结构为空。
+    pub table_cells: Vec<TableCell>,
 }
 
 /// 排布一张画布。画布序号无效时返回 `None`。
@@ -397,6 +471,7 @@ pub fn layout_branch(
         background: styles.background,
         builtin_theme: styles.builtin_theme,
         skipped_aux: tree.skipped_aux,
+        table_cells: arranged.table_cells,
     })
 }
 
