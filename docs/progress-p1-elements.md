@@ -45,3 +45,64 @@
 - 修复过程中发现并遵守：共享 `sheet_fields` 既有测试对「显式 icon」的幂等预期**未改预期**，而是修正实现去满足它。
 
 ---
+
+## 第二批（commit 见 git log）：#230 insert.task、#228 todo.cancel、#236 task.assignee、#237 task.dependency
+
+### #230 insert.task 插入任务（完整任务面板）
+- **改前问题**：只写 status/progress 两个字段（审计原文「只有状态与进度两个字段」「真实任务数据」）。
+- **改后实现**（`commands/task.rs`）：start/due/duration 三缺互补推算（缺省时长 1 天）；priority 0–9、progress 百分比、creator、assignees（字符串或对象 `{name, role?, status?}`）完整面板参数；`start > due` 拒绝且原子回滚不留半次写入；`panel: true` 时返回子任务汇总进度 rollupProgress（直接子任务进度平均，docs §13.1「推断」如实标注）；日期互补算后的结果再校验一致性。
+- **验证证据**：`p1_insert_task_full_panel_fields_and_rollup`（字段逐一断言、非法组合拒绝、rollup=0.75 精确匹配、撤销重做还原）；`p1_task_panel_roundtrips_through_xmind_package`（file.saveAs → Session::open 重开，status/start/due/duration/priority/progress/creator/assignees 八字段逐一往返）。
+
+### #228 todo.cancel 取消待办（独立第三态）
+- **改前问题**：cancel 只写字段不改进度与渲染（审计「贯穿进度计算与渲染」）。
+- **改后实现**：highlight 筛选与布局高亮都把 cancelled 排除在 done/todo 之外（双过滤器不命中）；`mm-task-cancelled` 灰底白叉自定义标记画法；SVG 任务行 cancelled 时画删除线 `text-decoration="line-through"`；uncheck 从 cancelled 恢复 todo（progress 归零）。
+- **验证证据**：`p1_todo_cancel_is_independent_third_state`（done 集合只含完成项、todo 不含取消项、all 三者全含；布局 task.status == cancelled；SVG 删除线断言；uncheck/undo 状态机还原）。
+- **受限如实标注**：`status` 取值 "cancelled" 未经原版样本确认（corpus 无任务状态样本，docs §13.1「unconfirmed」），运行时照常记录。
+
+### #236 task.assignee 负责人（协作状态记录）
+- **改前问题**：只有字符串数组（审计「负责人的完整数据模型」「协作状态」）。
+- **改后实现**：字符串与对象 `{name, role?, status?}` 形态共存；`status` 枚举校验（invited/accepted/declined/completed，本软件定义未经原版确认，如实标注）；`add` 搭配 `role`/`status` 创建对象条目；`setStatus`+`name` 邀请状态流转；非法状态拒绝；撤销还原。
+- **验证证据**：`p1_task_assignee_object_form_with_invitation_status`（对象写入、状态流转、非法拒绝、undo 还原）；既有测试 `task_assignee_set_add_remove_and_undo` 无修改通过（字符串路径兼容）。
+
+### #237 task.dependency 依赖关系
+- **改前问题**：只在数组里追加记录（审计「真正建模」「循环检测」「排期变化」）。
+- **改后实现**（`commands/task.rs` + 新模块 `commands/task_calc.rs`）：
+  - **循环检测**：显式栈迭代遍历依赖图（无递归），直接环与跨分支环都拒绝，拒绝时原子回滚；自环沿用既有拒绝；
+  - **双向索引**：返回值带 `predecessors`（本任务依赖谁）与 `successors`（谁依赖本任务）；
+  - **排期联动**：Kahn 拓扑排序（迭代），FS 后续开始≥前置截止+1ms、SS≥前置开始、FF/SF 约束截止时间；重排保持时长不变；`task.dates` 改动同样触发联动，且整个联动在同一事务内——一步撤销全部还原；存量环数据跳过排期不报错（检测前写入的历史数据）。
+- **验证证据**：`p1_task_dependency_cycle_detected_and_rejected_iteratively`（6 环链显式栈拒绝、错误信息含「循环」、原子性、跨分支环、双向索引断言）；`p1_task_dependency_fs_reschedules_successor_dates`（建链即重排、前置后移后续跟着移、撤销 task.dates 时后续日期一并还原）；`p1_task_dependency_ss_ff_sf_reschedule_rules`（SS/FF/SF 三种约束逐一断言）。
+
+### 批次验证
+- `cargo test -p mm-session --test it --locked`：**531/531** 通过；clippy 0 错误。
+
+---
+
+## 第三批（commit 见 git log）：#238/#239/#240/#241
+
+### #238 task.displayInTopic 显示任务信息
+- **改前问题**：只写自定义扩展字段（审计「真实的任务信息绘制」）。
+- **改后实现**（新模块 `commands/task_ext.rs`）：写原版画布字段 `topicTasksDisplay`（关闭=none）并同步自定义扩展（兼容读）；布局层为带任务主题输出任务信息行（日期→进度→负责人→创建者）含真实几何，SVG 导出 `class="task-row"`。
+- **验证证据**：`p1_task_display_in_topic_drives_layout_rows`（任务行含 01-05 日期、40% 进度、执行人名，几何非零；关闭后消失且原版字段为 none；撤销恢复）。
+
+### #239 task.globalSettings 全局任务设置
+- **改前问题**：写字段无实际效应（审计「全局设置真实的排期影响」）。
+- **改后实现**：`skipNonWorkingDays` 写原版 `nonWorkingDaysSkipping: "skip"` 并真实进入排期引擎（task_calc::Calendar）；`hideCreator` 写原版 `topicTasksCreatorVisibility: "hidden"` 且布局任务行隐藏创建者；`calendar` 日历名记录。
+- **验证证据**：`p1_task_global_settings_hide_creator_in_layout`（任务行创建者出现/消失与字段断言）；`p1_task_skip_non_working_days_reschedules_over_weekend`（周五截止后，周六/周日被跳过、后续顺推到周一 day 11；关闭跳过后新对任务紧贴周六开工 fri_end+1）。
+
+### #240 task.workingDays 工作日历
+- **改前问题**：数据结构但未接入排期（审计「真实排期计算」「规则验证」「ics」）。
+- **改后实现**：
+  - 周工作日 0–6 输入（0=周日转 ISO 7，兼容旧测试 `[7]` 拒绝语义）统一存 ISO 1–7；例外规则 `{date, working, repeat, interval?, rangeStart?, rangeEnd?}`，daily/weekly/monthly/yearly 重复真实参与 `is_working_day`（间隔、月度同日/同星期序、年度、生效区间全实现于 task_calc）；
+  - **ICS 导入子集**：VEVENT 的 DTSTART;VALUE=DATE 与 RRULE FREQ/INTERVAL，折叠行处理，1MiB/2000 事件上限，非 ICS 文件与空文件明确拒绝；重复事件去重追加；
+  - **ICS 导出**：非工作日例外写成合法 VCALENDAR（VERSION/PRODID/UID/DTSTART/SUMMARY/RRULE），写后真实读回验证；
+  - 排期引擎实际效果：开启跳过时 start/due 落点自动对齐工作日、时长按工作日计。
+- **验证证据**：`p1_task_working_days_exception_rules_affect_scheduling`（yearly 例外：1970-01-08 周四年度假期被跳过，后续顺推到周五）；`p1_task_working_days_import_export_ics`（导入 2 条、例外含 2026-05-01、导出读回含日期与 SUMMARY、损坏文件拒绝）；既有测试 `task_working_days_and_exceptions_validation` 无修改通过（0–6 编号、[7] 拒绝、hourly 拒绝语义全部保留）。
+
+### #241 task.highlight 任务突出
+- **改前问题**：只返回集合不渲染（审计「样式标记显示在导出里」）。
+- **改后实现**：命令改为 `Effect::Edit`——匹配集合写入画布扩展 `org.xmind.ui.task.highlight`（`{filter, topics[]}`，随 .xmind 文件往返）；布局层据此输出 `highlighted`，导出层画 `class="task-highlight"` 琥珀色光圈（形状之下、不遮文字）；`clear` 参数清除标记；取消态第三态不命中 done/todo。
+- **验证证据**：`p1_task_highlight_writes_marker_and_exports`（扩展写入、SVG 含 task-highlight、done/todo 切换集合变化、撤销还原上一集合）；既有测试 `task_highlight_filters_done_todo_and_all` 无修改通过。
+
+### 批次验证
+- `cargo test -p mm-session --test it --locked`：**537/537** 全部通过（含全部既有测试无回归）；
+- `cargo clippy -p mm-session -p mm-layout -p mm-export --all-targets --locked -- -D warnings`：0 错误。
