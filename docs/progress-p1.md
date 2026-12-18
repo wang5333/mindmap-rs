@@ -182,3 +182,15 @@
 ## 批次 W3 补充 · 任务画布字段包往返补证
 
 `p1_task_sheet_settings_roundtrip_through_xmind_package`：nonWorkingDaysSkipping/topicTasksCreatorVisibility 原版字段与日历/高亮扩展真实写包重开逐一断言；全工作区 880/880 测试全绿。
+
+---
+
+## 批次 W5 · 剪贴板/编辑/导入/文件/设置（22 项 P1）
+
+#123/#350/#351/#352 跨文档资源字节真实迁移进目标包并整树重写引用、关系线/专区/层序/外框/概要一步重映射新 ID 与 pinned 保护重建；#137 keepTextOnly 复杂对象安全清除（附件解除引用/公式成对/未知键拒绝原子回滚）；#143-#146 编辑工具接开放 AI provider 与系统语义诚实标注；#39 逐格式真实解包（FreeMind arrowlink/MindManager zip/plist/树形 JSON 自研解析器，未识别结构明确报错不拍扁）；#45/#49/#43/#44/#46 导入缺口补齐（xtheme 解包资源迁移/粘贴图像打包/嵌套 assets/深度栈建树/引用全量重写）；#37 真实 spawn 系统打开管线；#22/#36 持久化与字段核对；#532 快捷键规范化冲突检测与持久化。mm-session 550/550。桌面 hook 新增独立文件 drag_shortcut_hooks.rs（439 行），GUI 事件绑定接线留待收尾（如实标注）。
+
+## 整合修复记录（主代理）
+- SVG 导出命令统一：`file.export.svg` 吸收 `export.image.content` 范围/allSheets 多文件命名/branch 能力，冗余 `export.svg` 注册移除（清单项经 VIA 已映射）。
+- 标注/概要排版单一事实源：export 附加物层对 layout 已排布的概要/标注跳过重复计算（消除 SVG 双画），layout 引擎碰撞障碍补已定位 aux 节点（同父多标注真实竖直错开）。
+- 全仓恢复零 `#[allow]`：7 处 too_many_arguments 豁免装箱重构消除；share_ext 死代码（print_gantt/print_watermark 旧实现）删除。
+- 桌面过时测试预期修订（单独提交）：关系线已真实绘制后导出不再提示未绘制。
