@@ -37,3 +37,36 @@ fn test_pitch_windowed_desktop() {
     h.run();
     assert!(h.state().session().view().pitch.is_none());
 }
+
+#[test]
+fn test_pitch_desktop_navigation() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+
+    // 触发演说动作并执行
+    h.state_mut().perform(Action::PitchPresent);
+    h.run();
+
+    // 初始先序根/A/A1/B，下标 0
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 0);
+
+    // ArrowRight 前进到 1
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 1);
+
+    // Space 前进到 2
+    press(&mut h, Key::Space);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 2);
+
+    // ArrowDown 前进到 3
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 3);
+
+    // 末页（3）再按 ArrowRight，停住不动
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 3);
+
+    // 带 SHIFT 的 ArrowRight 不匹配普通导航，index 不变
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 3);
+}

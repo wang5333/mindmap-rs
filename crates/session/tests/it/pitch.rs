@@ -91,3 +91,42 @@ fn test_pitch_present_windowed() {
     assert!(run(&mut s, "pitch.present", json!({})).is_err());
     assert!(!s.view().pitch.as_ref().unwrap().full_screen);
 }
+
+#[test]
+fn test_pitch_session_navigation() {
+    let mut s = launch_plan();
+
+    // 未开始演说时执行 pitch.next 应报错
+    assert!(run(&mut s, "pitch.next", json!({})).is_err());
+
+    // 启动演说，返回 index=0, title, total
+    let result = ok(&mut s, "pitch.present", json!({}));
+    assert_eq!(result["index"], json!(0));
+    assert!(result["title"].is_string());
+    assert_eq!(result["total"], json!(8));
+
+    // 先序顺序：0发布会 1内容 2讲稿 3第二版 4演示 5场地 6投影 7确认
+    let expected_titles = [
+        "发布会",
+        "内容",
+        "讲稿",
+        "第二版",
+        "演示",
+        "场地",
+        "投影",
+        "确认",
+    ];
+
+    // 逐页前进并断言标题
+    assert_eq!(result["title"], expected_titles[0]);
+    for (i, title) in expected_titles.iter().enumerate().skip(1) {
+        let r = ok(&mut s, "pitch.next", json!({}));
+        assert_eq!(r["index"], json!(i));
+        assert_eq!(r["title"], json!(title));
+    }
+
+    // 末页再按，index 停在 7 不动
+    let r = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(r["index"], json!(7));
+    assert_eq!(r["title"], json!("确认"));
+}

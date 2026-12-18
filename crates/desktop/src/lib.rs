@@ -2113,6 +2113,7 @@ impl App {
             && !self.show_keys
             && self.about.is_none()
             && self.preview_size().is_none()
+            && (!ctx.embed_viewports() || self.session.view().pitch.is_none())
         {
             self.handle_shortcuts(&ctx);
         }
