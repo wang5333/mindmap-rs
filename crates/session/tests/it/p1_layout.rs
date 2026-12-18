@@ -491,3 +491,198 @@ fn p1_335_every_structure_set_variant_actually_lays_out() {
         "org.xmind.ui.no.such"
     );
 }
+
+/// #344：树型表格真实排版：根是标题格，每个子主题一格跨其子树的行数，
+/// 叶子一行一个。标题置顶的根在最上面一整行。
+#[test]
+fn p1_344_treetable_lays_out_cells_in_rows_and_columns() {
+    let mut s = Session::blank_seeded(1107);
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "A");
+    let a1 = add(&mut s, &a, "A1");
+    let _a11 = add(&mut s, &a1, "A11");
+    let _a12 = add(&mut s, &a1, "A12");
+    let b = add(&mut s, &r, "B");
+
+    for variant in ["topTitle", "leftTitle"] {
+        ok(
+            &mut s,
+            "structure.treeTable",
+            json!({ "topic": r, "variant": variant }),
+        );
+        let l = layout(&s);
+        assert_eq!(
+            l.unsupported_structure, None,
+            "treetable {variant} 不应再报告不支持"
+        );
+        let ra = rect_of(&mut s, &l, &r);
+        let ca = rect_of(&mut s, &l, &a);
+        let _ca1 = rect_of(&mut s, &l, &a1);
+        let cb = rect_of(&mut s, &l, &b);
+        if variant == "topTitle" {
+            assert!(
+                ra.bottom() <= ca.y && ra.bottom() <= cb.y,
+                "标题置顶：根应在最上面一整行 {ra:?} vs {ca:?}"
+            );
+        } else {
+            assert!(
+                ra.right() <= ca.x && ra.right() <= cb.x,
+                "标题靠左：根应在最左边一整列 {ra:?} vs {ca:?}"
+            );
+        }
+        // 表格内不能有重叠。
+        for (i, x) in l.nodes.iter().enumerate() {
+            for y in &l.nodes[i + 1..] {
+                assert!(
+                    !x.rect.intersects(&y.rect),
+                    "表格单元不能重叠：{:?} vs {:?}",
+                    x.rect,
+                    y.rect
+                );
+            }
+        }
+    }
+
+    // 兄弟行对齐：B 是叶子在 A 的下方，同一行的格子顶边相同。
+    ok(
+        &mut s,
+        "structure.treeTable",
+        json!({ "topic": r, "variant": "topTitle" }),
+    );
+    let l = layout(&s);
+    assert!(l.table_cells.len() >= 5, "应输出表格单元几何");
+    let title_cell = l.table_cells.iter().find(|c| c.node == Some(0));
+    assert!(title_cell.is_some(), "根应有自己的标题格");
+}
+
+/// #345：矩阵按行排版：标签组合相同的孙主题落进同一格，
+/// 同列等宽、同行等高，主表头在左侧一列。
+#[test]
+fn p1_345_matrix_groups_grandchildren_by_labels() {
+    let mut s = Session::blank_seeded(1108);
+    let r = root(&mut s, 0);
+    let h1 = add(&mut s, &r, "行头一");
+    for (name, labels) in [("甲", vec!["A"]), ("乙", vec!["A"]), ("丙", vec!["B"])] {
+        let g = add(&mut s, &h1, name);
+        for label in labels {
+            ok(
+                &mut s,
+                "insert.label",
+                json!({ "topic": g, "label": label }),
+            );
+        }
+    }
+    let h2 = add(&mut s, &r, "行头二");
+    let _ = add(&mut s, &h2, "丁");
+
+    ok(
+        &mut s,
+        "structure.matrix",
+        json!({ "topic": r, "variant": "row" }),
+    );
+    let l = layout(&s);
+    assert_eq!(l.unsupported_structure, None, "矩阵不应再报告不支持");
+
+    // 同标签的甲、乙在同一列（x 相同），不同标签的丙在另一列。
+    let ga = rect_of(&mut s, &l, "甲");
+    let gb = rect_of(&mut s, &l, "乙");
+    let gc = rect_of(&mut s, &l, "丙");
+    assert!(
+        (ga.x - gb.x).abs() < 0.01,
+        "标签相同的孙主题应在同一列：{ga:?} vs {gb:?}"
+    );
+    assert!(
+        (ga.x - gc.x).abs() > 1.0,
+        "不同标签的孙主题应在不同的列：{ga:?} vs {gc:?}"
+    );
+    // 甲乙同一格竖直堆叠。
+    assert!(ga.bottom() <= gb.y, "同一格的孙主题应竖直堆叠");
+    // 主表头在根标题下方、内容格左侧。
+    let rh = rect_of(&mut s, &l, "行头一");
+    let rootr = rect_of(&mut s, &l, &r);
+    assert!(rh.x <= ga.x, "主表头应在内容格左侧");
+    assert!(rootr.y <= rh.y, "标题在最上面一行");
+
+    // 行列变体：转置，主表头在最上面一行，标签列在最左边。
+    ok(
+        &mut s,
+        "structure.matrix",
+        json!({ "topic": r, "variant": "column" }),
+    );
+    let l2 = layout(&s);
+    assert_eq!(l2.unsupported_structure, None);
+    let rh2 = rect_of(&mut s, &l2, "行头一");
+    let ga2 = rect_of(&mut s, &l2, "甲");
+    let gb2 = rect_of(&mut s, &l2, "乙");
+    assert!(rh2.y <= ga2.y, "按列矩阵主表头在上方一行");
+    assert!(
+        (ga2.y - gb2.y).abs() < 0.01 && (ga2.x - gb2.x).abs() > 0.5,
+        "按列矩阵同标签孙主题横向堆叠在同一行"
+    );
+
+    // 撤销后矩阵设置回滚。
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({ "topic": r }))["structure"],
+        "org.xmind.ui.spreadsheet"
+    );
+}
+
+/// #346：网格按行优先把子主题排进 N 列，同列等宽、同行等高，
+/// 根在跨 N 列的标题格里。
+#[test]
+fn p1_346_grid_places_children_row_major() {
+    let mut s = Session::blank_seeded(1109);
+    let r = root(&mut s, 0);
+    for t in ["格一", "格二", "格三"] {
+        add(&mut s, &r, t);
+    }
+    ok(
+        &mut s,
+        "structure.grid",
+        json!({ "topic": r, "variant": "standard" }),
+    );
+    let l = layout(&s);
+    assert_eq!(l.unsupported_structure, None, "网格不应再报告不支持");
+
+    let g1 = rect_of(&mut s, &l, "格一");
+    let g2 = rect_of(&mut s, &l, "格二");
+    let g3 = rect_of(&mut s, &l, "格三");
+    // 默认 2 列：格一格二在第一行，格三在第二行。
+    assert!(
+        (g1.y - g2.y).abs() < 0.01 && g1.x < g2.x,
+        "格一格二应同行从左到右：{g1:?} {g2:?}"
+    );
+    assert!(g3.y > g1.bottom(), "格三应在第二行");
+    assert!(
+        (g1.x - g3.x).abs() < 0.01,
+        "同列（第 1 列）的格子左边应对齐：{g1:?} {g3:?}"
+    );
+    // 根在标题行。
+    let rootr = rect_of(&mut s, &l, &r);
+    assert!(rootr.bottom() <= g1.y, "根在最上面的标题行");
+
+    // 头脑风暴变体也可排版（2 列、便签式）。
+    ok(
+        &mut s,
+        "structure.grid",
+        json!({ "topic": r, "variant": "brainstorming" }),
+    );
+    let l2 = layout(&s);
+    assert_eq!(l2.unsupported_structure, None, "头脑风暴网格不应报告不支持");
+
+    // 只读拒绝。
+    let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    for (cmd, variant) in [
+        ("structure.treeTable", "topTitle"),
+        ("structure.matrix", "row"),
+        ("structure.grid", "standard"),
+    ] {
+        assert_eq!(
+            run(&mut ro, cmd, json!({ "variant": variant }))
+                .unwrap_err()
+                .code(),
+            "read-only"
+        );
+    }
+}

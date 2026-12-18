@@ -140,12 +140,14 @@ fn folded_branch_hides_descendants_and_frees_their_space() {
 
 #[test]
 fn unknown_structure_falls_back_and_says_so() {
-    let (doc, _) = build(Some("org.xmind.ui.spreadsheet"), BRANCHES);
+    // ice-cream-pancake 是演示模块的扩展 ID，不是布局结构（docs/format/05 §0.3），
+    // 用它当样本保证回退路径长期有效。spreadsheet 已实现，不能再当未知结构的样本。
+    let (doc, _) = build(Some("org.xmind.ui.ice-cream-pancake"), BRANCHES);
     let layout = layout_sheet(&doc, 0, &EstimateMeasurer, &Metrics::default()).unwrap();
     assert_eq!(layout.structure, Structure::MindMap);
     assert_eq!(
         layout.unsupported_structure.as_deref(),
-        Some("org.xmind.ui.spreadsheet")
+        Some("org.xmind.ui.ice-cream-pancake")
     );
 }
 
@@ -287,6 +289,23 @@ fn every_implemented_structure_is_reachable_from_a_file_name() {
         (
             "org.xmind.ui.fishbone.rightHeaded",
             Structure::FishboneRightHeaded,
+        ),
+        ("org.xmind.ui.spreadsheet", Structure::Matrix),
+        ("org.xmind.ui.spreadsheet.column", Structure::MatrixColumn),
+        ("org.xmind.ui.treetable", Structure::TreeTable),
+        ("org.xmind.ui.treetable.toptitle", Structure::TreeTableTop),
+        (
+            "org.xmind.ui.treetable.righttitle",
+            Structure::TreeTableRight,
+        ),
+        (
+            "org.xmind.ui.treetable.bottomtitle",
+            Structure::TreeTableBottom,
+        ),
+        ("org.xmind.ui.grid", Structure::Grid),
+        (
+            "org.xmind.ui.grid.brainstorming.root",
+            Structure::GridBrainstorming,
         ),
     ];
     let mut seen = Vec::new();

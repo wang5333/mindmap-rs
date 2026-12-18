@@ -9,6 +9,9 @@ mod draw;
 mod engine;
 pub use engine::map_cuts;
 mod marker;
+mod table;
+pub(crate) use engine::spacing;
+pub use table::{CellKind, TableCell};
 mod tidy;
 
 pub use draw::{Connector, Outline, Seg, outline};
@@ -163,11 +166,27 @@ pub enum Structure {
     TimelineSidedRtl,
     FishboneLeftHeaded,
     FishboneRightHeaded,
+    /// 矩阵（按行），根是标题，子主题是主表头，孙主题按标签组合进列。
+    Matrix,
+    /// 矩阵（按列），行列与 Matrix 互换。
+    MatrixColumn,
+    /// 树型表格，标题在左。
+    TreeTable,
+    /// 树型表格，标题置顶。
+    TreeTableTop,
+    /// 树型表格，标题在右。
+    TreeTableRight,
+    /// 树型表格，标题在底。
+    TreeTableBottom,
+    /// 网格（标准）。
+    Grid,
+    /// 网格（头脑风暴，便签式）。
+    GridBrainstorming,
 }
 
 impl Structure {
     /// 已经实现的全部结构。
-    pub const ALL: [Structure; 30] = [
+    pub const ALL: [Structure; 38] = [
         Structure::MindMap,
         Structure::MindMapUnbalanced,
         Structure::LogicRight,
@@ -198,6 +217,14 @@ impl Structure {
         Structure::TimelineSidedRtl,
         Structure::FishboneLeftHeaded,
         Structure::FishboneRightHeaded,
+        Structure::Matrix,
+        Structure::MatrixColumn,
+        Structure::TreeTable,
+        Structure::TreeTableTop,
+        Structure::TreeTableRight,
+        Structure::TreeTableBottom,
+        Structure::Grid,
+        Structure::GridBrainstorming,
     ];
 
     /// 功能清单里的名称，对应清单项 `structure.<名称>`。
@@ -233,6 +260,14 @@ impl Structure {
             Structure::TimelineSidedRtl => "timeline.sided.rtl",
             Structure::FishboneLeftHeaded => "fishbone.leftHeaded",
             Structure::FishboneRightHeaded => "fishbone.rightHeaded",
+            Structure::Matrix => "matrix",
+            Structure::MatrixColumn => "matrix.column",
+            Structure::TreeTable => "treeTable",
+            Structure::TreeTableTop => "treeTable.top",
+            Structure::TreeTableRight => "treeTable.right",
+            Structure::TreeTableBottom => "treeTable.bottom",
+            Structure::Grid => "grid",
+            Structure::GridBrainstorming => "grid.brainstorming",
         }
     }
 }
@@ -326,6 +361,8 @@ pub struct SheetLayout {
     pub builtin_theme: bool,
     /// 未排版的附属主题及其后代数量，包括缺少有效坐标的自由分支。
     pub skipped_aux: usize,
+    /// 表格族（矩阵/树型表格/网格）的格线几何；其他结构为空。
+    pub table_cells: Vec<TableCell>,
 }
 
 /// 排布一张画布。画布序号无效时返回 `None`。
@@ -369,6 +406,7 @@ pub fn layout_branch(
         background: styles.background,
         builtin_theme: styles.builtin_theme,
         skipped_aux: tree.skipped_aux,
+        table_cells: arranged.table_cells,
     })
 }
 
