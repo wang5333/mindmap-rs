@@ -1576,6 +1576,16 @@ static REGISTRY: &[CommandSpec] = &[
         run: transfer::export_textbundle,
     },
     CommandSpec {
+        id: "export.taskExcel",
+        title: "导出任务到 Excel（.xlsx）：每行一个带 task 扩展的主题（状态、进度、优先级、开始、截止、时长、负责人）",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .xlsx 文件路径"),
+            OVERWRITE,
+        ],
+        run: office::export_task_excel,
+    },
+    CommandSpec {
         id: "import.markdown",
         title: "导入 Markdown",
         effect: Effect::Edit,
