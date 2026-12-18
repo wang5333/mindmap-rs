@@ -2905,3 +2905,27 @@ fn test_clear_recent() {
     assert_eq!(s.path(), Some(p.as_path()));
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn show_branch_only() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let a = add(&mut s, &r, "甲");
+    let b = add(&mut s, &a, "乙");
+    add(&mut s, &r, "丙");
+    let rev = s.doc().revision();
+
+    ok(&mut s, "view.showBranchOnly", json!({"topic": a}));
+    assert_eq!(s.outline_rows(0).len(), 2); // 甲 + 乙
+
+    assert_eq!(ok(&mut s, "select.all", json!({}))["topics"], json!([a, b]));
+    // 非法主题
+    let bad = run(&mut s, "view.showBranchOnly", json!({"topic": "zzz"}));
+    assert!(bad.is_err());
+    assert_eq!(s.outline_rows(0).len(), 2); // 不变
+
+    // 省略 topic 恢复全部
+    ok(&mut s, "view.showBranchOnly", json!({}));
+    assert_eq!(s.outline_rows(0).len(), 4); // 甲乙丙 + root
+    assert_eq!(s.doc().revision(), rev);
+}

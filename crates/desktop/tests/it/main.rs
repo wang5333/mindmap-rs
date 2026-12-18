@@ -4464,3 +4464,27 @@ fn test_clear_recent_desktop() {
     h.get_by_label("暂无最近文件");
     assert!(h.state().session().path().is_some());
 }
+
+#[test]
+fn desktop_branch_only() {
+    let mut h = harness();
+    let r = root_id(&h);
+    h.state_mut().select(Some(&r));
+    press(&mut h, Key::Tab);
+    type_text(&mut h, "甲");
+    press(&mut h, Key::Enter);
+
+    h.state_mut().perform(Action::ShowBranchOnly);
+    h.run();
+    assert_eq!(h.state().layout().unwrap().nodes.len(), 1);
+
+    assert_eq!(
+        h.state().layout().unwrap().nodes[0].topic,
+        doc(&h).find(&id_by_title(&h, "甲")).unwrap()
+    );
+    // 即使取消选中，仍可恢复全部。
+    h.state_mut().select(None);
+    h.state_mut().perform(Action::ShowBranchOnly);
+    h.run();
+    assert_eq!(h.state().layout().unwrap().nodes.len(), 2);
+}

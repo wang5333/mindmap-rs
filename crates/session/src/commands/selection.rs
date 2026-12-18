@@ -1,5 +1,5 @@
 //! 引擎解析选区，窗口显示选中项。无窗口时可将 topics 传给接受多选的命令。
-use super::{Args, CommandError, EstimateMeasurer, Metrics, Session, id_of, layout_sheet, sheet};
+use super::{Args, CommandError, EstimateMeasurer, Metrics, Session, id_of, sheet};
 use mm_layout::{Placed, SheetLayout};
 use mm_model::TopicKey;
 use serde_json::{Value, json};
@@ -10,7 +10,12 @@ fn result(s: &Session, page: usize, keys: impl Iterator<Item = TopicKey>) -> Val
 }
 pub(super) fn all(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let page = sheet(s, args)?;
-    Ok(result(s, page, s.doc().walk(s.doc().sheets()[page].root)))
+    Ok(result(
+        s,
+        page,
+        s.doc()
+            .walk(s.branch_root(page).unwrap_or(s.doc().sheets()[page].root)),
+    ))
 }
 
 fn anchor(s: &Session, args: &Args) -> Result<(usize, TopicKey), CommandError> {
@@ -85,7 +90,7 @@ pub(super) fn level_keys(s: &Session, key: TopicKey) -> Result<Vec<TopicKey>, Co
 
 fn auxiliary(s: &Session, args: &Args, slot: &str) -> Result<Value, CommandError> {
     let page = sheet(s, args)?;
-    let root = s.doc().sheets()[page].root;
+    let root = s.branch_root(page).unwrap_or(s.doc().sheets()[page].root);
     let keys = s.doc().walk(root).filter(|k| {
         s.doc()
             .topic(*k)
@@ -113,7 +118,7 @@ impl Session {
         let Some(sheet) = doc.sheets().get(page) else {
             return Vec::new();
         };
-        let mut stack = vec![(sheet.root, 0)];
+        let mut stack = vec![(self.branch_root(page).unwrap_or(sheet.root), 0)];
         let mut rows = Vec::new();
         while let Some((key, depth)) = stack.pop() {
             let Some(topic) = doc.topic(key) else {
@@ -242,7 +247,7 @@ fn navigate_target(
     } else {
         (sheet(s, args)?, None)
     };
-    let root = s.doc().sheets()[page].root;
+    let root = s.branch_root(page).unwrap_or(s.doc().sheets()[page].root);
     let layout = visible_layout(s, page, visible)?;
     let target = start
         .and_then(|key| layout.nodes.iter().position(|n| n.topic == key))
@@ -297,13 +302,19 @@ pub(super) fn visible_layout<'a>(
         && layout
             .nodes
             .first()
-            .is_some_and(|n| n.topic == s.doc().sheets()[page].root)
+            .is_some_and(|n| n.topic == s.branch_root(page).unwrap_or(s.doc().sheets()[page].root))
     {
         return Ok(std::borrow::Cow::Borrowed(layout));
     }
-    layout_sheet(s.doc(), page, &EstimateMeasurer, &Metrics::default())
-        .map(std::borrow::Cow::Owned)
-        .ok_or_else(|| CommandError::Internal("排版失败".into()))
+    mm_layout::layout_branch(
+        s.doc(),
+        page,
+        s.branch_root(page),
+        &EstimateMeasurer,
+        &Metrics::default(),
+    )
+    .map(std::borrow::Cow::Owned)
+    .ok_or_else(|| CommandError::Internal("排版失败".into()))
 }
 
 pub(super) fn box_select(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
@@ -352,21 +363,24 @@ pub(super) fn box_select_in(
 
 pub(super) fn images(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let page = sheet(s, args)?;
-    let keys = s.doc().walk(s.doc().sheets()[page].root).filter(|k| {
-        s.doc().topic(*k).is_some_and(|t| {
-            t.extra
-                .get("image")
-                .and_then(|v| v.get("src"))
-                .and_then(|v| v.as_str())
-                .is_some_and(|src| {
-                    !src.trim().is_empty()
-                        && t.extra
-                            .get("image")
-                            .and_then(|v| v.get("isMathJaxImage"))
-                            .and_then(|v| v.as_bool())
-                            != Some(true)
-                })
-        })
-    });
+    let keys = s
+        .doc()
+        .walk(s.branch_root(page).unwrap_or(s.doc().sheets()[page].root))
+        .filter(|k| {
+            s.doc().topic(*k).is_some_and(|t| {
+                t.extra
+                    .get("image")
+                    .and_then(|v| v.get("src"))
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|src| {
+                        !src.trim().is_empty()
+                            && t.extra
+                                .get("image")
+                                .and_then(|v| v.get("isMathJaxImage"))
+                                .and_then(|v| v.as_bool())
+                                != Some(true)
+                    })
+            })
+        });
     Ok(result(s, page, keys))
 }

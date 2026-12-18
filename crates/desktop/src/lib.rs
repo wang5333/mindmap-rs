@@ -21,7 +21,7 @@ use search::Search;
 
 use eframe::egui;
 use mm_format_xmind::Access;
-use mm_layout::{Metrics, SheetLayout, layout_sheet};
+use mm_layout::{Metrics, SheetLayout, layout_branch};
 use mm_model::TopicKey;
 use mm_session::Session;
 use mm_session::commands::Args;
@@ -110,6 +110,7 @@ pub enum Action {
     ToolbarStyle(bool),
     ToggleBeginner,
     ToggleAddTopicButton,
+    ShowBranchOnly,
     ToggleOverview,
     ToggleGuideline,
     ToggleAlwaysGuideline,
@@ -596,6 +597,26 @@ impl App {
             }
             return Ok(result);
         }
+        if id == "view.showBranchOnly" {
+            if self.editing.is_some() || self.rename.is_some() {
+                return Err(mm_session::CommandError::BadArgs("请先结束编辑".into()));
+            }
+            let result = self.session.run(id, args)?;
+            self.drag = None;
+            self.reveal = None;
+            if let Some(idx) = result.get("sheetIndex").and_then(|v| v.as_u64()) {
+                self.switch_sheet(idx as usize);
+            }
+            if let Some(t) = result.get("topic").and_then(|v| v.as_str()) {
+                self.select_one(Some(t.to_string()));
+            } else {
+                self.select_one(None);
+            }
+            self.layout_stamp = None;
+            self.center_root = true;
+            self.view.pan = egui::Vec2::ZERO;
+            return Ok(result);
+        }
         if id == "app.about" {
             let result = self.session.run(id, args)?;
             self.about = Some(result.clone());
@@ -976,7 +997,7 @@ impl App {
 
     fn root_id(&self) -> Option<String> {
         let root = self.session.doc().sheets().get(self.sheet)?.root;
-        self.id_of(root)
+        self.id_of(self.session.branch_root(self.sheet).unwrap_or(root))
     }
 
     fn is_root(&self, key: TopicKey) -> bool {
@@ -1328,6 +1349,13 @@ impl App {
             }
             Action::ToggleGuideline => {
                 self.run("topic.smartGuideline", json!({}));
+            }
+            Action::ShowBranchOnly => {
+                if self.session.branch_root(self.sheet).is_some() {
+                    self.run("view.showBranchOnly", json!({}));
+                } else if let Some(t) = self.selected_id() {
+                    self.run("view.showBranchOnly", json!({"topic":t}));
+                }
             }
             Action::ToggleOverview => {
                 self.run("map.overview", json!({}));
@@ -1736,9 +1764,10 @@ impl App {
             return;
         }
         let measurer = measure::EguiMeasurer::new(ctx);
-        self.layout = layout_sheet(
+        self.layout = layout_branch(
             self.session.doc(),
             self.sheet,
+            self.session.branch_root(self.sheet),
             &measurer,
             &Metrics::default(),
         );

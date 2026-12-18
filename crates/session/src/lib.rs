@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 /// 临时界面状态，独立于文档和撤销栈。
 pub struct ViewState {
+    branch: Option<TopicKey>,
     pub note_filter: String,
     pub format_panel: Option<&'static str>,
     pub outliner: bool,
@@ -42,6 +43,7 @@ pub struct ViewState {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
+            branch: None,
             note_filter: String::new(),
             format_panel: Some("style"),
             outliner: false,
@@ -247,6 +249,14 @@ impl Session {
         self.path.as_deref()
     }
 
+    pub fn branch_root(&self, page: usize) -> Option<TopicKey> {
+        let key = self.view.branch?;
+        if self.doc().is_live(key) && self.doc().sheet_of(key) == Some(page) {
+            Some(key)
+        } else {
+            None
+        }
+    }
     pub fn is_dirty(&self) -> bool {
         self.history.state() != self.saved_state
     }

@@ -327,7 +327,21 @@ pub fn layout_sheet(
     measurer: &dyn TextMeasurer,
     metrics: &Metrics,
 ) -> Option<SheetLayout> {
-    let root = doc.sheets().get(sheet)?.root;
+    layout_branch(doc, sheet, None, measurer, metrics)
+}
+/// 以指定分支为临时布局根，沿用画布样式。全图导出仍使用 layout_sheet。
+pub fn layout_branch(
+    doc: &Document,
+    sheet: usize,
+    branch: Option<TopicKey>,
+    measurer: &dyn TextMeasurer,
+    metrics: &Metrics,
+) -> Option<SheetLayout> {
+    let root = match branch {
+        Some(key) if doc.is_live(key) && doc.sheet_of(key) == Some(sheet) => key,
+        Some(_) => return None,
+        None => doc.sheets().get(sheet)?.root,
+    };
     let styles = mm_style::resolve(doc, sheet)?;
     let mut tree = tidy::measure(doc, root, measurer, metrics, &styles);
     let arranged = engine::arrange(doc, &mut tree);

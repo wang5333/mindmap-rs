@@ -468,6 +468,30 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "view.showBranchOnly",
+        title: "仅显示分支",
+        effect: Effect::View,
+        params: &[opt("topic", ParamKind::Topic, "仅显示该分支，省略恢复全部")],
+        run: |s, args| {
+            let topic = topic(s, args, "topic")?;
+            match topic {
+                Some(k) => {
+                    let idx = s
+                        .doc()
+                        .sheet_of(k)
+                        .ok_or_else(|| CommandError::BadArgs("主题不在当前文档".into()))?;
+                    let id = id_of(s, k);
+                    s.view.branch = Some(k);
+                    Ok(json!({"sheetIndex": idx, "topic": id}))
+                }
+                None => {
+                    s.view.branch = None;
+                    Ok(json!({"topic": null}))
+                }
+            }
+        },
+    },
+    CommandSpec {
         id: "view.mindMap",
         title: "切换至导图视图，保持当前缩放",
         effect: Effect::View,
@@ -2844,8 +2868,14 @@ fn fit_map(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let (cw, ch) = match (cw, ch) {
         (Some(cw), Some(ch)) if cw > 0 && ch > 0 => (cw as f64, ch as f64),
         (None, None) => {
-            let layout = layout_sheet(s.doc(), idx, &EstimateMeasurer, &Metrics::default())
-                .ok_or_else(|| CommandError::BadArgs("无法获取画布布局".into()))?;
+            let layout = mm_layout::layout_branch(
+                s.doc(),
+                idx,
+                s.branch_root(idx),
+                &EstimateMeasurer,
+                &Metrics::default(),
+            )
+            .ok_or_else(|| CommandError::BadArgs("无法获取画布布局".into()))?;
             (f64::from(layout.bounds.w), f64::from(layout.bounds.h))
         }
         _ => {

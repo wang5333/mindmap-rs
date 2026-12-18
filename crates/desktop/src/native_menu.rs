@@ -57,6 +57,7 @@ fn code(key: egui::Key) -> Option<Code> {
         K::Equals => Code::Equal,
         K::Minus => Code::Minus,
         K::Period => Code::Period,
+        K::Semicolon => Code::Semicolon,
         K::Comma => Code::Comma,
         K::Slash => Code::Slash,
         K::CloseBracket => Code::BracketRight,

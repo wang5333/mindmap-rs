@@ -147,6 +147,7 @@ impl Action {
             Action::ToggleAddTopicButton => "pref.addTopicButton",
             Action::ToggleAlwaysGuideline => "pref.guideline",
             Action::ToggleGuideline => "topic.smartGuideline",
+            Action::ShowBranchOnly => "view.showBranchOnly",
             Action::ToggleOverview => "map.overview",
             Action::ToggleTabBar => "view.tabBar",
             Action::ToggleSheetBar => "view.sheetBar",
@@ -714,6 +715,19 @@ impl App {
                         None,
                         true,
                         true,
+                    ),
+                    entry(
+                        if self.native_menu {
+                            "仅显示该分支 / 显示全部内容"
+                        } else if self.session.branch_root(sheet).is_some() {
+                            "显示全部内容"
+                        } else {
+                            "仅显示该分支"
+                        },
+                        Action::ShowBranchOnly,
+                        key(CMD, Key::Semicolon),
+                        selected || self.session.branch_root(sheet).is_some(),
+                        false,
                     ),
                     entry("画布概览", Action::ToggleOverview, None, true, true),
                     entry("快速入门", Action::ToggleBeginner, None, true, true),
