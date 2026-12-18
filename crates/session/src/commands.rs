@@ -18,6 +18,7 @@ pub(crate) mod file_ops;
 mod find_replace;
 mod gantt;
 mod import_ext;
+mod link_fetch;
 mod link_image;
 mod map_format;
 mod office;
@@ -3077,7 +3078,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "link.webDisplayMode",
-        title: "设置网页链接显示方式：icon（图标）、preview（链接预览）或 embed（嵌入内容）",
+        title: "设置网页链接显示方式：icon（图标）、preview（链接预览）或 embed（嵌入内容）；preview/embed 传 fetch:true 时真实抓取并缓存预览元数据",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -3091,6 +3092,11 @@ static REGISTRY: &[CommandSpec] = &[
                 "embedHeight",
                 ParamKind::Number,
                 "嵌入高度 100–1920，默认 271",
+            ),
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "preview/embed 是否真实抓取链接元数据写入缓存，默认 false",
             ),
         ],
         run: link_image::link_web_display_mode,
@@ -4275,19 +4281,32 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "insert.embedLink",
-        title: "插入网页嵌入链接（设置 href 与 linkPreview.mode=embed）",
+        title: "插入网页嵌入链接：真实抓取目标页 oEmbed/og/iframe 元数据并打包缩略图，离线目标明确报错（fetch:false 显式离线插入），写入 href 与 linkPreview.mode=embed",
         effect: Effect::Edit,
         params: &[
             TOPIC,
             req("url", ParamKind::Text, "完整 http:// 或 https:// 网址"),
-            opt("width", ParamKind::Number, "嵌入宽度 100–1920，默认 480"),
-            opt("height", ParamKind::Number, "嵌入高度 100–1920，默认 271"),
+            opt(
+                "width",
+                ParamKind::Number,
+                "嵌入宽度 100–1920，默认 480；oEmbed 报告尺寸时优先采用",
+            ),
+            opt(
+                "height",
+                ParamKind::Number,
+                "嵌入高度 100–1920，默认 271；oEmbed 报告尺寸时优先采用",
+            ),
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "是否真实抓取嵌入元数据，默认 true；目标不可达时整条命令报错回滚",
+            ),
         ],
         run: rich_elements::insert_embed_link,
     },
     CommandSpec {
         id: "link.open",
-        title: "打开、复制、编辑或移除主题链接（打开前强制安全风险检查）",
+        title: "打开/复制/编辑/移除链接：引擎层完成状态转换，系统打开与剪贴板如实交接 desktop 层（handoff 字段）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -4834,9 +4853,16 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "link.refresh",
-        title: "刷新主题链接预览状态与目标标题元数据（可撤销）",
+        title: "刷新链接内容：fetch:true 时真实重新抓取网页并把标题/描述/预览图写入 linkPreview 扩展（预览图打包进文件包）；目标不可达明确报错，可撤销",
         effect: Effect::Edit,
-        params: &[TOPIC],
+        params: &[
+            TOPIC,
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "网页链接是否真实发起 HTTP 抓取，默认 false 时仅校验可达性",
+            ),
+        ],
         run: media_elements::link_refresh,
     },
     CommandSpec {
@@ -4949,7 +4975,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "insert.webVideo",
-        title: "向主题嵌入网页视频链接与播放器元数据（可撤销）",
+        title: "嵌入网页视频：真实抓取 og:video 播放入口与缩略图并打包进文件包，离线目标明确报错（fetch:false 显式离线插入），可撤销",
         effect: Effect::Edit,
         params: &[
             TOPIC,
@@ -4957,9 +4983,18 @@ static REGISTRY: &[CommandSpec] = &[
             opt("width", ParamKind::Index, "播放器宽度，默认 560"),
             opt("height", ParamKind::Index, "播放器高度，默认 315"),
             opt("autoplay", ParamKind::Bool, "是否自动播放，默认 false"),
-            opt("thumbnail", ParamKind::Text, "可选缩略图地址"),
+            opt(
+                "thumbnail",
+                ParamKind::Text,
+                "可选手动缩略图地址（优先于 og:image）",
+            ),
+            opt(
+                "fetch",
+                ParamKind::Bool,
+                "是否真实抓取视频元数据与缩略图，默认 true；目标不可达时整条命令报错回滚",
+            ),
         ],
-        run: tools_ext::insert_web_video,
+        run: rich_elements::insert_web_video,
     },
     CommandSpec {
         id: "outline.insertElements",

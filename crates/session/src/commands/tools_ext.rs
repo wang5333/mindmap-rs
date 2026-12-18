@@ -84,61 +84,7 @@ pub(super) fn image_change(session: &mut Session, args: &Args) -> Result<Value, 
     }))
 }
 
-// ---- 2. insert.webVideo ----
-
-pub(super) fn insert_web_video(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let key = required_topic(session, args, "topic")?;
-    let url = text(args, "url")
-        .ok_or_else(|| CommandError::BadArgs("缺少视频网址 url".into()))?
-        .trim();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(CommandError::BadArgs(
-            "视频网址必须以 http:// 或 https:// 开头".into(),
-        ));
-    }
-
-    let lower = url.to_ascii_lowercase();
-    let provider = if lower.contains("youtube.com") || lower.contains("youtu.be") {
-        "youtube"
-    } else if lower.contains("vimeo.com") {
-        "vimeo"
-    } else if lower.contains("bilibili.com") {
-        "bilibili"
-    } else {
-        "web"
-    };
-    let width = args.get("width").and_then(Value::as_u64).unwrap_or(560);
-    let height = args.get("height").and_then(Value::as_u64).unwrap_or(315);
-    let autoplay = flag(args, "autoplay").unwrap_or(false);
-    let thumbnail = text(args, "thumbnail").map(str::to_string);
-
-    set_field(session, Owner::Topic(key), "href", Some(json!(url)))?;
-    let mut preview = Map::new();
-    preview.insert("mode".into(), json!("video"));
-    preview.insert("provider".into(), json!(provider));
-    preview.insert("embedWidth".into(), json!(width));
-    preview.insert("embedHeight".into(), json!(height));
-    preview.insert("autoplay".into(), json!(autoplay));
-    if let Some(thumb) = &thumbnail {
-        preview.insert("thumbnail".into(), json!(thumb));
-    }
-    set_field(
-        session,
-        Owner::Topic(key),
-        "linkPreview",
-        Some(Value::Object(preview)),
-    )?;
-
-    Ok(json!({
-        "topic": id_of(session, key),
-        "url": url,
-        "provider": provider,
-        "width": width,
-        "height": height,
-        "autoplay": autoplay,
-        "thumbnail": thumbnail,
-    }))
-}
+// 2. insert.webVideo 的实现已迁入 rich_elements.rs（P1 #278 真实抓取管线），注册表同步改指向。
 
 // ---- 3. outline.insertElements ----
 

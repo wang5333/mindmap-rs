@@ -486,7 +486,7 @@ pub(super) fn insert_embed_link(session: &mut Session, args: &Args) -> Result<Va
     let key = required_topic(session, args, "topic")?;
     let raw_url = text(args, "url").ok_or_else(|| CommandError::BadArgs("缺少 url 参数".into()))?;
     let url = validate_web_url(raw_url)?;
-    let width = match opt_f64(args, "width")? {
+    let mut width = match opt_f64(args, "width")? {
         None => EMBED_DEFAULT_WIDTH as f64,
         Some(w) if (EMBED_MIN_SIZE..=EMBED_MAX_SIZE).contains(&w) => w,
         Some(_) => {
@@ -495,7 +495,7 @@ pub(super) fn insert_embed_link(session: &mut Session, args: &Args) -> Result<Va
             ));
         }
     };
-    let height = match opt_f64(args, "height")? {
+    let mut height = match opt_f64(args, "height")? {
         None => EMBED_DEFAULT_HEIGHT as f64,
         Some(h) if (EMBED_MIN_SIZE..=EMBED_MAX_SIZE).contains(&h) => h,
         Some(_) => {
@@ -504,17 +504,112 @@ pub(super) fn insert_embed_link(session: &mut Session, args: &Args) -> Result<Va
             ));
         }
     };
+    // 默认真实抓取：离线目标明确报错且不写入任何东西；fetch:false 显式离线插入并如实汇报。
+    let want_fetch = super::flag(args, "fetch").unwrap_or(true);
 
     refuse_attachment(session, key)?;
     let owner = Owner::Topic(key);
+
+    let mut fetched_meta: Option<Value> = None;
+    let mut oembed_hit = false;
+    if want_fetch {
+        let meta = super::link_fetch::fetch_link_metadata(&url, 10_000)?;
+        // 页面声明了 oEmbed JSON 端点时真实请求它（再失败不阻断，降级为 og 元数据）。
+        if let Some(endpoint) = meta.get("oembedEndpoint").and_then(Value::as_str)
+            && let Ok(oembed) = super::link_fetch::fetch_oembed(endpoint, 10_000)
+        {
+            oembed_hit = true;
+            let mut merged = match meta.as_object().cloned() {
+                Some(m) => m,
+                None => Map::new(),
+            };
+            if let Some(t) = oembed.get("title").and_then(Value::as_str) {
+                merged.insert("title".into(), json!(t));
+            }
+            if let Some(thumb) = oembed.get("thumbnail_url").and_then(Value::as_str) {
+                merged.insert(
+                    "imageUrl".into(),
+                    json!(super::link_fetch::resolve_url(&url, thumb)),
+                );
+            }
+            if let Some(html) = oembed.get("html").and_then(Value::as_str)
+                && let Some(src_pos) = html.find("src=")
+            {
+                let tail = &html[src_pos + 4..];
+                let tail = tail.trim_start_matches(['"', '\'', ' ']);
+                let end = tail
+                    .find(|c| ['"', '\'', ' ', '>'].contains(&c))
+                    .unwrap_or(tail.len());
+                let src = &tail[..end];
+                if !src.is_empty() {
+                    merged.insert(
+                        "embedUrl".into(),
+                        json!(super::link_fetch::resolve_url(&url, src)),
+                    );
+                }
+            }
+            if oembed.get("type").and_then(Value::as_str) == Some("video") {
+                merged.insert("embedMediaKind".into(), json!("video"));
+            }
+            if args.get("width").is_none()
+                && let Some(w) = oembed.get("width").and_then(Value::as_f64)
+                && (EMBED_MIN_SIZE..=EMBED_MAX_SIZE).contains(&w)
+            {
+                width = w;
+            }
+            if args.get("height").is_none()
+                && let Some(h) = oembed.get("height").and_then(Value::as_f64)
+                && (EMBED_MIN_SIZE..=EMBED_MAX_SIZE).contains(&h)
+            {
+                height = h;
+            }
+            fetched_meta = Some(Value::Object(merged));
+        }
+        if fetched_meta.is_none() {
+            fetched_meta = Some(meta);
+        }
+    }
+
     let mut ext_map = match extension(session, owner, LINK_PREVIEW_PROVIDER)? {
         None => Map::new(),
         Some((_, Value::Object(m))) => m,
         Some(_) => return Err(unknown_shape(LINK_PREVIEW_PROVIDER)),
     };
+    ext_map.shift_remove("refreshStatus");
     ext_map.insert("mode".into(), Value::String("embed".into()));
     ext_map.insert("embedWidth".into(), json_number_from_f64(width));
     ext_map.insert("embedHeight".into(), json_number_from_f64(height));
+    let mut degraded: Vec<String> = Vec::new();
+    if let Some(meta) = &fetched_meta {
+        for k in [
+            "title",
+            "description",
+            "siteName",
+            "embedUrl",
+            "embedMediaKind",
+        ] {
+            if let Some(v) = meta.get(k).and_then(Value::as_str)
+                && !v.is_empty()
+            {
+                ext_map.insert(k.into(), json!(v));
+            }
+        }
+        // 缩略图/预览图真实抓取打包，失败降级为远端地址。
+        if let Some(image) = meta.get("imageUrl").and_then(Value::as_str)
+            && !image.is_empty()
+        {
+            match super::link_fetch::fetch_binary(image, 10_000, "嵌入缩略图") {
+                Ok((bytes, _ct)) => {
+                    let (_e, uri) = session.stage_resource(bytes, Some("embed-thumb.png"));
+                    ext_map.insert("imageUrl".into(), json!(uri));
+                }
+                Err(_) => {
+                    ext_map.insert("imageUrl".into(), json!(image));
+                    degraded.push("缩略图下载失败，保留远端地址".into());
+                }
+            }
+        }
+    }
 
     let mut changed = false;
     changed |= set_field(session, owner, "href", Some(Value::String(url.clone())))?;
@@ -528,8 +623,145 @@ pub(super) fn insert_embed_link(session: &mut Session, args: &Args) -> Result<Va
     Ok(json!({
         "topic": id_of(session, key),
         "href": url,
+        "fetched": fetched_meta.is_some(),
+        "oembed": oembed_hit,
+        "degraded": degraded,
         "changed": changed,
         "linkPreview": Value::Object(ext_map),
+    }))
+}
+
+/// 11. `insert.webVideo`：嵌入网页视频——真实抓取 og:video 播放入口与缩略图（docs/format/02 §13 `org.xmind.ui.webVideo`）。
+pub(super) fn insert_web_video(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let raw_url =
+        text(args, "url").ok_or_else(|| CommandError::BadArgs("缺少视频网址 url".into()))?;
+    let url = validate_web_url(raw_url)?;
+    let width = args.get("width").and_then(Value::as_u64).unwrap_or(560);
+    let height = args.get("height").and_then(Value::as_u64).unwrap_or(315);
+    let autoplay = super::flag(args, "autoplay").unwrap_or(false);
+    let want_fetch = super::flag(args, "fetch").unwrap_or(true);
+    let manual_thumb = text(args, "thumbnail").map(str::to_string);
+
+    refuse_attachment(session, key)?;
+    let owner = Owner::Topic(key);
+
+    let lower = url.to_ascii_lowercase();
+    let provider = if lower.contains("youtube.com") || lower.contains("youtu.be") {
+        "youtube"
+    } else if lower.contains("vimeo.com") {
+        "vimeo"
+    } else if lower.contains("bilibili.com") {
+        "bilibili"
+    } else {
+        "web"
+    };
+
+    // 真实抓取：og:video（播放入口）、og:image（缩略图）、og:title。
+    let mut meta: Option<Value> = None;
+    if want_fetch {
+        meta = Some(super::link_fetch::fetch_link_metadata(&url, 10_000)?);
+    }
+
+    let mut thumb_xap: Option<String> = None;
+    let mut degraded: Vec<String> = Vec::new();
+    let thumb_remote = manual_thumb.or_else(|| {
+        meta.as_ref()
+            .and_then(|m| m.get("imageUrl").and_then(Value::as_str))
+            .map(str::to_string)
+    });
+    if let Some(remote) = thumb_remote.as_deref().filter(|s| !s.is_empty()) {
+        if remote.starts_with("http://") || remote.starts_with("https://") {
+            match super::link_fetch::fetch_binary(remote, 10_000, "视频缩略图") {
+                Ok((bytes, _ct)) => {
+                    let (_e, uri) = session.stage_resource(bytes, Some("video-thumb.png"));
+                    thumb_xap = Some(uri);
+                }
+                Err(_) => {
+                    degraded.push("缩略图下载失败，保留远端地址".into());
+                    thumb_xap = Some(remote.to_string());
+                }
+            }
+        } else {
+            thumb_xap = Some(remote.to_string());
+        }
+    }
+
+    let embed_url = meta
+        .as_ref()
+        .and_then(|m| m.get("embedUrl").and_then(Value::as_str))
+        .map(str::to_string);
+    let title = meta
+        .as_ref()
+        .and_then(|m| m.get("title").and_then(Value::as_str))
+        .map(str::to_string);
+
+    // org.xmind.ui.webVideo 扩展：{url, thumbnail, embedUrl}（docs/format/02 §13）。
+    let mut wv = Map::new();
+    wv.insert("url".into(), json!(url));
+    if let Some(t) = &thumb_xap {
+        wv.insert("thumbnail".into(), json!(t));
+    }
+    if let Some(e) = &embed_url {
+        wv.insert("embedUrl".into(), json!(e));
+    }
+    if let Some(t) = &title {
+        wv.insert("title".into(), json!(t));
+    }
+    wv.insert("provider".into(), json!(provider));
+
+    // linkPreview 同步视频模式，供画布嵌入显示。
+    let mut preview = match extension(session, owner, LINK_PREVIEW_PROVIDER)? {
+        None => Map::new(),
+        Some((_, Value::Object(m))) => m,
+        Some(_) => return Err(unknown_shape(LINK_PREVIEW_PROVIDER)),
+    };
+    preview.insert("mode".into(), json!("video"));
+    preview.insert("embedMediaKind".into(), json!("video"));
+    preview.insert("embedInteractionMode".into(), json!("direct"));
+    preview.insert("embedWidth".into(), json!(width));
+    preview.insert("embedHeight".into(), json!(height));
+    preview.insert("autoplay".into(), json!(autoplay));
+    if let Some(t) = &title {
+        preview.insert("title".into(), json!(t));
+    }
+    if let Some(t) = &thumb_xap {
+        preview.insert("imageUrl".into(), json!(t));
+    }
+    if let Some(e) = &embed_url {
+        preview.insert("embedUrl".into(), json!(e));
+    }
+
+    let mut changed = false;
+    changed |= set_field(session, owner, "href", Some(Value::String(url.clone())))?;
+    changed |= set_extension(
+        session,
+        owner,
+        "org.xmind.ui.webVideo",
+        Some(Value::Object(wv.clone())),
+    )?;
+    changed |= set_extension(
+        session,
+        owner,
+        LINK_PREVIEW_PROVIDER,
+        Some(Value::Object(preview.clone())),
+    )?;
+
+    Ok(json!({
+        "topic": id_of(session, key),
+        "url": url,
+        "provider": provider,
+        "width": width,
+        "height": height,
+        "autoplay": autoplay,
+        "fetched": meta.is_some(),
+        "thumbnail": thumb_xap,
+        "embedUrl": embed_url,
+        "title": title,
+        "degraded": degraded,
+        "changed": changed,
+        "webVideo": wv,
+        "linkPreview": preview,
     }))
 }
 
@@ -588,6 +820,8 @@ pub(super) fn link_open(session: &mut Session, args: &Args) -> Result<Value, Com
                 "kind": classify_href(&existing_href),
                 "linkPreview": preview,
                 "opened": allowed,
+                "launched": false,
+                "handoff": if allowed { "desktop.system_open" } else { "blocked" },
                 "blockedBySecurity": !allowed,
                 "requiresPrompt": !allowed,
                 "security": verdict.to_json(),
@@ -600,6 +834,9 @@ pub(super) fn link_open(session: &mut Session, args: &Args) -> Result<Value, Com
                 "topic": id_of(session, key),
                 "action": action,
                 "href": existing_href,
+                "copyPayload": existing_href,
+                "copied": true,
+                "handoff": "desktop.clipboard",
                 "kind": classify_href(&existing_href),
                 "linkPreview": preview,
                 "changed": false,

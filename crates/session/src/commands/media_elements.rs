@@ -210,6 +210,89 @@ fn split_trailing_number(s: &str) -> (String, Option<usize>) {
 
 // ---- 2. link.refresh ----
 
+/// 抓取网页元数据并把标题/描述/站点名/预览图写入 linkPreview 扩展的共享实现。
+/// 预览图与 favicon 真实下载并打包进文件包；下载失败的单项如实降级为远端 URL，不阻断整体刷新。
+pub(super) fn apply_fetched_preview(
+    session: &mut Session,
+    key: mm_model::TopicKey,
+    base_ext: Option<Map<String, Value>>,
+    meta: &Value,
+    timeout_ms: u64,
+) -> Result<(bool, Value, Vec<String>), CommandError> {
+    let mut ext_map = base_ext.unwrap_or_default();
+    let mut degraded = Vec::new();
+
+    for key_name in ["title", "description", "siteName", "ogType"] {
+        if let Some(v) = meta.get(key_name).and_then(Value::as_str)
+            && !v.is_empty()
+        {
+            ext_map.insert(key_name.into(), json!(v));
+        }
+    }
+    if let Some(embed_url) = meta.get("embedUrl").and_then(Value::as_str)
+        && !embed_url.is_empty()
+    {
+        ext_map.insert("embedUrl".into(), json!(embed_url));
+    }
+
+    // 预览图：真实抓取并打包进文件包，失败降级为远端 URL。
+    if let Some(image) = meta.get("imageUrl").and_then(Value::as_str)
+        && !image.is_empty()
+    {
+        match super::link_fetch::fetch_binary(image, timeout_ms, "链接预览图") {
+            Ok((bytes, _ct)) => {
+                let ext_name = image.rsplit('.').next().unwrap_or("png");
+                let clean_ext: String = ext_name
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(5)
+                    .collect();
+                let ext_or_default = if clean_ext.is_empty() {
+                    "png".to_string()
+                } else {
+                    clean_ext
+                };
+                let hint = format!("link-preview.{ext_or_default}");
+                let (_entry, uri) = session.stage_resource(bytes, Some(&hint));
+                ext_map.insert("imageUrl".into(), json!(uri));
+            }
+            Err(_) => {
+                ext_map.insert("imageUrl".into(), json!(image));
+                degraded.push("预览图下载失败，保留远端地址".into());
+            }
+        }
+    }
+    // favicon：同样真实抓取打包，失败仅省略该字段。
+    if let Some(favicon) = meta.get("faviconUrl").and_then(Value::as_str)
+        && !favicon.is_empty()
+    {
+        match super::link_fetch::fetch_binary(favicon, timeout_ms, "站点图标") {
+            Ok((bytes, _ct)) => {
+                let (_entry, uri) = session.stage_resource(bytes, Some("favicon.ico"));
+                ext_map.insert("faviconUrl".into(), json!(uri));
+            }
+            Err(_) => {
+                degraded.push("站点图标下载失败，已省略".into());
+            }
+        }
+    }
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    ext_map.insert("refreshedAt".into(), json!(now_ms));
+    ext_map.insert("refreshStatus".into(), json!("ok"));
+
+    let next = Value::Object(ext_map);
+    let changed = super::fields::set_extension(
+        session,
+        Owner::Topic(key),
+        "org.xmind.ui.linkPreview",
+        Some(next.clone()),
+    )?;
+    Ok((changed, next, degraded))
+}
+
 pub(super) fn link_refresh(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let href = session
@@ -219,6 +302,29 @@ pub(super) fn link_refresh(session: &mut Session, args: &Args) -> Result<Value, 
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| CommandError::BadArgs("该主题没有链接可刷新".into()))?;
+
+    let want_fetch = flag(args, "fetch").unwrap_or(false);
+
+    if want_fetch && (href.starts_with("http://") || href.starts_with("https://")) {
+        // 真实抓取管线：目标不可达、非 2xx 或非网页时明确报错（命令事务整体回滚）。
+        let meta = super::link_fetch::fetch_link_metadata(&href, 10_000)?;
+        let (changed, ext, degraded) = apply_fetched_preview(session, key, None, &meta, 10_000)?;
+        return Ok(json!({
+            "topic": id_of(session, key),
+            "href": href,
+            "kind": "web",
+            "valid": true,
+            "fetched": true,
+            "title": meta.get("title"),
+            "description": meta.get("description"),
+            "siteName": meta.get("siteName"),
+            "finalUrl": meta.get("finalUrl"),
+            "httpStatus": meta.get("httpStatus"),
+            "degraded": degraded,
+            "changed": changed,
+            "linkPreview": ext,
+        }));
+    }
 
     let (kind, valid, resolved_title) = if let Some(target_id) = href.strip_prefix("xmind:#") {
         let found = session.doc().find(target_id);
@@ -258,18 +364,33 @@ pub(super) fn link_refresh(session: &mut Session, args: &Args) -> Result<Value, 
     if let Some(title) = &resolved_title {
         preview.insert("title".into(), json!(title));
     }
-    set_field(
-        session,
-        Owner::Topic(key),
-        "linkPreview",
-        Some(Value::Object(preview)),
-    )?;
+    if kind == "web" {
+        // 网页链接的预览缓存写入原版扩展 org.xmind.ui.linkPreview（docs/format/02 §13.2）。
+        preview.insert(
+            "refreshStatus".into(),
+            json!(if valid { "ok" } else { "missing" }),
+        );
+        super::fields::set_extension(
+            session,
+            Owner::Topic(key),
+            "org.xmind.ui.linkPreview",
+            Some(Value::Object(preview)),
+        )?;
+    } else {
+        set_field(
+            session,
+            Owner::Topic(key),
+            "linkPreview",
+            Some(Value::Object(preview)),
+        )?;
+    }
 
     Ok(json!({
         "topic": id_of(session, key),
         "href": href,
         "kind": kind,
         "valid": valid,
+        "fetched": false,
         "title": resolved_title,
         "refreshedAt": now_ms,
     }))

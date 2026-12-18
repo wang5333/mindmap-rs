@@ -314,6 +314,7 @@ pub(super) fn link_web_display_mode(
             "mode 仅支持 icon、preview 或 embed，收到 {mode}"
         )));
     }
+    let want_fetch = super::flag(args, "fetch").unwrap_or(false);
 
     let req_w = opt_f64(args, "embedWidth")?
         .map(|v| validate_embed_dim("embedWidth", v))
@@ -329,6 +330,14 @@ pub(super) fn link_web_display_mode(
         return Err(CommandError::BadArgs(
             "link.webDisplayMode 仅适用于 http:// 或 https:// 网页链接".into(),
         ));
+    }
+    let href_owned = href.to_string();
+
+    // preview/embed 显示方式依赖链接卡片内容：fetch:true 时真实抓取目标页元数据并缓存，
+    // 目标不可达或不是网页时明确报错（命令事务整体回滚，扩展保持原状）。
+    let mut fetched_meta: Option<Value> = None;
+    if want_fetch && matches!(mode, "preview" | "embed") {
+        fetched_meta = Some(super::link_fetch::fetch_link_metadata(&href_owned, 10_000)?);
     }
 
     let owner = Owner::Topic(key);
@@ -374,11 +383,31 @@ pub(super) fn link_web_display_mode(
         _ => unreachable!(),
     };
 
+    // 抓取成功的元数据（标题/描述/站点名/预览图）写入扩展并打包预览图。
+    if let Some(meta) = &fetched_meta {
+        let base = match next_ext.clone() {
+            Some(Value::Object(m)) => m,
+            _ => Map::new(),
+        };
+        // 先写 mode/尺寸，再叠加抓取元数据。
+        let (applied, merged, degraded) =
+            super::media_elements::apply_fetched_preview(session, key, Some(base), meta, 10_000)?;
+        return Ok(json!({
+            "topic": id_of(session, key),
+            "mode": mode,
+            "changed": applied,
+            "fetched": true,
+            "degraded": degraded,
+            "linkPreview": merged,
+        }));
+    }
+
     let changed = set_extension(session, owner, EXT_LINK_PREVIEW, next_ext.clone())?;
     Ok(json!({
         "topic": id_of(session, key),
         "mode": mode,
         "changed": changed,
+        "fetched": false,
         "linkPreview": next_ext,
     }))
 }
