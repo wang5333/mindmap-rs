@@ -642,3 +642,43 @@ fn export_jpeg_no_overwrite_is_atomic_not_check_then_write() {
     );
     assert!(!std::path::Path::new(&target).exists());
 }
+
+// 带联系线的真实样本：图片导出还不会画联系线和联系标题，必须在返回里报告
+// 省略的条数，不能和没有联系线的画布给出一样的返回。
+#[test]
+fn export_png_and_jpeg_report_skipped_relationships() {
+    let rel_sample = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmind-converter-example-v8-relationships.xmind");
+    let mut with_rel = Session::open(&rel_sample).unwrap();
+    let dir = TempDir::new("raster-rel-report");
+
+    let png = ok(
+        &mut with_rel,
+        "export.png",
+        json!({"path": dir.path("rel.png")}),
+    );
+    assert_eq!(png["skippedRelationships"], 2, "两条联系线没有画");
+    assert_eq!(png["skippedRelationshipTitles"], 2, "两个联系标题没有画");
+
+    let jpeg = ok(
+        &mut with_rel,
+        "export.jpeg",
+        json!({"path": dir.path("rel.jpeg")}),
+    );
+    assert_eq!(jpeg["skippedRelationships"], 2);
+    assert_eq!(jpeg["skippedRelationshipTitles"], 2);
+
+    // 没有联系线的画布，两个计数都是 0。
+    let mut plain = launch_plan();
+    let none = ok(
+        &mut plain,
+        "export.png",
+        json!({"path": dir.path("plain.png")}),
+    );
+    assert_eq!(none["skippedRelationships"], 0);
+    assert_eq!(none["skippedRelationshipTitles"], 0);
+    assert_ne!(
+        png["skippedRelationships"], none["skippedRelationships"],
+        "有无联系线的导出返回必须能区分"
+    );
+}

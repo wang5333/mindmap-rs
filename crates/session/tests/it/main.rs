@@ -747,6 +747,8 @@ fn svg_export_draws_every_visible_topic() {
     let result = ok(&mut s, "file.export.svg", json!({ "path": path }));
     assert_eq!(result["topics"], 8);
     assert_eq!(result["unsupportedStructure"], Value::Null);
+    assert_eq!(result["skippedRelationships"], 0);
+    assert_eq!(result["skippedRelationshipTitles"], 0);
 
     let image = std::fs::read_to_string(&path).unwrap();
     assert!(image.starts_with("<svg"));
@@ -3565,3 +3567,15 @@ fn test_zen_popover_session() {
 mod pitch;
 
 mod raster;
+
+#[test]
+fn svg_export_reports_skipped_relationships() {
+    let rel_sample = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmind-converter-example-v8-relationships.xmind");
+    let mut s = Session::open(&rel_sample).unwrap();
+    let dir = TempDir::new("svg-rel-report");
+    let path = dir.path("rel.svg");
+    let v = ok(&mut s, "file.export.svg", json!({ "path": path }));
+    assert_eq!(v["skippedRelationships"], 2);
+    assert_eq!(v["skippedRelationshipTitles"], 2);
+}

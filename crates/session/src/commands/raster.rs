@@ -57,6 +57,7 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
         }
     }
 
+    let (skipped_rel, skipped_rel_titles) = skipped_relationships(session, index);
     Ok(json!({
         "path": path_str,"date":stamp,
         "topics": layout.nodes.len(),
@@ -65,6 +66,9 @@ fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Va
         "height": height,
         "unsupportedStructure": layout.unsupported_structure,
         "skippedTopics": layout.skipped_aux,
+        // 图片导出还没有实现联系线渲染：条数与带标题的条数如实报告。
+        "skippedRelationships": skipped_rel,
+        "skippedRelationshipTitles": skipped_rel_titles,
     }))
 }
 

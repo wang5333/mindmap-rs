@@ -1970,9 +1970,10 @@ impl App {
             let mut message = format!("已导出到 {}", path.display());
             if result["skippedTopics"].as_u64().unwrap_or(0) > 0
                 || result["skippedImages"].as_u64().unwrap_or(0) > 0
+                || result["skippedRelationships"].as_u64().unwrap_or(0) > 0
                 || !result["unsupportedStructure"].is_null()
             {
-                message.push_str("（部分主题、图片或结构无法完整绘制）");
+                message.push_str("（部分主题、图片、联系线或结构无法完整绘制）");
             }
             self.status = Some(message);
         }
