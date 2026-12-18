@@ -56,6 +56,7 @@ pub struct RasterOptions {
     pub aspect: &'static str,
     pub margin: u32,
     pub background: Option<[u8; 3]>,
+    pub transparent: bool,
 }
 impl Default for RasterOptions {
     fn default() -> Self {
@@ -64,6 +65,7 @@ impl Default for RasterOptions {
             aspect: "auto",
             margin: 32,
             background: None,
+            transparent: false,
         }
     }
 }
@@ -126,7 +128,12 @@ pub fn rasterize(
         None => layout.background.to_hex(),
     };
 
-    let svg = render_svg(doc, layout, safe_image, size, Some(background));
+    let background: Option<String> = if options.transparent && format == RasterFormat::Png {
+        None
+    } else {
+        Some(background)
+    };
+    let svg = render_svg(doc, layout, safe_image, size, background);
     let skipped = layout
         .nodes
         .iter()

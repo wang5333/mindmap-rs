@@ -111,3 +111,10 @@ pub(super) fn background(s: &mut Session, args: &Args) -> Result<Value, CommandE
     s.view.raster.background = bg;
     Ok(json!({"background": text(args,"background")}))
 }
+
+pub(super) fn transparent(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let val = flag(args, "transparent")
+        .ok_or_else(|| CommandError::BadArgs("透明选项需要布尔值".into()))?;
+    s.view.raster.transparent = val;
+    Ok(json!({"transparent": val}))
+}

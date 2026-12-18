@@ -1423,6 +1423,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::background,
     },
     CommandSpec {
+        id: "export.image.transparent",
+        title: "设置当前文档图片导出的透明背景",
+        effect: Effect::View,
+        params: &[req(
+            "transparent",
+            ParamKind::Bool,
+            "true 隐去 PNG 背景，false 恢复原色（默认），JPEG 仍使用背景色",
+        )],
+        run: raster::transparent,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,

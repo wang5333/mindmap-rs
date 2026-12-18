@@ -54,10 +54,15 @@ impl App {
                     .background
                     .unwrap_or([255, 255, 255]);
                 if ui.color_edit_button_srgb(&mut rgb).changed() {
-                    self.run("export.image.background",
-            json!({"background": format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])}));
+                    let [r, g, b] = rgb;
+                    let color = format!("#{r:02x}{g:02x}{b:02x}");
+                    self.run("export.image.background", json!({"background":color}));
                 }
             });
+            let mut enabled = self.session.view().raster.transparent;
+            if ui.checkbox(&mut enabled, "PNG 透明背景").changed() {
+                self.run("export.image.transparent", json!({"transparent": enabled}));
+            }
             ui.separator();
             ui.horizontal(|ui| {
                 for (label, action) in [

@@ -324,3 +324,78 @@ fn test_export_image_background() {
     );
     assert_eq!(s.view().raster.background, None);
 }
+
+#[test]
+fn test_transparent_toggle() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("alpha");
+    ok(
+        &mut s,
+        "export.image.background",
+        json!({"background": "#1234ab"}),
+    );
+
+    // 开启透明 → PNG 角落 alpha=0，仍有实色内容
+    ok(
+        &mut s,
+        "export.image.transparent",
+        json!({"transparent": true}),
+    );
+    let p1 = dir.path("a.png");
+    ok(&mut s, "export.png", json!({"path": p1}));
+    let img = image::open(&p1).unwrap().to_rgba8();
+    assert_eq!(img.get_pixel(0, 0).0[3], 0, "角落应透明");
+    assert!(img.pixels().any(|p| p.0[3] == 255), "应有实色内容");
+
+    // 关闭透明 → 还原自选色
+    ok(
+        &mut s,
+        "export.image.transparent",
+        json!({"transparent": false}),
+    );
+    let p2 = dir.path("b.png");
+    ok(&mut s, "export.png", json!({"path": p2}));
+    let img2 = image::open(&p2).unwrap().to_rgba8();
+    assert_eq!(
+        img2.get_pixel(0, 0).0,
+        [0x12, 0x34, 0xab, 0xff],
+        "角落应还原"
+    );
+
+    // 非法字符串 → 保持当前设置（false）
+    let r = run(
+        &mut s,
+        "export.image.transparent",
+        json!({"transparent": "yes"}),
+    );
+    assert!(r.is_err(), "非法值应报错");
+    assert!(!s.view().raster.transparent, "设置不应改变");
+}
+
+#[test]
+fn jpeg_background_color_regression() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("jpeg-bg");
+    let path = dir.path("a.jpg");
+
+    ok(
+        &mut s,
+        "export.image.background",
+        json!({"background": "#1234ab"}),
+    );
+    ok(
+        &mut s,
+        "export.image.transparent",
+        json!({"transparent":true}),
+    );
+    ok(&mut s, "export.jpeg", json!({"path": path}));
+
+    let img = image::open(&path).unwrap();
+    let rgb = img.to_rgb8();
+    let pixel = rgb.get_pixel(0, 0);
+
+    // JPEG 有损压缩允许小色差，阈值 5
+    for (actual, expected) in pixel.0.into_iter().zip([0x12, 0x34, 0xab]) {
+        assert!(actual.abs_diff(expected) <= 5);
+    }
+}
