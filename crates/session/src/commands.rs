@@ -1358,6 +1358,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: file_save_as,
     },
     CommandSpec {
+        id: "file.saveSheetAs",
+        title: "画布另存为：把指定单张画布存成新的 .xmind 文件，保留该画布结构与包内资源，不改变当前文档",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .xmind 文件路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: file_save_sheet_as,
+    },
+    CommandSpec {
         id: "file.properties",
         title: "读取文件属性：路径、大小、创建与修改时间、包内作者/创建者、画布数、主题数、字数和字符数",
         effect: Effect::Query,
@@ -3438,6 +3449,86 @@ fn file_save_as(session: &mut Session, args: &Args) -> Result<Value, CommandErro
     let path = Path::new(text(args, "path").unwrap_or_default());
     let written = session.save_to(path, flag(args, "overwrite") == Some(true))?;
     Ok(json!({ "path": path.display().to_string(), "written": written }))
+}
+
+fn extract_sheet_doc(
+    doc: &mm_model::Document,
+    sheet_index: usize,
+) -> Result<mm_model::Document, CommandError> {
+    let src_sheet = doc
+        .sheets()
+        .get(sheet_index)
+        .ok_or(mm_model::ModelError::NoSuchSheet)?;
+    let mut out = mm_model::Document::new();
+    let mut key_map = std::collections::HashMap::new();
+    for old_key in doc.walk(src_sheet.root) {
+        let orig = doc
+            .topic(old_key)
+            .ok_or(mm_model::ModelError::NoSuchTopic)?;
+        let mut copy = mm_model::Topic::new(orig.id.clone(), orig.title.clone());
+        copy.folded = orig.folded;
+        copy.structure = orig.structure.clone();
+        copy.extra = orig.extra.clone();
+        copy.order_locked = orig.order_locked;
+        copy.pinned = orig.pinned;
+        let new_key = out.alloc(copy)?;
+        key_map.insert(old_key, new_key);
+        if let Some(old_parent) = orig.parent() {
+            let new_parent = *key_map
+                .get(&old_parent)
+                .ok_or_else(|| CommandError::Internal("画布另存时缺少父主题".into()))?;
+            out.link(new_parent, orig.slot().clone(), new_key)?;
+        }
+    }
+    let new_root = *key_map
+        .get(&src_sheet.root)
+        .ok_or_else(|| CommandError::Internal("画布另存时缺少中心主题".into()))?;
+    let mut cloned = src_sheet.clone();
+    cloned.root = new_root;
+    out.push_sheet(cloned)?;
+    Ok(out)
+}
+
+fn file_save_sheet_as(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    if let Access::ReadOnly(reason) = session.access() {
+        return Err(CommandError::ReadOnly(reason.clone()));
+    }
+    let path_str = text(args, "path").unwrap_or_default();
+    if path_str.is_empty() {
+        return Err(CommandError::BadArgs("保存路径不能为空".into()));
+    }
+    let path = Path::new(path_str);
+    let overwrite = flag(args, "overwrite") == Some(true);
+    if path.try_exists()? {
+        if !overwrite {
+            return Err(CommandError::BadArgs(format!(
+                "{} 已存在；确认覆盖请加 overwrite: true",
+                path.display()
+            )));
+        }
+        if let Some(source) = session.path()
+            && source.canonicalize()? == path.canonicalize()?
+        {
+            return Err(CommandError::BadArgs(
+                "不能用单张画布覆盖当前导图文件".into(),
+            ));
+        }
+    }
+    let sheet_index = sheet(session, args)?;
+    let single_doc = extract_sheet_doc(session.doc(), sheet_index)?;
+    let sheet_id = single_doc.sheets()[0].id.clone();
+    let sheet_title = single_doc.sheets()[0].title.clone();
+    let topics = single_doc.live_count();
+    let bytes = session.package().write(&single_doc)?;
+    write_export(path, &bytes, overwrite)?;
+    Ok(json!({
+        "path": path.display().to_string(),
+        "sheet": sheet_id,
+        "sheetIndex": sheet_index,
+        "title": sheet_title,
+        "topics": topics,
+        "bytes": bytes.len(),
+    }))
 }
 
 fn system_time_ms(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {

@@ -449,3 +449,88 @@ fn file_properties_reports_counts_metadata_and_disk_info() {
     assert!(saved["modified"].as_u64().is_some());
     assert!(!s.is_dirty() && !s.can_undo());
 }
+
+#[test]
+fn file_save_sheet_as_exports_single_sheet_preserves_resources_and_guards_overwrite() {
+    let dir = TempDir::new("save-sheet-as");
+    let src_path = dir.path("multi.xmind");
+    let pkg = stored_zip(&[
+        (
+            "content.json",
+            r#"[{"id":"s1","title":"第一页","rootTopic":{"id":"r1","title":"根1","children":{"attached":[{"id":"a1","title":"分支1"}]}}},{"id":"s2","title":"第二页","rootTopic":{"id":"r2","title":"根2","image":{"src":"xap:resources/pic.bin"},"unknown":{"k":7},"children":{"attached":[{"id":"a2","title":"分支2"}]}}}]"#
+                .as_bytes(),
+        ),
+        ("metadata.json", b"{}"),
+        (
+            "manifest.json",
+            br#"{"file-entries":{"content.json":{},"metadata.json":{},"resources/pic.bin":{}}}"#,
+        ),
+        ("resources/pic.bin", b"PNGDATA"),
+    ]);
+    std::fs::write(&src_path, &pkg).unwrap();
+    let mut s = Session::open(PathBuf::from(&src_path).as_path()).unwrap();
+
+    // 导出第二张画布
+    let out = dir.path("sheet2.xmind");
+    let res = ok(&mut s, "file.saveSheetAs", json!({"path": out, "sheet": 1}));
+    assert_eq!(res["sheet"], "s2");
+    assert_eq!(res["sheetIndex"], 1);
+    assert_eq!(res["title"], "第二页");
+    assert_eq!(res["topics"], 2);
+    assert!(!s.is_dirty() && !s.can_undo());
+    // 当前会话仍是两张画布
+    assert_eq!(s.doc().sheets().len(), 2);
+
+    // 重新打开导出的单画布文件：只有第二页，且保留了包内资源和未知字段
+    let exported = Session::open(PathBuf::from(&out).as_path()).unwrap();
+    assert_eq!(exported.doc().sheets().len(), 1);
+    assert_eq!(exported.doc().sheets()[0].id, "s2");
+    assert_eq!(exported.doc().sheets()[0].title.as_deref(), Some("第二页"));
+    assert_eq!(exported.doc().live_count(), 2);
+    assert_eq!(field(&exported, "r2", "unknown"), Some(json!({"k":7})));
+    assert_eq!(
+        exported
+            .package()
+            .entry_bytes("resources/pic.bin")
+            .unwrap()
+            .unwrap(),
+        b"PNGDATA"
+    );
+
+    // 隐式覆盖拒绝
+    assert!(run(&mut s, "file.saveSheetAs", json!({"path": out, "sheet": 0})).is_err());
+    // 禁止覆盖当前导图本身
+    assert!(
+        run(
+            &mut s,
+            "file.saveSheetAs",
+            json!({"path": src_path, "sheet": 0, "overwrite": true})
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&src_path).unwrap(), pkg);
+
+    // 显式 overwrite=true 覆盖为第一页成功
+    let res2 = ok(
+        &mut s,
+        "file.saveSheetAs",
+        json!({"path": out, "sheet": "s1", "overwrite": true}),
+    );
+    assert_eq!(res2["sheet"], "s1");
+    let exported2 = Session::open(PathBuf::from(&out).as_path()).unwrap();
+    assert_eq!(exported2.doc().sheets().len(), 1);
+    assert_eq!(exported2.doc().sheets()[0].id, "s1");
+
+    // 只读文件拒绝
+    let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    assert_eq!(
+        run(
+            &mut ro,
+            "file.saveSheetAs",
+            json!({"path": dir.path("ro.xmind")})
+        )
+        .unwrap_err()
+        .code(),
+        "read-only"
+    );
+}
