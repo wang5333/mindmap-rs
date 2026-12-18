@@ -643,8 +643,9 @@ fn export_jpeg_no_overwrite_is_atomic_not_check_then_write() {
     assert!(!std::path::Path::new(&target).exists());
 }
 
-// 带联系线的真实样本：图片导出还不会画联系线和联系标题，必须在返回里报告
-// 省略的条数，不能和没有联系线的画布给出一样的返回。
+// 带联系线的真实样本：P1 攻坚后关系线已真实渲染（贝塞尔曲线+标题），
+// skipped* 归零、rendered* 记录条数。依据：crates/session/tests/it/p1_export.rs 的
+// p1_relationships_rendered_in_svg_and_raster 用 SVG 元素与 PNG 像素双重验证。
 #[test]
 fn export_png_and_jpeg_report_skipped_relationships() {
     let rel_sample = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -657,16 +658,18 @@ fn export_png_and_jpeg_report_skipped_relationships() {
         "export.png",
         json!({"path": dir.path("rel.png")}),
     );
-    assert_eq!(png["skippedRelationships"], 2, "两条联系线没有画");
-    assert_eq!(png["skippedRelationshipTitles"], 2, "两个联系标题没有画");
+    assert_eq!(png["skippedRelationships"], 0, "关系线已真实渲染");
+    assert_eq!(png["skippedRelationshipTitles"], 0, "关系标题已真实渲染");
+    assert_eq!(png["renderedRelationships"], 2);
+    assert_eq!(png["renderedRelationshipTitles"], 2);
 
     let jpeg = ok(
         &mut with_rel,
         "export.jpeg",
         json!({"path": dir.path("rel.jpeg")}),
     );
-    assert_eq!(jpeg["skippedRelationships"], 2);
-    assert_eq!(jpeg["skippedRelationshipTitles"], 2);
+    assert_eq!(jpeg["skippedRelationships"], 0);
+    assert_eq!(jpeg["skippedRelationshipTitles"], 0);
 
     // 没有联系线的画布，两个计数都是 0。
     let mut plain = launch_plan();
@@ -677,8 +680,15 @@ fn export_png_and_jpeg_report_skipped_relationships() {
     );
     assert_eq!(none["skippedRelationships"], 0);
     assert_eq!(none["skippedRelationshipTitles"], 0);
+    // 关系线渲染后，区分体现在 rendered 计数与图像像素上。
     assert_ne!(
-        png["skippedRelationships"], none["skippedRelationships"],
+        png["renderedRelationships"], none["renderedRelationships"],
         "有无联系线的导出返回必须能区分"
+    );
+    assert_eq!(png["renderedRelationships"], 2);
+    assert_ne!(
+        std::fs::read(dir.path("rel.png")).unwrap(),
+        std::fs::read(dir.path("plain.png")).unwrap(),
+        "画了关系线的 PNG 字节必须与没画的不同"
     );
 }

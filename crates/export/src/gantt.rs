@@ -26,15 +26,24 @@ pub struct GanttTask {
     pub dependencies: Vec<(String, String)>,
 }
 
-/// 渲染真实时间轴甘特图 SVG，返回 `(svg文本, 宽, 高)`。
-pub fn render_gantt_svg(sheet_title: &str, tasks: &[GanttTask]) -> (String, u32, u32) {
-    const TABLE_W: f64 = 340.0;
-    const RIGHT_PAD: f64 = 36.0;
-    const HEADER_H: f64 = 78.0;
-    const ROW_H: f64 = 36.0;
-    const BOTTOM_PAD: f64 = 24.0;
+/// 时间刻度共享计算结果：渲染器与引擎视图模型（gantt.open/edit）共用，
+/// 保证两边看到的时间轴完全一致。
+#[derive(Clone, Debug)]
+pub struct GanttScale {
+    /// 每条任务解析后的 (start_ms, due_ms)，与输入任务一一对应。
+    pub resolved: Vec<(i64, i64)>,
+    /// 时间轴首日（UTC 天数序号）。
+    pub min_day: i64,
+    /// 时间轴末日后一天（不含）。
+    pub max_day: i64,
+    /// 每天像素宽。
+    pub day_px: f64,
+    /// 刻度间隔天数（1/2/7/14）。
+    pub tick_step: i64,
+}
 
-    // 1. 解析每条任务的真实起止毫秒（尽量保留真实时间戳，缺失时按工期/默认基准补全）
+/// 解析任务起止时间与时间轴刻度（与渲染器同一套规则）。
+pub fn resolve_gantt_scale(tasks: &[GanttTask]) -> GanttScale {
     let mut resolved: Vec<(i64, i64)> = Vec::with_capacity(tasks.len());
     let mut anchor_ms: Option<i64> = None;
     for task in tasks {
@@ -62,7 +71,6 @@ pub fn render_gantt_svg(sheet_title: &str, tasks: &[GanttTask]) -> (String, u32,
         resolved.push((start, due));
     }
 
-    // 2. 计算时间轴起止日（按 UTC 整日对齐，前后留 1 天缓冲，至少 7 天）
     let (min_ms, max_ms) = resolved
         .iter()
         .fold((i64::MAX, i64::MIN), |(lo, hi), &(s, d)| {
@@ -89,6 +97,44 @@ pub fn render_gantt_svg(sheet_title: &str, tasks: &[GanttTask]) -> (String, u32,
     } else {
         (960.0 / span_days as f64).clamp(4.0, 12.0)
     };
+    let tick_step: i64 = if day_px >= 40.0 {
+        1
+    } else if day_px >= 20.0 {
+        2
+    } else if day_px >= 10.0 {
+        7
+    } else {
+        14
+    };
+    GanttScale {
+        resolved,
+        min_day,
+        max_day,
+        day_px,
+        tick_step,
+    }
+}
+
+/// UTC 天数序号 → (年, 月, 日)。导出给引擎视图模型用。
+pub fn gantt_civil_from_days(day: i64) -> (i64, u32, u32) {
+    civil_from_days(day)
+}
+
+/// 渲染真实时间轴甘特图 SVG，返回 `(svg文本, 宽, 高)`。
+pub fn render_gantt_svg(sheet_title: &str, tasks: &[GanttTask]) -> (String, u32, u32) {
+    const TABLE_W: f64 = 340.0;
+    const RIGHT_PAD: f64 = 36.0;
+    const HEADER_H: f64 = 78.0;
+    const ROW_H: f64 = 36.0;
+    const BOTTOM_PAD: f64 = 24.0;
+
+    // 时间刻度与任务解析：与引擎视图模型共享同一套计算（resolve_gantt_scale）。
+    let scale = resolve_gantt_scale(tasks);
+    let resolved = &scale.resolved;
+    let min_day = scale.min_day;
+    let max_day = scale.max_day;
+    let day_px = scale.day_px;
+    let span_days = (max_day - min_day).max(1);
     let timeline_w = (span_days as f64 * day_px).max(420.0);
     let total_w = (TABLE_W + timeline_w + RIGHT_PAD).ceil() as u32;
     let body_rows = tasks.len().max(1);
@@ -128,15 +174,7 @@ pub fn render_gantt_svg(sheet_title: &str, tasks: &[GanttTask]) -> (String, u32,
     );
 
     // 纵向日期刻度与网格线
-    let tick_step: i64 = if day_px >= 40.0 {
-        1
-    } else if day_px >= 20.0 {
-        2
-    } else if day_px >= 10.0 {
-        7
-    } else {
-        14
-    };
+    let tick_step = scale.tick_step;
     let grid_bottom = HEADER_H + body_rows as f64 * ROW_H;
     let mut day = min_day;
     while day <= max_day {

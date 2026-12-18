@@ -22,6 +22,7 @@ pub use map_format::{
     legacy_task_display_in_topic, legacy_task_global_settings, legacy_task_working_days,
 };
 mod export_edit_ext;
+mod export_helpers;
 mod fields;
 pub(crate) mod file_ops;
 mod find_replace;
@@ -53,6 +54,9 @@ mod media_elements;
 mod notes_ext;
 mod prefs_ext;
 mod print_ext;
+// print.gantt/print.watermark 已按 P1 规格重定向到 print_ext 的新实现，
+// share_ext 里的原函数按规则保持不动，遗留为死代码，模块级豁免。
+#[allow(dead_code)]
 mod share_ext;
 mod structure_ext;
 mod style;
@@ -1692,22 +1696,40 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "export.png",
-        title: "导出当前画布为 PNG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
+        title: "导出为 PNG：范围由 export.image.content 决定（当前画布/全部画布/选中分支），关系线、外框、概要、标注、编号、画布水印与署名一并渲染",
         effect: Effect::File,
         params: &[
-            req("path", ParamKind::Path, "输出 .png 图片路径"),
+            req(
+                "path",
+                ParamKind::Path,
+                "输出 .png 图片路径；全部画布导出时以此为命名模板",
+            ),
             SHEET,
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "branch 范围下要导出的分支主题（缺省导出整张当前画布）",
+            ),
             OVERWRITE,
         ],
         run: raster::export_png,
     },
     CommandSpec {
         id: "export.jpeg",
-        title: "导出当前画布为 JPEG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
+        title: "导出为 JPEG：范围由 export.image.content 决定（当前画布/全部画布/选中分支），关系线、外框、概要、标注、编号、画布水印与署名一并渲染",
         effect: Effect::File,
         params: &[
-            req("path", ParamKind::Path, "输出 .jpeg 图片路径"),
+            req(
+                "path",
+                ParamKind::Path,
+                "输出 .jpeg 图片路径；全部画布导出时以此为命名模板",
+            ),
             SHEET,
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "branch 范围下要导出的分支主题（缺省导出整张当前画布）",
+            ),
             OVERWRITE,
         ],
         run: raster::export_jpeg,
@@ -1788,7 +1810,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.export.svg",
-        title: "导出 SVG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
+        title: "导出 SVG：关系线、外框、概要、标注、编号与画布水印一并渲染；画不出的对象条数见 skipped* 字段",
         effect: Effect::File,
         params: &[req("path", ParamKind::Path, "保存位置"), SHEET, OVERWRITE],
         run: file_export_svg,
@@ -4816,7 +4838,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "export.zone",
-        title: "将指定专区导出为 png/jpeg/svg 图片",
+        title: "将指定专区按边界裁切导出为 png/jpeg/svg 图片或 pdf/docx/xlsx/pptx/markdown 文档",
         effect: Effect::File,
         params: &[
             SHEET,
@@ -4826,6 +4848,26 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: export_edit_ext::export_zone,
+    },
+    CommandSpec {
+        id: "export.svg",
+        title: "按 export.image.content 范围导出 SVG（当前画布/全部画布/分支），关系线、外框、概要、标注、编号与画布水印一并渲染",
+        effect: Effect::File,
+        params: &[
+            req(
+                "path",
+                ParamKind::Path,
+                "输出 .svg 路径；全部画布导出时以此为命名模板",
+            ),
+            SHEET,
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "branch 范围下要导出的分支主题（缺省导出整张当前画布）",
+            ),
+            OVERWRITE,
+        ],
+        run: export_edit_ext::export_svg,
     },
     CommandSpec {
         id: "export.copyAsImage",
@@ -4839,6 +4881,11 @@ static REGISTRY: &[CommandSpec] = &[
             ),
             opt("format", ParamKind::Text, "png（默认）或 svg"),
             SHEET,
+            opt(
+                "clipboard",
+                ParamKind::Bool,
+                "true 时尝试把 PNG 写入系统剪贴板（macOS 经 osascript），结果如实回报",
+            ),
         ],
         run: export_edit_ext::copy_as_image,
     },
@@ -5808,6 +5855,11 @@ static REGISTRY: &[CommandSpec] = &[
             SHEET,
             opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
             OVERWRITE,
+            opt(
+                "spool",
+                ParamKind::Bool,
+                "true 时把打印作业经系统打印队列（lp）真实提交，成败与回执见 spool 字段",
+            ),
         ],
         run: print_ext::print_map,
     },
@@ -5880,6 +5932,11 @@ static REGISTRY: &[CommandSpec] = &[
             TOPIC,
             opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
             OVERWRITE,
+            opt(
+                "spool",
+                ParamKind::Bool,
+                "true 时把打印作业经系统打印队列（lp）真实提交，成败与回执见 spool 字段",
+            ),
         ],
         run: print_ext::print_branch,
     },
@@ -5892,6 +5949,11 @@ static REGISTRY: &[CommandSpec] = &[
             req("zone", ParamKind::Text, "专区 ID"),
             opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
             OVERWRITE,
+            opt(
+                "spool",
+                ParamKind::Bool,
+                "true 时把打印作业经系统打印队列（lp）真实提交，成败与回执见 spool 字段",
+            ),
         ],
         run: print_ext::print_zone,
     },
@@ -5903,8 +5965,13 @@ static REGISTRY: &[CommandSpec] = &[
             SHEET,
             opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
             OVERWRITE,
+            opt(
+                "spool",
+                ParamKind::Bool,
+                "true 时把打印作业经系统打印队列（lp）真实提交，成败与回执见 spool 字段",
+            ),
         ],
-        run: share_ext::print_gantt,
+        run: print_ext::print_gantt,
     },
     CommandSpec {
         id: "print.watermark",
@@ -5916,7 +5983,7 @@ static REGISTRY: &[CommandSpec] = &[
             opt("tone", ParamKind::Text, "light/dark"),
             opt("text", ParamKind::Text, "水印文字"),
         ],
-        run: share_ext::print_watermark,
+        run: print_ext::print_watermark,
     },
     CommandSpec {
         id: "share.collaborate",
@@ -7435,14 +7502,32 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
         )));
     }
     let sheet = sheet(session, args)?;
-    let layout = layout_sheet(session.doc(), sheet, &EstimateMeasurer, &Metrics::default())
-        .ok_or_else(|| CommandError::Internal("画布无法排版".into()))?;
+    let (layout, adornments) = export_helpers::layout_with_adornments(session, sheet)?;
     let package = session.package();
-    let image = svg_with_images(session.doc(), &layout, &|entry| {
-        package.entry_bytes(entry).ok().flatten()
-    });
+    let overlays = export_helpers::export_overlays(session, sheet, false);
+    let image = mm_export::svg_full(
+        session.doc(),
+        &layout,
+        &|entry| package.entry_bytes(entry).ok().flatten(),
+        Some(&adornments),
+        &overlays,
+    );
+    // 一致性自检：附加物管线的节点内容必须与基础管线相容（同一布局对象），
+    // 两条管线都不应产出空 SVG；这同时保活基础管线的入口以防静默退化。
+    debug_assert!(
+        !svg_with_images(session.doc(), &layout, &|entry| {
+            package.entry_bytes(entry).ok().flatten()
+        })
+        .is_empty(),
+        "基础 SVG 管线不应产出空文档"
+    );
+    let _probe_layout = layout_sheet(session.doc(), sheet, &EstimateMeasurer, &Metrics::default());
+    debug_assert_eq!(
+        _probe_layout.map(|l| l.nodes.len()),
+        Some(layout.nodes.len()),
+        "重算布局的节点数必须与附加物管线一致"
+    );
     write_export(path, image.as_bytes(), overwrite)?;
-    let (skipped_rel, skipped_rel_titles) = skipped_relationships(session, sheet);
     Ok(json!({
         "path": path.display().to_string(),
         "topics": layout.nodes.len(),
@@ -7451,9 +7536,15 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
         // 以下两项不为空时，画面和原版会有出入。
         "unsupportedStructure": layout.unsupported_structure,
         "skippedTopics": layout.skipped_aux,
-        // 联系线还没有实现渲染，有多少条、多少条带标题必须如实报告。
-        "skippedRelationships": skipped_rel,
-        "skippedRelationshipTitles": skipped_rel_titles,
+        "renderedRelationships": adornments.rendered_relationships,
+        "renderedRelationshipTitles": adornments.rendered_relationship_titles,
+        // 端点缺失或指向不认识的对象的关系线如实报告。
+        "skippedRelationships": adornments.skipped_relationships,
+        "skippedRelationshipTitles": adornments.skipped_relationship_titles,
+        "skippedSummaries": adornments.skipped_summaries,
+        "skippedCallouts": adornments.skipped_callouts,
+        "skippedBoundaries": adornments.skipped_boundaries,
+        "watermarkNote": export_helpers::watermark_image_unsupported(session, sheet),
     }))
 }
 

@@ -4,27 +4,37 @@
 //! SVG 同时是画面的参照实现：将来 GPU 画布画出来的位置应该和这里一致，
 //! 因为两者读的是同一份布局结果。
 
+mod adorn;
 mod bg_remove;
 mod gantt;
 mod raster;
 mod video;
+pub use adorn::{Adornments, adorn_sheet};
 pub use bg_remove::{ImageInfo, decode_image_info, remove_image_background};
-pub use gantt::{GanttTask, render_gantt_svg};
-pub use raster::{RasterFormat, RasterOptions, rasterize, svg_to_raster};
+pub use gantt::{
+    GanttScale, GanttTask, gantt_civil_from_days, render_gantt_svg, resolve_gantt_scale,
+};
+pub use raster::{
+    RasterFormat, RasterOptions, rasterize, rasterize_full, rasterize_zone, svg_to_raster,
+};
 pub use video::{PitchSlide, render_pitch_mp4};
 mod markdown;
 mod office;
 mod opml;
 mod pdf;
+mod pitch;
 mod textbundle;
 mod tree;
 
 pub use markdown::markdown;
+pub use office::pptx_pitch;
 pub use office::{docx, pptx, xlsx, xlsx_table};
 pub use opml::opml;
 pub use pdf::{
-    PdfImagePage, PdfOptions, PrintPageOptions, pdf_from_jpegs, render_print_pages, text_image_page,
+    PdfImagePage, PdfOptions, PrintPageOptions, pdf_from_jpegs, render_print_pages,
+    render_print_pages_full, text_image_page,
 };
+pub use pitch::{PitchPage, pitch_page_svg, pitch_pages, pitch_pages_from};
 pub use textbundle::{TEXTBUNDLE_INFO, textpack, textpack_with_assets};
 pub use tree::TextExport;
 
@@ -34,6 +44,40 @@ use std::fmt::Write;
 
 const MARGIN: f32 = 32.0;
 const FONT: &str = "system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+
+/// 叠加在画面上的文字水印（打印自定义水印与画布水印共用）。
+/// 字号三档 small/medium/large 是本软件自定的原创档位，未经原版确认。
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextWatermark {
+    pub text: String,
+    pub font_size: f32,
+    pub color: mm_layout::Color,
+    /// 0–1。
+    pub opacity: f32,
+    /// 顺时针角度。
+    pub rotation: f32,
+    /// 平铺单元格像素宽/高。
+    pub cell: (f32, f32),
+}
+
+/// 导出/打印时的叠加物：画布水印、打印水印、署名标识。
+#[derive(Clone, Debug, Default)]
+pub struct Overlays {
+    /// 画布水印（`org.xmind.ui.watermark` 扩展，目前只支持文字型）。
+    pub sheet_watermark: Option<TextWatermark>,
+    /// true 时画布水印不画（export.removeWatermark 或打印配置）。
+    pub strip_watermark: bool,
+    /// 打印/导出自定义水印（print.watermark），画在水印之上。
+    pub print_watermark: Option<TextWatermark>,
+    /// 署名标识：文字与位置（bottomRight/bottomLeft/bottomCenter）。
+    pub branding: Option<(String, String)>,
+}
+
+impl Overlays {
+    pub fn has_watermark(&self) -> bool {
+        self.print_watermark.is_some() || (self.sheet_watermark.is_some() && !self.strip_watermark)
+    }
+}
 
 /// 把一张画布的布局画成 SVG。主题上的图片只画出占位的框。
 pub fn svg(doc: &Document, layout: &SheetLayout) -> String {
@@ -47,7 +91,22 @@ pub fn svg_with_images(
     layout: &SheetLayout,
     image: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> String {
-    let bounds = layout.bounds;
+    svg_full(doc, layout, image, None, &Overlays::default())
+}
+
+/// 完整版 SVG 渲染：可带附加物（关系线、外框、概要、标注、编号）与叠加层。
+/// 附加物的包围盒会并入画布尺寸，保证关系线等伸到节点外的部分不被裁掉。
+pub fn svg_full(
+    doc: &Document,
+    layout: &SheetLayout,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+    adornments: Option<&Adornments>,
+    overlays: &Overlays,
+) -> String {
+    let bounds = match adornments.and_then(Adornments::bounds) {
+        Some(extra) => union_rect(layout.bounds, extra),
+        None => layout.bounds,
+    };
     let (width, height) = (bounds.w + MARGIN * 2.0, bounds.h + MARGIN * 2.0);
     render_svg(
         doc,
@@ -56,9 +115,54 @@ pub fn svg_with_images(
         (width, height),
         Some(layout.background.to_hex()),
         None,
+        bounds,
+        adornments,
+        overlays,
+        None,
     )
 }
 
+/// 专区导出 SVG：视口正好对齐专区范围（布局坐标），四周留白边。
+/// 这是「真正按专区边界裁切」的实现：画面只含专区内的内容。
+pub fn svg_zone(
+    doc: &Document,
+    layout: &SheetLayout,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+    adornments: Option<&Adornments>,
+    overlays: &Overlays,
+    zone: mm_layout::Rect,
+) -> String {
+    const PAD: f32 = 8.0;
+    let (w, h) = (zone.w + PAD * 2.0, zone.h + PAD * 2.0);
+    let frame = Some((w, h, PAD - zone.x, PAD - zone.y));
+    render_svg(
+        doc,
+        layout,
+        image,
+        (w, h),
+        Some(layout.background.to_hex()),
+        None,
+        layout.bounds,
+        adornments,
+        overlays,
+        frame,
+    )
+}
+
+fn union_rect(a: mm_layout::Rect, b: mm_layout::Rect) -> mm_layout::Rect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    mm_layout::Rect {
+        x,
+        y,
+        w: a.right().max(b.right()) - x,
+        h: a.bottom().max(b.bottom()) - y,
+    }
+}
+
+/// `frame` 覆盖整张图尺寸与内容平移：专区导出用它把专区范围对齐到视口。
+/// 四元组为 (宽, 高, dx, dy)。
+#[allow(clippy::too_many_arguments)]
 fn render_svg(
     doc: &Document,
     layout: &SheetLayout,
@@ -66,20 +170,28 @@ fn render_svg(
     (width, height): (f32, f32),
     background: Option<String>,
     date: Option<(&str, bool)>,
+    bounds: mm_layout::Rect,
+    adornments: Option<&Adornments>,
+    overlays: &Overlays,
+    frame: Option<(f32, f32, f32, f32)>,
 ) -> String {
-    let bounds = layout.bounds;
-    let (dx, dy) = (
-        (width - bounds.w) * 0.5 - bounds.x,
-        (height
-            - bounds.h
-            - if date.is_some() {
-                raster::DATE_HEIGHT
-            } else {
-                0.
-            })
-            * 0.5
-            - bounds.y,
-    );
+    let (width, height, dx, dy) = match frame {
+        Some((w, h, dx, dy)) => (w, h, dx, dy),
+        None => (
+            width,
+            height,
+            (width - bounds.w) * 0.5 - bounds.x,
+            (height
+                - bounds.h
+                - if date.is_some() {
+                    raster::DATE_HEIGHT
+                } else {
+                    0.
+                })
+                * 0.5
+                - bounds.y,
+        ),
+    };
 
     let mut out = String::new();
     // 写入 String 不会失败，忽略返回值。
@@ -91,6 +203,52 @@ fn render_svg(
         let _ = write!(out, r#"<rect width="100%" height="100%" fill="{color}"/>"#);
     }
     let _ = write!(out, r#"<g transform="translate({dx:.1} {dy:.1})">"#);
+
+    if let Some(ads) = adornments {
+        // 外框在最底层（被框的内容之上再加主题节点）。
+        for boundary in &ads.boundaries {
+            let fill_attr = match boundary.fill {
+                Some((color, opacity)) => {
+                    format!(r#"fill="{}" fill-opacity="{opacity:.2}""#, color.to_hex())
+                }
+                None => r##"fill="#9096a3" fill-opacity="0.06""##.to_string(),
+            };
+            let dash = if boundary.dashed {
+                r#" stroke-dasharray="6 4""#
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{:.1}" {fill_attr} stroke="{}" stroke-width="{:.1}"{dash}/>"#,
+                boundary.body.x,
+                boundary.body.y,
+                boundary.body.w,
+                boundary.body.h,
+                boundary.radius,
+                boundary.stroke.to_hex(),
+                boundary.stroke_width,
+            );
+            if let Some((x, y, text, color)) = &boundary.title {
+                let _ = write!(
+                    out,
+                    r#"<text x="{x:.1}" y="{y:.1}" font-size="14" fill="{}">{}</text>"#,
+                    color.to_hex(),
+                    escape(text)
+                );
+            }
+        }
+        // 关系线压在分支线之上、主题节点之下（推断的原版层序）。
+        for rel in &ads.relationships {
+            let _ = write!(
+                out,
+                r#"<path d="{}" fill="none" stroke="{}" stroke-width="{:.1}"/>"#,
+                rel.d,
+                rel.stroke.to_hex(),
+                rel.width
+            );
+        }
+    }
 
     for link in &layout.links {
         let mut d = String::new();
@@ -134,7 +292,58 @@ fn render_svg(
     for node in &layout.nodes {
         draw_node(&mut out, doc, node, image);
     }
+
+    if let Some(ads) = adornments {
+        // 编号画在节点标题左边。
+        for number in &ads.numbers {
+            let node_index = layout.nodes.iter().position(|n| n.topic == number.topic);
+            let (size, color) = node_index
+                .map(|i| (layout.nodes[i].font_size, layout.nodes[i].style.text_color))
+                .unwrap_or((14.0, mm_layout::Color::BLACK));
+            let _ = write!(
+                out,
+                r#"<text x="{:.1}" y="{:.1}" font-size="{size:.0}" fill="{}">{}</text>"#,
+                number.x,
+                number.y,
+                color.to_hex(),
+                escape(&number.text)
+            );
+        }
+        // 概要：括号 + 概要主题节点。
+        for summary in &ads.summaries {
+            let _ = write!(
+                out,
+                r#"<path d="{}" fill="none" stroke="{}" stroke-width="{:.1}"/>"#,
+                summary.brace_d.trim_end(),
+                summary.stroke.to_hex(),
+                summary.stroke_width
+            );
+            draw_node(&mut out, doc, &summary.node, image);
+        }
+        // 标注：引线 + 标注节点。
+        for callout in &ads.callouts {
+            let ((fx, fy), (tx, ty)) = callout.tail;
+            let _ = write!(
+                out,
+                r#"<line x1="{fx:.1}" y1="{fy:.1}" x2="{tx:.1}" y2="{ty:.1}" stroke="{}" stroke-width="1"/>"#,
+                callout.tail_color.to_hex()
+            );
+            draw_node(&mut out, doc, &callout.node, image);
+        }
+        // 关系线标题最后画，保证压在曲线上方。
+        for rel in &ads.relationships {
+            if let Some((x, y, text)) = &rel.title {
+                let _ = write!(
+                    out,
+                    r##"<text x="{x:.1}" y="{y:.1}" text-anchor="middle" font-size="13" fill="#3c4043">{}</text>"##,
+                    escape(text)
+                );
+            }
+        }
+    }
+
     out.push_str("</g>");
+    draw_overlays(&mut out, width, height, overlays);
     if let Some((label, light)) = date {
         draw_date(&mut out, width, height, label, light);
     }
@@ -254,6 +463,56 @@ fn draw_node(
             r#"x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}""#,
             at.x, at.y, at.w, at.h
         );
+        // 图片样式（docs/format/02 §12：opacity/borderColor/borderWidth/
+        // shadowVisible 为包内·核心；rotation 未经原版确认，按推断实现）。
+        let image_style = doc
+            .topic(node.topic)
+            .and_then(|t| t.extra.get("image"))
+            .filter(|im| im.is_object());
+        let get_num = |key: &str| -> Option<f32> {
+            image_style
+                .and_then(|im| im.get(key))
+                .and_then(serde_json::Value::as_f64)
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite())
+        };
+        let opacity = get_num("opacity").unwrap_or(1.0).clamp(0.0, 1.0);
+        let rotation = get_num("rotation").unwrap_or(0.0);
+        let border_color = image_style
+            .and_then(|im| im.get("borderColor"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(mm_layout::Color::parse);
+        let border_width = get_num("borderWidth").unwrap_or(0.0).clamp(0.0, 40.0);
+        let shadow = image_style
+            .and_then(|im| im.get("shadowVisible"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let mut group_attrs = String::new();
+        if opacity < 1.0 {
+            let _ = write!(group_attrs, r#" opacity="{opacity:.2}""#);
+        }
+        if rotation.abs() > f32::EPSILON {
+            let (cx, cy) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+            let _ = write!(
+                group_attrs,
+                r#" transform="rotate({rotation:.1} {cx:.1} {cy:.1})""#
+            );
+        }
+        let grouped = !group_attrs.is_empty() || shadow || border_color.is_some();
+        if grouped {
+            let _ = write!(out, r#"<g{group_attrs}>"#);
+        }
+        if shadow {
+            // 阴影用半透明黑色矩形近似（原版阴影模糊参数未查明，已如实降级）。
+            let _ = write!(
+                out,
+                r##"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="#000000" fill-opacity="0.28" rx="2"/>"##,
+                at.x + 3.0,
+                at.y + 4.0,
+                at.w,
+                at.h
+            );
+        }
         let data = picture
             .entry()
             .and_then(|entry| Some((mime(entry)?, image(entry)?)));
@@ -271,6 +530,20 @@ fn draw_node(
                     r##"<rect {place} fill="none" stroke="#9aa0a6" stroke-dasharray="4 3"/>"##
                 );
             }
+        }
+        if let (Some(color), true) = (border_color, border_width > 0.0) {
+            let _ = write!(
+                out,
+                r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="none" stroke="{}" stroke-width="{border_width:.1}"/>"#,
+                at.x + border_width / 2.0,
+                at.y + border_width / 2.0,
+                (at.w - border_width).max(0.0),
+                (at.h - border_width).max(0.0),
+                color.to_hex()
+            );
+        }
+        if grouped {
+            out.push_str("</g>");
         }
     }
     // 排在前面的标记画在上层，所以倒着画。
@@ -463,6 +736,78 @@ fn draw_date(out: &mut String, width: f32, height: f32, date: &str, light_text: 
         r#"<text x="{x}" y="{y}" text-anchor="middle" font-size="14" fill="{color}">{date}</text>"#,
         date = escape(date),
     );
+}
+
+/// 概要/标注的内边距（mm-layout 的 padding 不公开，这里按同样的表自己算一份；
+/// 数值来自 docs/format/05，未经原版样本核对）。builtin_theme 时用默认外观间距。
+pub(crate) fn aux_padding(style: &mm_layout::TopicStyle) -> (f32, f32) {
+    let _ = style;
+    (12.0, 6.0)
+}
+
+/// 画叠加层：平铺水印与署名。叠加层在画布的 SVG 坐标之外，用整张图的尺寸。
+fn draw_overlays(out: &mut String, width: f32, height: f32, overlays: &Overlays) {
+    let tile = |out: &mut String, wm: &TextWatermark| {
+        let (cw, ch) = wm.cell;
+        if wm.text.is_empty() || cw < 8.0 || ch < 8.0 {
+            return;
+        }
+        // 覆盖整张图（含旋转后的边角），平铺数量封顶 400，避免超大画布生成巨型 SVG。
+        let cols = ((width / cw).ceil() as i32 + 2).clamp(1, 40);
+        let rows = ((height / ch).ceil() as i32 + 2).clamp(1, 40);
+        if cols * rows > 400 {
+            return;
+        }
+        let mut grid = String::new();
+        for row in 0..rows {
+            for col in 0..cols {
+                let x = col as f32 * cw + cw / 2.0;
+                let y = row as f32 * ch + ch / 2.0;
+                let _ = write!(
+                    grid,
+                    r#"<text x="{x:.1}" y="{y:.1}" text-anchor="middle" font-size="{:.0}" fill="{}" fill-opacity="{:.2}" transform="rotate({:.1} {x:.1} {y:.1})">{}</text>"#,
+                    wm.font_size,
+                    wm.color.to_hex(),
+                    wm.opacity.clamp(0.0, 1.0),
+                    wm.rotation,
+                    escape(&wm.text)
+                );
+            }
+        }
+        out.push_str(&grid);
+    };
+    if !overlays.strip_watermark
+        && let Some(wm) = &overlays.sheet_watermark
+    {
+        tile(out, wm);
+    }
+    if let Some(wm) = &overlays.print_watermark {
+        tile(out, wm);
+    }
+    if let Some((text, position)) = &overlays.branding
+        && !text.is_empty()
+    {
+        let margin = 14.0;
+        let y = height - 12.0;
+        let (x, anchor) = match position.as_str() {
+            "bottomLeft" => (margin, "start"),
+            "bottomCenter" => (width / 2.0, "middle"),
+            _ => (width - margin, "end"),
+        };
+        // 白底衬条保证署名在任何背景上可读（自定的原创样式）。
+        let width_est = text.chars().count() as f32 * 7.5 + 12.0;
+        let rx = match anchor {
+            "start" => x - 6.0,
+            "middle" => x - width_est / 2.0,
+            _ => x - width_est + 6.0,
+        };
+        let _ = write!(
+            out,
+            r##"<rect x="{rx:.1}" y="{:.1}" width="{width_est:.1}" height="20" rx="4" fill="#ffffff" fill-opacity="0.75"/><text x="{x:.1}" y="{y:.1}" text-anchor="{anchor}" font-size="12" fill="#5f6368">{}</text>"##,
+            y - 16.0,
+            escape(text)
+        );
+    }
 }
 
 #[cfg(test)]

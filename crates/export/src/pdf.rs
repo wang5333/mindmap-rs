@@ -4,7 +4,8 @@
 //! 图片 XObject 填满页面（页面大小等于图像像素数，1 像素记 1 点）。
 //! 只写导出所需的最小对象：目录、页树、页、内容流、图像。
 
-use crate::raster::{RasterFormat, RasterOptions, rasterize, svg_to_jpeg};
+use crate::raster::{RasterFormat, RasterOptions, svg_to_jpeg};
+use crate::{Adornments, Overlays};
 use mm_layout::SheetLayout;
 use mm_model::Document;
 
@@ -50,6 +51,9 @@ pub struct PrintPageOptions {
     pub split_rows: usize,
     pub monochrome: bool,
     pub background: bool,
+    /// 打印专区时：专区范围（布局坐标），打印源图按专区视口渲染。
+    /// `None` 表示打印整张画布。
+    pub zone_rect: Option<mm_layout::Rect>,
 }
 
 impl Default for PrintPageOptions {
@@ -64,6 +68,7 @@ impl Default for PrintPageOptions {
             split_rows: 1,
             monochrome: false,
             background: true,
+            zone_rect: None,
         }
     }
 }
@@ -101,6 +106,19 @@ pub fn render_print_pages(
     opts: &PrintPageOptions,
     image: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<PdfImagePage>, String> {
+    render_print_pages_full(doc, layout, opts, image, None, &Overlays::default())
+}
+
+/// 完整版打印分页：附加物参与画面，叠加层（打印水印/画布水印）进入像素，
+/// `opts.crop` 按归一化范围裁切打印源图（专区打印用）。
+pub fn render_print_pages_full(
+    doc: &Document,
+    layout: &SheetLayout,
+    opts: &PrintPageOptions,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+    adornments: Option<&Adornments>,
+    overlays: &Overlays,
+) -> Result<Vec<PdfImagePage>, String> {
     let cols = opts.split_cols.clamp(1, 20);
     let rows = opts.split_rows.clamp(1, 20);
     let (page_w, page_h) = paper_points(&opts.page_size, &opts.orientation);
@@ -112,7 +130,24 @@ pub fn render_print_pages(
     if !opts.background {
         raster_opts.background = Some([255, 255, 255]);
     }
-    let (png, _, _, _) = rasterize(&raster_opts, None, RasterFormat::Png, doc, layout, image)?;
+    let png = if let Some(zone) = opts.zone_rect {
+        // 专区打印：打印源图按专区视口渲染（与专区导出同一套裁切）。
+        let svg = crate::svg_zone(doc, layout, image, adornments, overlays, zone);
+        let (bytes, _, _) = crate::raster::svg_to_raster(&svg, RasterFormat::Png)?;
+        bytes
+    } else {
+        crate::rasterize_full(
+            &raster_opts,
+            None,
+            RasterFormat::Png,
+            doc,
+            layout,
+            image,
+            adornments,
+            overlays,
+        )?
+        .0
+    };
     let mut rgb_img = image::load_from_memory(&png)
         .map_err(|e| format!("解码打印图像失败：{e}"))?
         .to_rgb8();

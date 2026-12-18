@@ -3,7 +3,7 @@
 use resvg::{tiny_skia, usvg};
 use std::sync::OnceLock;
 
-use super::{Document, SheetLayout, render_svg};
+use super::{Adornments, Document, Overlays, SheetLayout, render_svg, union_rect};
 
 /// 系统字体缓存，全局只初始化一次。
 static FONT_DB: OnceLock<usvg::FontdbResolver> = OnceLock::new();
@@ -90,6 +90,35 @@ pub fn rasterize(
     layout: &SheetLayout,
     image: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<(Vec<u8>, u32, u32, usize), String> {
+    rasterize_full(
+        options,
+        date,
+        format,
+        doc,
+        layout,
+        image,
+        None,
+        &Overlays::default(),
+    )
+}
+
+/// 完整版位图渲染：附加物（关系线、外框、概要、标注、编号）参与画面与画布尺寸，
+/// 叠加层（水印、署名）画在图像上。
+#[allow(clippy::too_many_arguments)]
+pub fn rasterize_full(
+    options: &RasterOptions,
+    date: Option<&str>,
+    format: RasterFormat,
+    doc: &Document,
+    layout: &SheetLayout,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+    adornments: Option<&Adornments>,
+    overlays: &Overlays,
+) -> Result<(Vec<u8>, u32, u32, usize), String> {
+    let bounds = match adornments.and_then(Adornments::bounds) {
+        Some(extra) => union_rect(layout.bounds, extra),
+        None => layout.bounds,
+    };
     use std::cell::Cell;
     let remaining = Cell::new((16 * 1024 * 1024usize, 16_000_000u64));
     let loaded = Cell::new(0usize);
@@ -137,8 +166,8 @@ pub fn rasterize(
         (0.0, 0.0)
     };
     let outer = fit_ratio(
-        (layout.bounds.w + margin * 2.0).max(footer_width) + extra,
-        layout.bounds.h + margin * 2.0 + extra + footer_height,
+        (bounds.w + margin * 2.0).max(footer_width) + extra,
+        bounds.h + margin * 2.0 + extra + footer_height,
         options.aspect,
     )?;
     let size = (outer.0 - extra, outer.1 - extra);
@@ -159,7 +188,9 @@ pub fn rasterize(
             background.is_some() && (299 * r as u32 + 587 * g as u32 + 114 * b as u32) < 128000;
         (label, light)
     });
-    let svg = render_svg(doc, layout, safe_image, size, background, date);
+    let svg = render_svg(
+        doc, layout, safe_image, size, background, date, bounds, adornments, overlays, None,
+    );
     let skipped = layout
         .nodes
         .iter()
@@ -223,6 +254,36 @@ pub fn rasterize(
     }
     let bytes = format.encode(&pixmap)?;
 
+    Ok((bytes, w, h, skipped))
+}
+
+/// 专区位图导出：先渲染整张画布（含附加物与叠加层），再把画面平移到
+/// 专区视口重新栅格化，产出正好按专区边界裁切的位图。
+/// 返回 `(图像字节, 宽, 高, 跳过图片数)`。
+pub fn rasterize_zone(
+    format: RasterFormat,
+    doc: &Document,
+    layout: &SheetLayout,
+    image: &dyn Fn(&str) -> Option<Vec<u8>>,
+    adornments: Option<&Adornments>,
+    overlays: &Overlays,
+    zone: mm_layout::Rect,
+) -> Result<(Vec<u8>, u32, u32, usize), String> {
+    use std::cell::Cell;
+    let loaded = Cell::new(0usize);
+    let counting: &dyn Fn(&str) -> Option<Vec<u8>> = &|name: &str| {
+        let bytes = image(name)?;
+        loaded.set(loaded.get() + 1);
+        Some(bytes)
+    };
+    let svg = super::svg_zone(doc, layout, counting, adornments, overlays, zone);
+    let (bytes, w, h) = svg_to_raster(&svg, format)?;
+    let skipped = layout
+        .nodes
+        .iter()
+        .filter(|n| n.image.is_some())
+        .count()
+        .saturating_sub(loaded.get());
     Ok((bytes, w, h, skipped))
 }
 

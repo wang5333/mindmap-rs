@@ -3690,8 +3690,11 @@ fn svg_export_reports_skipped_relationships() {
     let dir = TempDir::new("svg-rel-report");
     let path = dir.path("rel.svg");
     let v = ok(&mut s, "file.export.svg", json!({ "path": path }));
-    assert_eq!(v["skippedRelationships"], 2);
-    assert_eq!(v["skippedRelationshipTitles"], 2);
+    // P1 攻坚后关系线已渲染为贝塞尔曲线+标题文本（见 p1_export.rs 的逐元素断言），
+    // skipped* 归零；端点缺失的关系线仍会如实计入 skipped*。
+    assert_eq!(v["skippedRelationships"], 0);
+    assert_eq!(v["skippedRelationshipTitles"], 0);
+    assert_eq!(v["renderedRelationships"], 2);
 }
 
 // P1 攻坚并行批次测试模块（占位，各批次在其中追加真实行为测试）。

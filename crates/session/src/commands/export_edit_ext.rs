@@ -3,7 +3,7 @@
 
 use super::{Args, flag, id_of, required_topic, sheet, text, topic, write_export};
 use crate::{CommandError, Session};
-use mm_export::{RasterFormat, svg_with_images};
+use mm_export::RasterFormat;
 use mm_layout::{EstimateMeasurer, Metrics, layout_branch, layout_sheet};
 use mm_model::{Op, TopicKey};
 use serde_json::{Value, json};
@@ -232,10 +232,228 @@ pub(super) fn export_branch(session: &mut Session, args: &Args) -> Result<Value,
                 "topics": result.topics,
             }))
         }
+        "pdf" => {
+            // 分支 PDF：真实分支图（含分支内附加物）装进单页 PDF。
+            let (layout, adornments) =
+                super::export_helpers::branch_layout_adornments(session, sheet_idx, key)?;
+            let image = |name: &str| -> Option<Vec<u8>> {
+                session.package().entry_bytes(name).ok().flatten()
+            };
+            let overlays = super::export_helpers::export_overlays(session, sheet_idx, false);
+            let (jpeg, width, height, _) = mm_export::rasterize_full(
+                &session.view().raster,
+                None,
+                RasterFormat::Jpeg,
+                session.doc(),
+                &layout,
+                &image,
+                Some(&adornments),
+                &overlays,
+            )
+            .map_err(CommandError::BadArgs)?;
+            let page = mm_export::PdfImagePage {
+                jpeg,
+                width,
+                height,
+            };
+            let bytes = mm_export::pdf_from_jpegs(&[page])
+                .ok_or_else(|| CommandError::BadArgs("无法生成分支 PDF".into()))?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "topic": id_of(session, key),
+                "sheetIndex": sheet_idx,
+                "format": "pdf",
+                "path": path.display().to_string(),
+                "topics": layout.nodes.len(),
+                "bytes": bytes.len(),
+            }))
+        }
+        "docx" => {
+            let (bytes, stats) =
+                mm_export::docx(session.doc(), key).map_err(CommandError::BadArgs)?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "topic": id_of(session, key),
+                "sheetIndex": sheet_idx,
+                "format": "docx",
+                "path": path.display().to_string(),
+                "topics": stats.topics,
+                "skippedTopics": stats.skipped_topics,
+            }))
+        }
+        "xlsx" => {
+            let (bytes, stats) =
+                mm_export::xlsx(session.doc(), key).map_err(CommandError::BadArgs)?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "topic": id_of(session, key),
+                "sheetIndex": sheet_idx,
+                "format": "xlsx",
+                "path": path.display().to_string(),
+                "topics": stats.topics,
+                "skippedTopics": stats.skipped_topics,
+            }))
+        }
+        "pptx" => {
+            // 分支演说序列：分支根为封面，其余逐主题一页。
+            let pages = mm_export::pitch_pages_from(session.doc(), key, key);
+            if pages.is_empty() {
+                return Err(CommandError::BadArgs("分支没有可导出的演说页面".into()));
+            }
+            let (layout, _) =
+                super::export_helpers::branch_layout_adornments(session, sheet_idx, key)?;
+            let bytes = mm_export::pptx_pitch(&pages, &layout.background.to_hex())
+                .map_err(CommandError::BadArgs)?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "topic": id_of(session, key),
+                "sheetIndex": sheet_idx,
+                "format": "pptx",
+                "path": path.display().to_string(),
+                "slides": pages.len(),
+                "topics": pages.len(),
+            }))
+        }
+        "textbundle" | "textpack" => {
+            // 分支 TextBundle/TextPack：Markdown 目录结构（无图片资源——分支渲染图不进包，
+            // 与全图导出行为一致）。
+            let title = session
+                .doc()
+                .topic(key)
+                .map(|t| t.title_str().to_string())
+                .unwrap_or_else(|| "分支".into());
+            let result = mm_export::markdown(session.doc(), key);
+            let md = format!("# {title}\n\n{}", result.text);
+            if format == "textbundle" {
+                write_textbundle_dir(path, &md, overwrite)?;
+            } else {
+                write_textpack_zip(path, &md, overwrite)?;
+            }
+            Ok(json!({
+                "topic": id_of(session, key),
+                "sheetIndex": sheet_idx,
+                "format": format,
+                "path": path.display().to_string(),
+                "topics": result.topics,
+            }))
+        }
         other => Err(CommandError::BadArgs(format!(
             "不支持的分支导出格式 {other}"
         ))),
     }
+}
+
+/// TextBundle 目录写入（text.md + info.json）。
+fn write_textbundle_dir(path: &Path, markdown: &str, overwrite: bool) -> Result<(), CommandError> {
+    if path.exists() {
+        if !overwrite {
+            return Err(CommandError::BadArgs(format!(
+                "{} 已存在；确认覆盖请加 overwrite: true",
+                path.display()
+            )));
+        }
+        if path.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        } else {
+            std::fs::remove_file(path)?;
+        }
+    }
+    std::fs::create_dir_all(path)?;
+    std::fs::write(path.join("text.md"), markdown)?;
+    std::fs::write(
+        path.join("info.json"),
+        r#"{"type":"net.daringfireball.markdown","version":2,"transient":false}"#,
+    )?;
+    Ok(())
+}
+
+/// TextPack：textbundle 目录的 zip 打包（Stored，与 mm-export 的包内读法配套）。
+fn write_textpack_zip(path: &Path, markdown: &str, overwrite: bool) -> Result<(), CommandError> {
+    if path.exists() && !overwrite {
+        return Err(CommandError::BadArgs(format!(
+            "{} 已存在；确认覆盖请加 overwrite: true",
+            path.display()
+        )));
+    }
+    let files = [
+        ("text.md".to_string(), markdown.as_bytes().to_vec()),
+        (
+            "info.json".to_string(),
+            br#"{"type":"net.daringfireball.markdown","version":2,"transient":false}"#.to_vec(),
+        ),
+    ];
+    let bytes = zip_stored(&files);
+    write_export(path, &bytes, overwrite)
+}
+
+/// 最小 Stored zip 打包（本地文件头 + 中央目录），与 mm-export 的 zip_package 同源写法。
+fn zip_stored(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4096);
+    let mut central = Vec::with_capacity(1024);
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        let name_bytes = name.as_bytes();
+        // 本地文件头
+        out.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // Stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+        // 中央目录
+        central.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+    let cd_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
 }
 
 // ---- 6. export.zone ----
@@ -251,7 +469,7 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
     }
     let path = Path::new(path_str);
     let overwrite = flag(args, "overwrite") == Some(true);
-    let format = detect_image_format(text(args, "format"), path)?;
+    let format = detect_zone_format(text(args, "format"), path)?;
 
     let zone = session.doc().sheets()[sheet_idx]
         .extra
@@ -292,23 +510,51 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
 
-    let layout = layout_sheet(
-        session.doc(),
-        sheet_idx,
-        &EstimateMeasurer,
-        &Metrics::default(),
-    )
-    .ok_or_else(|| CommandError::Internal("画布无法排版".into()))?;
+    let (layout, adornments) = super::export_helpers::layout_with_adornments(session, sheet_idx)?;
+    // 专区范围（文件坐标，原点在中心主题锚点）→ 布局坐标矩形；
+    // 换算假设未经原版确认（docs/observed 无专区坐标的逆向记录）。
+    let zone_rect =
+        super::export_helpers::zone_rect_in_layout(&layout, zone_x, zone_y, zone_w, zone_h)
+            .ok_or_else(|| CommandError::Internal("画布无法排版".into()))?;
+
+    let image =
+        |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
+    let overlays = super::export_helpers::export_overlays(session, sheet_idx, true);
+
+    // 文档格式：PDF 用专区视口渲染图装单页；Office/Markdown 按 items 列表导出文档结构。
+    if matches!(format, "pdf" | "docx" | "xlsx" | "pptx" | "markdown") {
+        return export_zone_document(
+            session,
+            sheet_idx,
+            zone_id,
+            &title,
+            &zone,
+            format,
+            path,
+            overwrite,
+            &layout,
+            &adornments,
+            &overlays,
+            zone_rect,
+        );
+    }
 
     let (width, height) = match format {
         "svg" => {
-            let package = session.package();
-            let raw_svg = svg_with_images(session.doc(), &layout, &|entry| {
-                package.entry_bytes(entry).ok().flatten()
-            });
-            let cropped = crop_svg_viewbox(&raw_svg, zone_x, zone_y, zone_w, zone_h);
-            write_export(path, cropped.as_bytes(), overwrite)?;
-            (zone_w.round() as u32, zone_h.round() as u32)
+            // 真正按专区视口裁切：SVG 画布正好是专区范围，区外内容被视口裁掉。
+            let svg = mm_export::svg_zone(
+                session.doc(),
+                &layout,
+                &image,
+                Some(&adornments),
+                &overlays,
+                zone_rect,
+            );
+            write_export(path, svg.as_bytes(), overwrite)?;
+            (
+                zone_rect.w.ceil() as u32 + 16,
+                zone_rect.h.ceil() as u32 + 16,
+            )
         }
         "png" | "jpeg" => {
             let rf = if format == "png" {
@@ -316,16 +562,14 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
             } else {
                 RasterFormat::Jpeg
             };
-            let image = |name: &str| -> Option<Vec<u8>> {
-                session.package().entry_bytes(name).ok().flatten()
-            };
-            let (bytes, w, h, _) = mm_export::rasterize(
-                &session.view().raster,
-                None,
+            let (bytes, w, h, _) = mm_export::rasterize_zone(
                 rf,
                 session.doc(),
                 &layout,
                 &image,
+                Some(&adornments),
+                &overlays,
+                zone_rect,
             )
             .map_err(CommandError::BadArgs)?;
             write_export(path, &bytes, overwrite)?;
@@ -347,6 +591,215 @@ pub(super) fn export_zone(session: &mut Session, args: &Args) -> Result<Value, C
         "items": item_count,
         "width": width,
         "height": height,
+    }))
+}
+
+// ---- 6b. export.svg ----
+
+/// 专区文档格式导出：PDF 用专区视口渲染；Office/Markdown 按专区 items
+/// 主题层级输出文档结构（items 之外的区级上下文不进文档，如实只含 items）。
+#[allow(clippy::too_many_arguments)]
+fn export_zone_document(
+    session: &Session,
+    sheet_idx: usize,
+    zone_id: &str,
+    title: &str,
+    zone: &Value,
+    format: &str,
+    path: &Path,
+    overwrite: bool,
+    layout: &mm_layout::SheetLayout,
+    adornments: &mm_export::Adornments,
+    overlays: &mm_export::Overlays,
+    zone_rect: mm_layout::Rect,
+) -> Result<Value, CommandError> {
+    let item_count = zone
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if format == "pdf" {
+        let svg = mm_export::svg_zone(
+            session.doc(),
+            layout,
+            &|name| session.package().entry_bytes(name).ok().flatten(),
+            Some(adornments),
+            overlays,
+            zone_rect,
+        );
+        let (jpeg, width, height) =
+            mm_export::svg_to_raster(&svg, RasterFormat::Jpeg).map_err(CommandError::BadArgs)?;
+        let page = mm_export::PdfImagePage {
+            jpeg,
+            width,
+            height,
+        };
+        let bytes = mm_export::pdf_from_jpegs(&[page])
+            .ok_or_else(|| CommandError::BadArgs("无法生成专区 PDF".into()))?;
+        write_export(path, &bytes, overwrite)?;
+        return Ok(json!({
+            "zone": zone_id,
+            "title": title,
+            "sheetIndex": sheet_idx,
+            "format": "pdf",
+            "path": path.display().to_string(),
+            "items": item_count,
+            "width": width,
+            "height": height,
+            "bytes": bytes.len(),
+        }));
+    }
+
+    // Office/Markdown：按 items 顺序收集主题（含各自子树）。多 item 时 Office
+    // 生成器以第一棵为输入，其余如实报告 truncatedItems——不虚构层级。
+    let item_keys: Vec<TopicKey> = zone
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter_map(|id| session.doc().find(id))
+                .collect()
+        })
+        .unwrap_or_default();
+    if item_keys.is_empty() {
+        return Err(CommandError::BadArgs(format!(
+            "专区 {zone_id} 没有有效主题，无法导出文档"
+        )));
+    }
+    if format == "markdown" {
+        let mut md = format!("# {title}\n\n");
+        let mut total = 0usize;
+        for &key in &item_keys {
+            let result = mm_export::markdown(session.doc(), key);
+            total += result.topics;
+            md.push_str(&result.text);
+            md.push('\n');
+        }
+        write_export(path, md.as_bytes(), overwrite)?;
+        return Ok(json!({
+            "zone": zone_id,
+            "title": title,
+            "sheetIndex": sheet_idx,
+            "format": "markdown",
+            "path": path.display().to_string(),
+            "items": item_count,
+            "topics": total,
+        }));
+    }
+
+    let root = item_keys[0];
+    let truncated = item_keys.len().saturating_sub(1);
+    match format {
+        "docx" | "xlsx" => {
+            let (bytes, stats) = match format {
+                "docx" => mm_export::docx(session.doc(), root),
+                _ => mm_export::xlsx(session.doc(), root),
+            }
+            .map_err(CommandError::BadArgs)?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "zone": zone_id,
+                "title": title,
+                "sheetIndex": sheet_idx,
+                "format": format,
+                "path": path.display().to_string(),
+                "items": item_count,
+                "topics": stats.topics,
+                "truncatedItems": truncated,
+            }))
+        }
+        "pptx" => {
+            let pages = mm_export::pitch_pages_from(session.doc(), root, root);
+            if pages.is_empty() {
+                return Err(CommandError::BadArgs("专区主题没有可导出的演说页面".into()));
+            }
+            let bytes = mm_export::pptx_pitch(&pages, &layout.background.to_hex())
+                .map_err(CommandError::BadArgs)?;
+            write_export(path, &bytes, overwrite)?;
+            Ok(json!({
+                "zone": zone_id,
+                "title": title,
+                "sheetIndex": sheet_idx,
+                "format": "pptx",
+                "path": path.display().to_string(),
+                "items": item_count,
+                "slides": pages.len(),
+                "truncatedItems": truncated,
+            }))
+        }
+        other => Err(CommandError::BadArgs(format!(
+            "不支持的专区文档格式 {other}"
+        ))),
+    }
+}
+
+/// `export.svg`：按 export.image.content 范围导出 SVG（当前画布/分支）。
+/// allSheets 范围导出多文件 `<stem>-N.svg` 并返回 files 数组。
+pub(super) fn export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let path_str =
+        text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
+    let path = Path::new(path_str);
+    if !path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        return Err(CommandError::BadArgs(
+            "export.svg 的路径要以 .svg 结尾".into(),
+        ));
+    }
+    let overwrite = flag(args, "overwrite") == Some(true);
+    let content = session
+        .preference(IMAGE_CONTENT_KEY)
+        .and_then(Value::as_str)
+        .unwrap_or("currentSheet")
+        .to_string();
+    let sheet_idx = sheet(session, args)?;
+    let branch = if content == "branch" {
+        topic(session, args, "topic")?.or_else(|| session.branch_root(sheet_idx))
+    } else {
+        None
+    };
+
+    let targets: Vec<usize> = if content == "allSheets" {
+        (0..session.doc().sheets().len()).collect()
+    } else {
+        vec![sheet_idx]
+    };
+    let mut files = Vec::new();
+    for (n, &idx) in targets.iter().enumerate() {
+        let (layout, adornments) = match branch {
+            Some(k) if idx == sheet_idx => {
+                super::export_helpers::branch_layout_adornments(session, idx, k)?
+            }
+            _ => super::export_helpers::layout_with_adornments(session, idx)?,
+        };
+        let image =
+            |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
+        let overlays = super::export_helpers::export_overlays(session, idx, false);
+        let svg = mm_export::svg_full(session.doc(), &layout, &image, Some(&adornments), &overlays);
+        let target = if targets.len() > 1 {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sheet");
+            path.with_file_name(format!("{stem}-{}.svg", n + 1))
+        } else {
+            path.to_path_buf()
+        };
+        write_export(&target, svg.as_bytes(), overwrite)?;
+        files.push(json!({
+            "path": target.display().to_string(),
+            "sheetIndex": idx,
+            "width": layout.bounds.w,
+            "height": layout.bounds.h,
+            "topics": layout.nodes.len(),
+            "renderedRelationships": adornments.rendered_relationships,
+            "skippedRelationships": adornments.skipped_relationships,
+        }));
+    }
+    Ok(json!({
+        "path": if targets.len() > 1 { Value::Null } else { json!(path_str) },
+        "files": files,
+        "content": content,
+        "branch": branch.map(|k| id_of(session, k)),
     }))
 }
 
@@ -386,28 +839,34 @@ pub(super) fn copy_as_image(session: &mut Session, args: &Args) -> Result<Value,
     }
     .ok_or_else(|| CommandError::Internal("画布无法排版".into()))?;
 
-    let (width, height, byte_len, data_url) = if format == "svg" {
-        let package = session.package();
-        let svg = svg_with_images(session.doc(), &layout, &|entry| {
-            package.entry_bytes(entry).ok().flatten()
-        });
+    let adornments = match branch_key {
+        Some(k) => super::export_helpers::branch_layout_adornments(session, sheet_idx, k)?.1,
+        None => super::export_helpers::layout_with_adornments(session, sheet_idx)?.1,
+    };
+    let overlays = super::export_helpers::export_overlays(session, sheet_idx, false);
+    let image =
+        |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
+
+    let (width, height, byte_len, data_url, png_bytes) = if format == "svg" {
+        let svg = mm_export::svg_full(session.doc(), &layout, &image, Some(&adornments), &overlays);
         let encoded = encode_base64(svg.as_bytes());
         (
             layout.bounds.w.ceil() as u32,
             layout.bounds.h.ceil() as u32,
             svg.len(),
             format!("data:image/svg+xml;base64,{encoded}"),
+            None,
         )
     } else {
-        let image =
-            |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
-        let (bytes, w, h, _) = mm_export::rasterize(
+        let (bytes, w, h, _) = mm_export::rasterize_full(
             &session.view().raster,
             None,
             RasterFormat::Png,
             session.doc(),
             &layout,
             &image,
+            Some(&adornments),
+            &overlays,
         )
         .map_err(CommandError::BadArgs)?;
         let encoded = encode_base64(&bytes);
@@ -416,7 +875,22 @@ pub(super) fn copy_as_image(session: &mut Session, args: &Args) -> Result<Value,
             h,
             bytes.len(),
             format!("data:image/png;base64,{encoded}"),
+            Some(bytes),
         )
+    };
+
+    // 系统剪贴板写入：`clipboard: true` 时尝试（macOS 经 osascript 写 PNG）。
+    // SVG 没有原生剪贴板类型，写 PNG 版本。成败与原因如实回报，不假装成功。
+    let clipboard = if flag(args, "clipboard") == Some(true) {
+        write_image_clipboard(
+            png_bytes.as_deref(),
+            session,
+            &layout,
+            &adornments,
+            &overlays,
+        )
+    } else {
+        json!({ "requested": false })
     };
 
     Ok(json!({
@@ -427,7 +901,105 @@ pub(super) fn copy_as_image(session: &mut Session, args: &Args) -> Result<Value,
         "height": height,
         "bytes": byte_len,
         "dataUrl": data_url,
+        "clipboard": clipboard,
     }))
+}
+
+/// 把 PNG 字节写进系统剪贴板。返回如实状态对象：
+/// `{ requested, written, note? }`。失败不报错——剪贴板不是引擎职责，
+/// 但失败原因必须写清楚。svg 格式时先渲染 PNG 版本再写。
+#[allow(clippy::too_many_arguments)]
+fn write_image_clipboard(
+    png_bytes: Option<&[u8]>,
+    session: &Session,
+    layout: &mm_layout::SheetLayout,
+    adornments: &mm_export::Adornments,
+    overlays: &mm_export::Overlays,
+) -> Value {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (
+            png_bytes, format, session, sheet_idx, branch_key, layout, adornments, overlays,
+        );
+        return json!({
+            "requested": true,
+            "written": false,
+            "note": "当前平台未实现图片剪贴板（macOS 经 osascript 写入）",
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SVG 请求时先栅格化一个 PNG 版本。
+        let owned;
+        let bytes: &[u8] = match png_bytes {
+            Some(b) => b,
+            None => {
+                let image = |name: &str| -> Option<Vec<u8>> {
+                    session.package().entry_bytes(name).ok().flatten()
+                };
+                match mm_export::rasterize_full(
+                    &session.view().raster,
+                    None,
+                    RasterFormat::Png,
+                    session.doc(),
+                    layout,
+                    &image,
+                    Some(adornments),
+                    overlays,
+                ) {
+                    Ok((b, _, _, _)) => {
+                        owned = b;
+                        &owned
+                    }
+                    Err(e) => {
+                        return json!({
+                            "requested": true,
+                            "written": false,
+                            "note": format!("无法栅格化 PNG 版本：{e}"),
+                        });
+                    }
+                }
+            }
+        };
+        // osascript 写 PNG 数据：先落临时文件，再 set clipboard to (read ... as «class PNGf»)。
+        let dir = std::env::temp_dir().join(format!("mm-clip-{}", std::process::id()));
+        if std::fs::create_dir_all(&dir).is_err() {
+            return json!({ "requested": true, "written": false, "note": "无法创建临时目录" });
+        }
+        let file = dir.join("clipboard.png");
+        if std::fs::write(&file, bytes).is_err() {
+            return json!({ "requested": true, "written": false, "note": "无法写临时文件" });
+        }
+        let script = format!(
+            "set the clipboard to (read (POSIX file \"{}\") as «class PNGf»)",
+            file.display()
+        );
+        let result = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .output();
+        let _ = std::fs::remove_file(&file);
+        match result {
+            Ok(out) if out.status.success() => json!({
+                "requested": true,
+                "written": true,
+                "note": Value::Null,
+            }),
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                json!({
+                    "requested": true,
+                    "written": false,
+                    "note": format!("osascript 失败：{stderr}"),
+                })
+            }
+            Err(e) => json!({
+                "requested": true,
+                "written": false,
+                "note": format!("无法执行 osascript：{e}"),
+            }),
+        }
+    }
 }
 
 // ---- 8. edit.spellCheck ----
@@ -787,20 +1359,14 @@ fn render_branch_to_path(
     format: &str,
     overwrite: bool,
 ) -> Result<(u32, u32, usize), CommandError> {
-    let layout = layout_branch(
-        session.doc(),
-        sheet_idx,
-        Some(branch_key),
-        &EstimateMeasurer,
-        &Metrics::default(),
-    )
-    .ok_or_else(|| CommandError::Internal("分支无法排版".into()))?;
+    let (layout, adornments) =
+        super::export_helpers::branch_layout_adornments(session, sheet_idx, branch_key)?;
     let topics = layout.nodes.len();
+    let image =
+        |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
+    let overlays = super::export_helpers::export_overlays(session, sheet_idx, true);
     if format == "svg" {
-        let package = session.package();
-        let svg = svg_with_images(session.doc(), &layout, &|entry| {
-            package.entry_bytes(entry).ok().flatten()
-        });
+        let svg = mm_export::svg_full(session.doc(), &layout, &image, Some(&adornments), &overlays);
         write_export(path, svg.as_bytes(), overwrite)?;
         return Ok((
             layout.bounds.w.ceil() as u32,
@@ -813,15 +1379,15 @@ fn render_branch_to_path(
     } else {
         RasterFormat::Jpeg
     };
-    let image =
-        |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
-    let (bytes, w, h, _) = mm_export::rasterize(
+    let (bytes, w, h, _) = mm_export::rasterize_full(
         &session.view().raster,
         None,
         rf,
         session.doc(),
         &layout,
         &image,
+        Some(&adornments),
+        &overlays,
     )
     .map_err(CommandError::BadArgs)?;
     write_export(path, &bytes, overwrite)?;
@@ -834,7 +1400,8 @@ fn detect_branch_format<'a>(
 ) -> Result<&'a str, CommandError> {
     if let Some(fmt) = explicit {
         return match fmt {
-            "png" | "jpeg" | "jpg" | "svg" | "markdown" | "md" | "opml" => Ok(match fmt {
+            "png" | "jpeg" | "jpg" | "svg" | "markdown" | "md" | "opml" | "pdf" | "docx"
+            | "xlsx" | "pptx" | "textbundle" | "textpack" => Ok(match fmt {
                 "jpg" => "jpeg",
                 "md" => "markdown",
                 other => other,
@@ -855,19 +1422,28 @@ fn detect_branch_format<'a>(
         "svg" => Ok("svg"),
         "md" | "markdown" => Ok("markdown"),
         "opml" => Ok("opml"),
+        "pdf" => Ok("pdf"),
+        "docx" => Ok("docx"),
+        "xlsx" => Ok("xlsx"),
+        "pptx" => Ok("pptx"),
+        "textbundle" => Ok("textbundle"),
+        "textpack" => Ok("textpack"),
         _ => Ok("png"),
     }
 }
 
-fn detect_image_format<'a>(
-    explicit: Option<&'a str>,
-    path: &Path,
-) -> Result<&'a str, CommandError> {
+/// 专区导出格式检测：图片格式之外补 PDF 与 Office 文档（docx/xlsx/pptx）。
+fn detect_zone_format<'a>(explicit: Option<&'a str>, path: &Path) -> Result<&'a str, CommandError> {
     if let Some(fmt) = explicit {
         return match fmt {
-            "png" | "jpeg" | "jpg" | "svg" => Ok(if fmt == "jpg" { "jpeg" } else { fmt }),
+            "png" | "jpeg" | "jpg" | "svg" | "pdf" | "docx" | "xlsx" | "pptx" | "markdown"
+            | "md" => Ok(match fmt {
+                "jpg" => "jpeg",
+                "md" => "markdown",
+                other => other,
+            }),
             other => Err(CommandError::BadArgs(format!(
-                "不支持的图片导出格式 {other}"
+                "不支持的专区导出格式 {other}"
             ))),
         };
     }
@@ -879,6 +1455,11 @@ fn detect_image_format<'a>(
     match ext.as_str() {
         "svg" => Ok("svg"),
         "jpg" | "jpeg" => Ok("jpeg"),
+        "pdf" => Ok("pdf"),
+        "docx" => Ok("docx"),
+        "xlsx" => Ok("xlsx"),
+        "pptx" => Ok("pptx"),
+        "md" | "markdown" => Ok("markdown"),
         _ => Ok("png"),
     }
 }
@@ -900,21 +1481,6 @@ fn sanitize_filename(raw: &str, fallback_index: usize) -> String {
     } else {
         trimmed.chars().take(48).collect()
     }
-}
-
-fn crop_svg_viewbox(svg: &str, x: f64, y: f64, w: f64, h: f64) -> String {
-    let Some(start) = svg.find("viewBox=\"") else {
-        return svg.to_string();
-    };
-    let rest = &svg[start + 9..];
-    let Some(end) = rest.find('"') else {
-        return svg.to_string();
-    };
-    let mut out = String::with_capacity(svg.len() + 32);
-    out.push_str(&svg[..start + 9]);
-    out.push_str(&format!("{x:.1} {y:.1} {w:.1} {h:.1}"));
-    out.push_str(&rest[end..]);
-    out
 }
 
 fn encode_base64(input: &[u8]) -> String {

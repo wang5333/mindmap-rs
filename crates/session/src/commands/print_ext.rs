@@ -4,12 +4,10 @@
 
 use super::{Args, flag, index, required_topic, sheet, text, write_export};
 use crate::{CommandError, Session};
-use mm_export::{
-    PdfImagePage, PrintPageOptions, pdf_from_jpegs, render_print_pages, text_image_page,
-};
-use mm_layout::{EstimateMeasurer, Metrics, layout_branch, layout_sheet};
+use mm_export::{PdfImagePage, PrintPageOptions, pdf_from_jpegs};
 use serde_json::{Map, Value, json};
 use std::path::Path;
+use std::process::Command;
 
 pub(super) const PRINT_CONFIG_KEY: &str = "printConfig";
 const RATE_US_KEY: &str = "appRateUs";
@@ -129,6 +127,7 @@ fn print_page_options(cfg: &Map<String, Value>) -> PrintPageOptions {
             .get("background")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        zone_rect: None,
     }
 }
 
@@ -137,29 +136,178 @@ fn render_sheet_pdf_pages(
     sheet_idx: usize,
     branch: Option<mm_model::TopicKey>,
     cfg: &Map<String, Value>,
-) -> Result<Vec<PdfImagePage>, CommandError> {
-    let layout = if branch.is_some() {
-        layout_branch(
-            session.doc(),
-            sheet_idx,
-            branch,
-            &EstimateMeasurer,
-            &Metrics::default(),
-        )
-    } else {
-        layout_sheet(
-            session.doc(),
-            sheet_idx,
-            &EstimateMeasurer,
-            &Metrics::default(),
-        )
-    }
-    .ok_or_else(|| CommandError::BadArgs("无法计算打印布局".into()))?;
-
-    let opts = print_page_options(cfg);
+    zone: Option<mm_layout::Rect>,
+) -> Result<(Vec<PdfImagePage>, mm_export::Adornments), CommandError> {
+    let (layout, adornments) = match branch {
+        Some(key) => super::export_helpers::branch_layout_adornments(session, sheet_idx, key)?,
+        None => super::export_helpers::layout_with_adornments(session, sheet_idx)?,
+    };
+    let mut opts = print_page_options(cfg);
+    opts.zone_rect = zone;
     let image =
         |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
-    render_print_pages(session.doc(), &layout, &opts, &image).map_err(CommandError::BadArgs)
+    let overlays = mm_export::Overlays {
+        sheet_watermark: super::export_helpers::sheet_watermark_overlay(session, sheet_idx),
+        strip_watermark: super::export_helpers::print_strip_watermark(session),
+        print_watermark: super::export_helpers::print_watermark_overlay(cfg),
+        branding: None,
+    };
+    let pages = mm_export::render_print_pages_full(
+        session.doc(),
+        &layout,
+        &opts,
+        &image,
+        Some(&adornments),
+        &overlays,
+    )
+    .map_err(CommandError::BadArgs)?;
+    Ok((pages, adornments))
+}
+
+// ---- 系统打印队列（macOS/Unix 走 CUPS 的 lpstat/lp 命令行）----
+
+/// 枚举系统打印机（真实系统接口）。Unix 用 `lpstat -a`，输出按行解析；
+/// 失败时如实返回错误信息，不伪造设备列表。
+pub(crate) fn enumerate_printers() -> Result<(Vec<String>, Option<String>), String> {
+    #[cfg(target_os = "windows")]
+    {
+        // Windows 的 Get-Printer 依赖 PowerShell 执行策略，headless 环境无法验证，
+        // 如实报告不支持。
+        return Ok((Vec::new(), Some("windows 暂不支持打印机枚举".into())));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let output = match Command::new("lpstat").arg("-a").output() {
+            Ok(o) => o,
+            Err(e) => return Err(format!("无法执行 lpstat：{e}")),
+        };
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("lpstat 失败：{stderr}"));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let printers: Vec<String> = stdout
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        Ok((printers, None))
+    }
+}
+
+/// 系统默认打印机（`lpstat -d`）。拿不到时返回 `None`。
+fn default_printer() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let output = Command::new("lpstat").arg("-d").output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // 形如 "system default destination: xxx"
+        stdout
+            .split(':')
+            .nth(1)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+/// 把 PDF 字节提交到系统打印队列。返回作业回执文本或明确错误。
+/// 实现路径：写临时文件 → `lp -n <copies> [-d printer] <file>`。
+/// 任何一步失败都如实报错；不存在的打印机会被 lp 拒绝并透传错误。
+pub(crate) fn spool_pdf(
+    bytes: &[u8],
+    printer: Option<&str>,
+    copies: u64,
+    title: &str,
+) -> Result<Value, CommandError> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = (bytes, printer, copies, title);
+        return Err(CommandError::BadArgs(
+            "windows 暂不支持打印队列提交（macOS/Unix 经 lp 提交）".into(),
+        ));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if bytes.is_empty() || !bytes.starts_with(b"%PDF-") {
+            return Err(CommandError::BadArgs("打印作业必须是 PDF 字节".into()));
+        }
+        // 打印机存在性校验：能枚举时按名字核对，枚举不到（无打印服务）则让 lp 自己报错。
+        if let Some(name) = printer
+            && name != "System Default"
+            && let Ok((printers, _)) = enumerate_printers()
+            && !printers.is_empty()
+            && !printers.iter().any(|p| p == name)
+        {
+            return Err(CommandError::BadArgs(format!(
+                "打印机 {name} 不存在，可用：{}",
+                printers.join("、")
+            )));
+        }
+        let dir = std::env::temp_dir().join(format!("mm-print-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| CommandError::Io(e.to_string()))?;
+        let file = dir.join(format!("job-{}.pdf", uuidish()));
+        std::fs::write(&file, bytes).map_err(|e| CommandError::Io(e.to_string()))?;
+        let mut cmd = Command::new("lp");
+        cmd.arg("-n").arg(copies.max(1).to_string());
+        cmd.arg("-t").arg(title);
+        if let Some(name) = printer.filter(|p| *p != "System Default") {
+            cmd.arg("-d").arg(name);
+        }
+        cmd.arg(&file);
+        let output = cmd.output().map_err(|e| {
+            CommandError::BadArgs(format!("无法执行 lp（系统打印服务不可用？）：{e}"))
+        })?;
+        let _ = std::fs::remove_file(&file);
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            return Ok(json!({
+                "spooled": true,
+                "receipt": stdout,
+                "copies": copies,
+                "printer": printer.unwrap_or("System Default"),
+            }));
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(CommandError::BadArgs(format!("lp 拒绝打印作业：{stderr}")))
+    }
+}
+
+fn uuidish() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// 打印命令共用的提交入口：`spool=true` 时把页面打成 PDF 经 lp 提交，
+/// 成功/失败都如实体现在返回里；失败时整条命令报错。
+fn maybe_spool(
+    args: &Args,
+    cfg: &Map<String, Value>,
+    pages: &[PdfImagePage],
+    job_title: &str,
+) -> Result<Option<Value>, CommandError> {
+    if flag(args, "spool") != Some(true) {
+        return Ok(None);
+    }
+    let bytes =
+        pdf_from_jpegs(pages).ok_or_else(|| CommandError::BadArgs("没有可打印的页面".into()))?;
+    let printer = cfg.get("printer").and_then(Value::as_str).unwrap_or("");
+    let printer = if printer.is_empty() || printer == "System Default" {
+        default_printer()
+    } else {
+        Some(printer.to_string())
+    };
+    let copies = cfg.get("copies").and_then(Value::as_u64).unwrap_or(1);
+    let receipt = spool_pdf(&bytes, printer.as_deref(), copies, job_title)?;
+    Ok(Some(receipt))
 }
 
 fn maybe_write_pdf(
@@ -226,9 +374,13 @@ pub(super) fn print_map(session: &mut Session, args: &Args) -> Result<Value, Com
 
     let tiles = tiles_per_sheet(&cfg);
     let mut pages = Vec::with_capacity(indices.len().saturating_mul(tiles));
+    let mut rendered_relationships = 0usize;
     for &idx in &indices {
-        pages.extend(render_sheet_pdf_pages(session, idx, None, &cfg)?);
+        let (sheet_pages, adornments) = render_sheet_pdf_pages(session, idx, None, &cfg, None)?;
+        rendered_relationships += adornments.rendered_relationships;
+        pages.extend(sheet_pages);
     }
+    let spooled = maybe_spool(args, &cfg, &pages, "思维导图")?;
     let written = maybe_write_pdf(path_arg, &pages, overwrite)?;
     let copies = cfg.get("copies").and_then(Value::as_u64).unwrap_or(1);
 
@@ -242,6 +394,8 @@ pub(super) fn print_map(session: &mut Session, args: &Args) -> Result<Value, Com
         "background": cfg.get("background").cloned().unwrap_or(json!(true)),
         "path": written.as_ref().map(|(p, _)| p.as_str()),
         "bytes": written.as_ref().map(|(_, b)| *b),
+        "renderedRelationships": rendered_relationships,
+        "spool": spooled.unwrap_or(Value::Null),
         "settings": Value::Object(cfg),
     }))
 }
@@ -271,10 +425,23 @@ pub(super) fn print_printer(session: &mut Session, args: &Args) -> Result<Value,
         }
         cfg.insert("duplex".into(), json!(duplex));
     }
+    // 真实系统接口枚举打印机（lpstat）；查询失败时如实回报，不伪造列表。
+    let (available, enum_error) = match enumerate_printers() {
+        Ok((list, note)) => (list, note),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let system_default = if available.is_empty() {
+        None
+    } else {
+        default_printer()
+    };
     let out = json!({
         "printer": cfg.get("printer").cloned().unwrap_or(json!("System Default")),
         "copies": cfg.get("copies").cloned().unwrap_or(json!(1)),
         "duplex": cfg.get("duplex").cloned().unwrap_or(json!("none")),
+        "availablePrinters": available,
+        "systemDefault": system_default,
+        "enumerationNote": enum_error,
     });
     session.set_preference(PRINT_CONFIG_KEY, Value::Object(cfg))?;
     Ok(out)
@@ -409,7 +576,8 @@ pub(super) fn print_branch(session: &mut Session, args: &Args) -> Result<Value, 
         .unwrap_or_default();
     let topic_count = session.doc().walk(key).count();
     let cfg = load_print_config(session);
-    let pages = render_sheet_pdf_pages(session, sheet_idx, Some(key), &cfg)?;
+    let (pages, _) = render_sheet_pdf_pages(session, sheet_idx, Some(key), &cfg, None)?;
+    let spooled = maybe_spool(args, &cfg, &pages, "分支打印")?;
     let overwrite = flag(args, "overwrite") == Some(true);
     let written = maybe_write_pdf(text(args, "path"), &pages, overwrite)?;
 
@@ -421,6 +589,7 @@ pub(super) fn print_branch(session: &mut Session, args: &Args) -> Result<Value, 
         "copies": cfg.get("copies").cloned().unwrap_or(json!(1)),
         "path": written.as_ref().map(|(p, _)| p.as_str()),
         "bytes": written.as_ref().map(|(_, b)| *b),
+        "spool": spooled.unwrap_or(Value::Null),
     }))
 }
 
@@ -457,34 +626,163 @@ pub(super) fn print_zone(session: &mut Session, args: &Args) -> Result<Value, Co
         })
         .unwrap_or_default();
 
-    let mut lines: Vec<(usize, String)> = Vec::new();
-    for id in &item_ids {
-        let label = session
-            .doc()
-            .find(id)
-            .and_then(|k| session.doc().topic(k))
-            .map(|t| t.title_str().to_string())
-            .unwrap_or_else(|| id.clone());
-        lines.push((0, label));
-    }
-    if lines.is_empty() {
-        lines.push((0, "(空专区)".into()));
-    }
+    // 专区范围（position/size，文件坐标系，原点在中心主题锚点，未经原版确认）。
+    let pos = zone.get("position").filter(|p| p.is_object());
+    let size = zone.get("size").filter(|p| p.is_object());
+    let zx = pos
+        .and_then(|p| p.get("x"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let zy = pos
+        .and_then(|p| p.get("y"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let zw = size
+        .and_then(|p| p.get("width"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let zh = size
+        .and_then(|p| p.get("height"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let has_rect = zw > 0.0 && zh > 0.0;
 
     let cfg = load_print_config(session);
-    let page = text_image_page(&title, &lines).map_err(CommandError::BadArgs)?;
+    // 计算布局得到专区在布局坐标里的矩形；专区没有有效范围时如实报错。
+    let (layout, _) = super::export_helpers::layout_with_adornments(session, sheet_idx)?;
+    let zone_rect = if has_rect {
+        super::export_helpers::zone_rect_in_layout(&layout, zx, zy, zw, zh)
+    } else {
+        None
+    };
+    let Some(zone_rect) = zone_rect else {
+        return Err(CommandError::BadArgs(format!(
+            "专区 {zone_id} 没有有效的范围（position/size），无法按边界打印"
+        )));
+    };
+    let (pages, _) = render_sheet_pdf_pages(session, sheet_idx, None, &cfg, Some(zone_rect))?;
+    let spooled = maybe_spool(args, &cfg, &pages, &format!("专区打印：{title}"))?;
     let overwrite = flag(args, "overwrite") == Some(true);
-    let written = maybe_write_pdf(text(args, "path"), &[page], overwrite)?;
-    let tiles = tiles_per_sheet(&cfg);
+    let written = maybe_write_pdf(text(args, "path"), &pages, overwrite)?;
 
     Ok(json!({
         "zone": zone_id,
         "title": title,
         "sheetIndex": sheet_idx,
         "items": item_ids.len(),
-        "pagesPerCopy": tiles,
+        "pagesPerCopy": pages.len(),
         "copies": cfg.get("copies").cloned().unwrap_or(json!(1)),
         "path": written.as_ref().map(|(p, _)| p.as_str()),
         "bytes": written.as_ref().map(|(_, b)| *b),
+        "spool": spooled.unwrap_or(Value::Null),
     }))
+}
+
+/// 11. `print.gantt`：打印甘特图（真实时间轴渲染，与 gantt.exportImage 同一幅画）。
+pub(super) fn print_gantt(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let sheet_idx = sheet(session, args)?;
+    let cfg = load_print_config(session);
+    let page = &session.doc().sheets()[sheet_idx];
+    let title = page.title.as_deref().unwrap_or("画布").to_string();
+    let tasks = super::tools_ext::collect_gantt_tasks(session, sheet_idx);
+    let task_count = tasks.len();
+    let (svg, _, _) = mm_export::render_gantt_svg(&title, &tasks);
+
+    let overwrite = flag(args, "overwrite") == Some(true);
+    let (jpeg, width, height) = mm_export::svg_to_raster(&svg, mm_export::RasterFormat::Jpeg)
+        .map_err(CommandError::BadArgs)?;
+    let img = PdfImagePage {
+        jpeg,
+        width,
+        height,
+    };
+    let pages = vec![img];
+    let spooled = maybe_spool(args, &cfg, &pages, "甘特图")?;
+    let written = if let Some(path_str) = text(args, "path") {
+        let path = Path::new(path_str);
+        if !path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            return Err(CommandError::BadArgs(
+                "打印甘特图输出文件须以 .pdf 结尾".into(),
+            ));
+        }
+        let bytes = pdf_from_jpegs(&pages)
+            .ok_or_else(|| CommandError::BadArgs("无法生成打印页面".into()))?;
+        write_export(path, &bytes, overwrite)?;
+        Some((path_str.to_string(), bytes.len()))
+    } else {
+        None
+    };
+
+    let tiles = tiles_per_sheet(&cfg);
+    Ok(json!({
+        "sheetIndex": sheet_idx,
+        "tasks": task_count,
+        "pagesPerCopy": tiles,
+        "copies": cfg.get("copies").cloned().unwrap_or(json!(1)),
+        "scaleMode": cfg.get("scaleMode").cloned().unwrap_or(json!("fit")),
+        "scalePercent": cfg.get("scalePercent").cloned().unwrap_or(json!(100)),
+        "path": written.as_ref().map(|(p, _)| p.as_str()),
+        "bytes": written.as_ref().map(|(_, b)| *b),
+        "spool": spooled.unwrap_or(Value::Null),
+    }))
+}
+
+/// 12. `print.watermark`：设置打印/导出水印（大小 small/medium/large、深浅 light/dark）。
+///
+/// 配置会被 print.map/print.branch/print.zone 的页面渲染真实消费。
+pub(super) fn print_watermark(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    const WATERMARK_SIZES: &[&str] = &["small", "medium", "large"];
+    const WATERMARK_TONES: &[&str] = &["light", "dark"];
+    let mut cfg = load_print_config(session);
+    let mut wm = cfg
+        .get("watermark")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let cur_enabled = wm.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let has_props = text(args, "size").is_some()
+        || text(args, "tone").is_some()
+        || text(args, "text").is_some();
+    let enabled = flag(args, "enabled").unwrap_or(if has_props { true } else { !cur_enabled });
+    wm.insert("enabled".into(), json!(enabled));
+
+    if let Some(size) = text(args, "size") {
+        if !WATERMARK_SIZES.contains(&size) {
+            return Err(CommandError::BadArgs(format!(
+                "size 仅支持 {}，收到 {size}",
+                WATERMARK_SIZES.join("/")
+            )));
+        }
+        wm.insert("size".into(), json!(size));
+    } else if !wm.contains_key("size") {
+        wm.insert("size".into(), json!("medium"));
+    }
+
+    if let Some(tone) = text(args, "tone") {
+        if !WATERMARK_TONES.contains(&tone) {
+            return Err(CommandError::BadArgs(format!(
+                "tone 仅支持 {}，收到 {tone}",
+                WATERMARK_TONES.join("/")
+            )));
+        }
+        wm.insert("tone".into(), json!(tone));
+    } else if !wm.contains_key("tone") {
+        wm.insert("tone".into(), json!("light"));
+    }
+
+    if let Some(label) = text(args, "text") {
+        wm.insert("text".into(), json!(label.trim()));
+    } else if !wm.contains_key("text") {
+        wm.insert("text".into(), json!("Mindmap"));
+    }
+
+    let out = Value::Object(wm);
+    cfg.insert("watermark".into(), out.clone());
+    session.set_preference(PRINT_CONFIG_KEY, Value::Object(cfg))?;
+    Ok(out)
 }
