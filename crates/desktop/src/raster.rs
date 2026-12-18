@@ -63,6 +63,23 @@ impl App {
             if ui.checkbox(&mut enabled, "PNG 透明背景").changed() {
                 self.run("export.image.transparent", json!({"transparent": enabled}));
             }
+            ui.horizontal_wrapped(|ui| {
+                let presets: [(u32, &str); 6] = [
+                    (0, "直角"),
+                    (8, "圆角 8"),
+                    (16, "圆角 16"),
+                    (32, "圆角 32"),
+                    (64, "圆角 64"),
+                    (128, "圆角 128"),
+                ];
+                for &(n, label) in &presets {
+                    let selected = self.session.view().raster.radius == n;
+                    if ui.selectable_label(selected, label).clicked() {
+                        self.run("export.image.radius", json!({"radius": n}));
+                    }
+                }
+            });
+
             ui.separator();
             ui.horizontal(|ui| {
                 for (label, action) in [

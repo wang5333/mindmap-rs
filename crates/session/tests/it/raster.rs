@@ -399,3 +399,57 @@ fn jpeg_background_color_regression() {
         assert!(actual.abs_diff(expected) <= 5);
     }
 }
+
+#[test]
+fn test_radius_round_corners_png() {
+    let mut s = launch_plan();
+    let dir = TempDir::new("radius_case");
+    let p = dir.path("a.png");
+    ok(
+        &mut s,
+        "export.image.background",
+        json!({"background": "#1234ab"}),
+    );
+    ok(&mut s, "export.image.radius", json!({"radius": 16}));
+    ok(&mut s, "export.png", json!({"path": p}));
+    let img = image::open(&p).unwrap().to_rgba8();
+    let w = img.width();
+    let h = img.height();
+    // 四角应为透明（圆角裁切）
+    let tl = img.get_pixel(0, 0);
+    let tr = img.get_pixel(w - 1, 0);
+    let bl = img.get_pixel(0, h - 1);
+    let br = img.get_pixel(w - 1, h - 1);
+    assert_eq!(tl[3], 0, "左上角应透明");
+    assert_eq!(tr[3], 0, "右上角应透明");
+    assert_eq!(bl[3], 0, "左下角应透明");
+    assert_eq!(br[3], 0, "右下角应透明");
+    // 边中点应不透明
+    let top_mid = img.get_pixel(w / 2, 0);
+    assert_eq!(top_mid.0, [18, 52, 171, 255]);
+    assert!(img.pixels().any(|p| (1..255).contains(&p[3])));
+    let bot_mid = img.get_pixel(w / 2, h - 1);
+    assert!(bot_mid[3] > 0, "下边中点应不透明");
+    // 恢复直角
+    ok(&mut s, "export.image.radius", json!({"radius": 0}));
+    let p2 = dir.path("b.png");
+    ok(&mut s, "export.png", json!({"path": p2}));
+    let img2 = image::open(&p2).unwrap().to_rgba8();
+    let tl2 = img2.get_pixel(0, 0);
+    assert!(tl2[3] > 0, "直角模式左上角应不透明");
+}
+
+#[test]
+fn test_radius_invalid_keeps_previous() {
+    let mut s = launch_plan();
+    ok(&mut s, "export.image.radius", json!({"radius": 32}));
+    assert_eq!(s.view().raster.radius, 32);
+    // 非法值：超出范围
+    let result = run(&mut s, "export.image.radius", json!({"radius": 256}));
+    assert!(result.is_err(), "radius=256 应返回错误");
+    assert_eq!(s.view().raster.radius, 32, "非法值后 radius 应保持 32");
+    // 非法值：缺少参数
+    let result2 = run(&mut s, "export.image.radius", json!({}));
+    assert!(result2.is_err(), "缺少 radius 应返回错误");
+    assert_eq!(s.view().raster.radius, 32, "缺少参数后 radius 应保持 32");
+}

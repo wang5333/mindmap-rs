@@ -118,3 +118,18 @@ pub(super) fn transparent(s: &mut Session, args: &Args) -> Result<Value, Command
     s.view.raster.transparent = val;
     Ok(json!({"transparent": val}))
 }
+
+pub(super) fn radius(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let r = args
+        .get("radius")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| CommandError::BadArgs("缺少 radius 参数".into()))?;
+    if r > 128 {
+        return Err(CommandError::BadArgs(format!(
+            "radius 超出范围 0..=128，收到 {}",
+            r
+        )));
+    }
+    s.view.raster.radius = r as u32;
+    Ok(json!({ "radius": r }))
+}

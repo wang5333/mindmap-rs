@@ -56,6 +56,7 @@ pub struct RasterOptions {
     pub aspect: &'static str,
     pub margin: u32,
     pub background: Option<[u8; 3]>,
+    pub radius: u32,
     pub transparent: bool,
 }
 impl Default for RasterOptions {
@@ -65,6 +66,7 @@ impl Default for RasterOptions {
             aspect: "auto",
             margin: 32,
             background: None,
+            radius: 0,
             transparent: false,
         }
     }
@@ -117,7 +119,9 @@ pub fn rasterize(
         loaded.set(loaded.get() + 1);
         Some(bytes)
     };
-    let margin = options.margin as f32 + ink_padding(layout);
+    let margin = (options.margin as f32)
+        .max((options.radius as f32 * (1.0 - std::f32::consts::FRAC_1_SQRT_2)).ceil())
+        + ink_padding(layout);
     let size = fit_ratio(
         layout.bounds.w + margin * 2.0,
         layout.bounds.h + margin * 2.0,
@@ -181,6 +185,7 @@ pub fn rasterize(
     }
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
+    round_corners(&mut pixmap, options.radius.saturating_mul(scale), format);
     let bytes = format.encode(&pixmap)?;
 
     Ok((bytes, w, h, skipped))
@@ -228,4 +233,41 @@ fn ink_padding(layout: &SheetLayout) -> f32 {
         }
     }
     max_pad.ceil()
+}
+
+fn round_corners(map: &mut tiny_skia::Pixmap, radius: u32, format: RasterFormat) {
+    let w = map.width();
+    let h = map.height();
+    let r = radius.min(w.min(h) / 2);
+    if r == 0 {
+        return;
+    }
+    let bg = if matches!(format, RasterFormat::Jpeg) {
+        255.0
+    } else {
+        0.0
+    };
+    let data = map.data_mut();
+    let w = w as usize;
+    let ri = r as usize;
+    for y in 0..ri {
+        for x in 0..ri {
+            let dx = r as f32 - x as f32 - 0.5;
+            let dy = r as f32 - y as f32 - 0.5;
+            let a = (r as f32 + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+            let positions = [
+                y * w + x,
+                y * w + (w - 1 - x),
+                (h as usize - 1 - y) * w + x,
+                (h as usize - 1 - y) * w + (w - 1 - x),
+            ];
+            for &idx in &positions {
+                let off = idx * 4;
+                for c in 0..4 {
+                    let old = data[off + c] as f32;
+                    data[off + c] = (old * a + bg * (1.0 - a)).round() as u8;
+                }
+            }
+        }
+    }
 }

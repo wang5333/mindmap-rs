@@ -86,3 +86,31 @@ fn image_transparent_from_toolbar() {
     assert!(h.state().session().view().raster.transparent);
     assert!(!h.state().session().is_dirty());
 }
+
+#[test]
+fn test_desktop_radius_buttons() {
+    let mut h = harness();
+    for radius in &[16u32, 0, 64] {
+        // 打开图片导出菜单（egui 菜单点击后关闭，需重新打开）
+        h.get_by_label("图片导出").click();
+        h.run();
+
+        // 点击对应圆角按钮
+        let label = if *radius == 0 {
+            "直角".to_string()
+        } else {
+            format!("圆角 {}", radius)
+        };
+        h.get_by_label(&label).click();
+        h.run();
+
+        // 断言桌面状态中圆角值已生效
+        let state = h.state();
+        let raster = &state.session().view().raster;
+        assert_eq!(
+            raster.radius, *radius,
+            "圆角值不匹配: 期望 {}, 实际 {}",
+            radius, raster.radius
+        );
+    }
+}

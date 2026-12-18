@@ -1434,6 +1434,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::transparent,
     },
     CommandSpec {
+        id: "export.image.radius",
+        title: "设置图片导出圆角",
+        effect: Effect::View,
+        params: &[req(
+            "radius",
+            ParamKind::Index,
+            "半径 0 到 128 像素，默认 0。随缩放变化，PNG 角外透明，JPEG 角外白色",
+        )],
+        run: raster::radius,
+    },
+    CommandSpec {
         id: "export.png",
         title: "导出当前画布为 PNG",
         effect: Effect::File,
