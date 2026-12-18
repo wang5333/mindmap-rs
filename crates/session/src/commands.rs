@@ -37,6 +37,7 @@ pub(super) mod structure;
 pub use structure::auto_balance;
 mod media_elements;
 mod prefs_ext;
+mod print_ext;
 mod structure_ext;
 mod style;
 mod task;
@@ -5620,6 +5621,113 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::View,
         params: &[DISCARD],
         run: app_ext::app_close_all_windows,
+    },
+    CommandSpec {
+        id: "app.rateUs",
+        title: "提交应用星级评价与评语，或记录稍后提醒状态",
+        effect: Effect::View,
+        params: &[
+            opt("rating", ParamKind::Index, "评分 1–5"),
+            opt("comment", ParamKind::Text, "评价内容"),
+            opt("dismiss", ParamKind::Bool, "true 稍后提醒/不再提示"),
+        ],
+        run: print_ext::app_rate_us,
+    },
+    CommandSpec {
+        id: "print.map",
+        title: "打印当前画布或当前文件全部画布，可选输出可打印 PDF 文件",
+        effect: Effect::File,
+        params: &[
+            opt("scope", ParamKind::Text, "current（默认）或 all"),
+            SHEET,
+            opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
+            OVERWRITE,
+        ],
+        run: print_ext::print_map,
+    },
+    CommandSpec {
+        id: "print.printer",
+        title: "选择打印机、份数与双面打印模式",
+        effect: Effect::View,
+        params: &[
+            opt("printer", ParamKind::Text, "打印机名称"),
+            opt("copies", ParamKind::Index, "打印份数 1–999"),
+            opt("duplex", ParamKind::Text, "none/longEdge/shortEdge"),
+        ],
+        run: print_ext::print_printer,
+    },
+    CommandSpec {
+        id: "print.pageSize",
+        title: "设置打印页面尺寸、方向与页边距",
+        effect: Effect::View,
+        params: &[
+            opt("size", ParamKind::Text, "A3/A4/A5/Letter/Legal/Tabloid/B5"),
+            opt("orientation", ParamKind::Text, "portrait 或 landscape"),
+            opt("margins", ParamKind::Text, "none/narrow/normal/wide"),
+        ],
+        run: print_ext::print_page_size,
+    },
+    CommandSpec {
+        id: "print.scale",
+        title: "设置打印缩放模式（fit/actual/custom）与自定义百分比",
+        effect: Effect::View,
+        params: &[
+            opt("mode", ParamKind::Text, "fit（默认）/actual/custom"),
+            opt(
+                "percent",
+                ParamKind::Index,
+                "custom 模式下的缩放百分比 10–400",
+            ),
+        ],
+        run: print_ext::print_scale,
+    },
+    CommandSpec {
+        id: "print.split",
+        title: "设置拆分为多页打印（列数 × 行数）",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("columns", ParamKind::Index, "横向列数 1–20"),
+            opt("rows", ParamKind::Index, "纵向行数 1–20"),
+        ],
+        run: print_ext::print_split,
+    },
+    CommandSpec {
+        id: "print.background",
+        title: "开关打印画布背景色",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: print_ext::print_background,
+    },
+    CommandSpec {
+        id: "print.monochrome",
+        title: "开关黑白打印模式",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: print_ext::print_monochrome,
+    },
+    CommandSpec {
+        id: "print.branch",
+        title: "打印指定分支，可选输出可打印 PDF 文件",
+        effect: Effect::File,
+        params: &[
+            TOPIC,
+            opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
+            OVERWRITE,
+        ],
+        run: print_ext::print_branch,
+    },
+    CommandSpec {
+        id: "print.zone",
+        title: "打印指定专区，可选输出可打印 PDF 文件",
+        effect: Effect::File,
+        params: &[
+            SHEET,
+            req("zone", ParamKind::Text, "专区 ID"),
+            opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
+            OVERWRITE,
+        ],
+        run: print_ext::print_zone,
     },
     CommandSpec {
         id: "style.rel.shape",
