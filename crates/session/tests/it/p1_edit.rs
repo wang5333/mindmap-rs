@@ -624,3 +624,94 @@ fn p1_37_open_attachment_launches_system_opener_and_reports() {
     assert_eq!(v3["openRequested"], false);
     assert_eq!(v3["openAttempted"], false);
 }
+
+// ---------- #532 pref.shortcuts 搜索/录入/冲突/重设持久化 ----------
+
+#[test]
+fn p1_532_shortcuts_persist_across_restart_and_validate_input() {
+    let dir = TempDir::new("p1-532-keys");
+    let prefs_path = dir.path("cfg/preferences.json");
+
+    let mut first = Session::blank();
+    first
+        .load_preferences(std::path::PathBuf::from(&prefs_path))
+        .unwrap();
+    // 录入：edit.undo 改自定义键位，制造与 redo 的冲突
+    let set1 = ok(
+        &mut first,
+        "pref.shortcuts",
+        json!({"action": "set", "command": "edit.undo", "shortcut": "Cmd+Shift+Z"}),
+    );
+    let conflicts: Vec<&str> = set1["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        conflicts.iter().any(|c| *c == "edit.redo"),
+        "⇧⌘Z 与 redo 默认键冲突必须提示，实际：{conflicts:?}"
+    );
+    // 未登记的命令 ID 录入必须拒绝（防录入错误键位到不存在的命令）
+    assert!(
+        run(
+            &mut first,
+            "pref.shortcuts",
+            json!({"action": "set", "command": "no.such.command", "shortcut": "Cmd+Q"})
+        )
+        .is_err()
+    );
+    // 非法键位文本必须拒绝（无法被按键分派解析的录入没有意义）
+    assert!(
+        run(
+            &mut first,
+            "pref.shortcuts",
+            json!({"action": "set", "command": "edit.undo", "shortcut": "NotAValidKey"})
+        )
+        .is_err()
+    );
+    // 搜索能按命令/标题/键位命中
+    let hit = ok(
+        &mut first,
+        "pref.shortcuts",
+        json!({"action": "search", "query": "undo"}),
+    );
+    assert!(
+        hit["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["command"] == "edit.undo" && i["shortcut"] == "Cmd+Shift+Z")
+    );
+    drop(first);
+
+    // 跨重启：全新会话绑定同一偏好文件，自定义键位仍在
+    let mut second = Session::blank();
+    second
+        .load_preferences(std::path::PathBuf::from(&prefs_path))
+        .unwrap();
+    let list = ok(&mut second, "pref.shortcuts", json!({"action": "list"}));
+    let undo_entry = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["command"] == "edit.undo")
+        .expect("重启后 undo 键位必须保留");
+    assert_eq!(undo_entry["shortcut"], "Cmd+Shift+Z");
+    assert_eq!(undo_entry["customized"], true);
+    // 全部重设后持久化清空
+    ok(&mut second, "pref.shortcuts", json!({"action": "resetAll"}));
+    drop(second);
+    let mut third = Session::blank();
+    third
+        .load_preferences(std::path::PathBuf::from(&prefs_path))
+        .unwrap();
+    let list2 = ok(&mut third, "pref.shortcuts", json!({"action": "list"}));
+    let undo_entry2 = list2["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["command"] == "edit.undo")
+        .expect("重设后默认键位仍在");
+    assert_eq!(undo_entry2["customized"], false);
+}
