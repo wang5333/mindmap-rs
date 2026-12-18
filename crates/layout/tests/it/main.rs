@@ -249,6 +249,14 @@ fn every_implemented_structure_is_reachable_from_a_file_name() {
             Structure::TimelineHorizontalRtl,
         ),
         (
+            "org.xmind.ui.timeline.horizontal.up",
+            Structure::TimelineHorizontalUp,
+        ),
+        (
+            "org.xmind.ui.timeline.horizontal.down",
+            Structure::TimelineHorizontalDown,
+        ),
+        (
             "org.xmind.ui.timeline.through.vertical",
             Structure::TimelineThrough,
         ),

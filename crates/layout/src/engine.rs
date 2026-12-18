@@ -49,6 +49,9 @@ enum Family {
     Axis { vertical: bool, symmetric: bool },
     /// 侧挂的水平时间轴：子主题在轴线上下交替。
     SidedAxis,
+    /// 离轴的水平时间轴：子主题的中心都压在轴线上，但所有子主题的子树统一
+    /// 挂在同一侧（`above` 为真挂上方）。与 SidedAxis 的差别是不再上下交替。
+    OneSidedAxis { above: bool },
     /// 鱼骨图的鱼头：子主题是斜着的大骨，上下交替。
     FishHead,
     /// 鱼骨图的大骨：子主题沿着斜骨排在它和脊线之间。
@@ -63,6 +66,7 @@ impl Family {
             | Family::Logic
             | Family::Axis { .. }
             | Family::SidedAxis
+            | Family::OneSidedAxis { .. }
             | Family::FishHead
             | Family::Bone => Family::Logic,
             // 说明里没有写括号图的子主题默认用什么。这里沿用括号图，未经原版确认。
@@ -115,6 +119,17 @@ impl Family {
                 vertical: true,
                 symmetric: false,
             } => Some((Family::Logic, odd, false)),
+            // 离轴水平时间轴：轴上主题把子主题统一挂在上方或下方。
+            // 挂上方的树要回退整列，使第 1 个子主题离轴最远。
+            Family::OneSidedAxis { above } => Some((
+                Family::Tree {
+                    up: above,
+                    aligned: false,
+                    reverse: above,
+                },
+                false,
+                false,
+            )),
             // 鱼骨：第一根大骨在上。
             Family::FishHead => Some((Family::Bone, false, odd)),
             _ => None,
@@ -139,6 +154,18 @@ fn parse(class: &str) -> Option<(Structure, Family, bool, bool)> {
             Structure::TimelineHorizontalRtl,
             axis(false, false),
             true,
+            false,
+        )),
+        "timeline.horizontal.up" => Some((
+            Structure::TimelineHorizontalUp,
+            Family::OneSidedAxis { above: true },
+            false,
+            false,
+        )),
+        "timeline.horizontal.down" => Some((
+            Structure::TimelineHorizontalDown,
+            Family::OneSidedAxis { above: false },
+            false,
             false,
         )),
         "timeline.through.vertical" => {
@@ -655,6 +682,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                         Family::Map { .. }
                             | Family::Axis { .. }
                             | Family::SidedAxis
+                            | Family::OneSidedAxis { .. }
                             | Family::FishHead
                     )
                 });
@@ -902,6 +930,19 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                     ));
                 }
             }
+            Family::OneSidedAxis { above } => {
+                // 离轴排布：所有轴上主题的中心都压在轴线上（垂直偏移为 0），
+                // 沿轴依次排开，相邻主题按「分支盒不重叠」让位。子主题的子树由
+                // forces() 统一挂向同一侧（见 Family::OneSidedAxis 的注释）。
+                let start = half.0 + AXIS_GAP;
+                let mut floor = start;
+                for &c in kids.iter() {
+                    let item = kid(c, flip[c], flop[c]);
+                    let x = floor - item.bounds.l;
+                    floor = x + item.bounds.r + AXIS_GAP;
+                    placed.push((c, (x, 0.0), if above { Side::Up } else { Side::Down }));
+                }
+            }
             Family::FishHead => {
                 // 关节是大骨和脊线相交的点。每侧记两个下限：分支盒的和关节的。
                 let start = half.0 + table_major;
@@ -978,6 +1019,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 } => Route::AxisH,
                 Family::Axis { vertical: true, .. } => Route::AxisV,
                 Family::SidedAxis => Route::Hang,
+                Family::OneSidedAxis { .. } => Route::AxisH,
                 Family::FishHead => Route::Bone,
                 Family::Bone => Route::Rib,
             };
@@ -1011,6 +1053,7 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
                 vertical: false, ..
             }
             | Family::SidedAxis
+            | Family::OneSidedAxis { .. }
             | Family::FishHead => Some(turned(Side::Right, flipped[index], false)),
             _ => None,
         };

@@ -221,7 +221,10 @@ pub(super) fn structure_org(session: &mut Session, args: &Args) -> Result<Value,
     )
 }
 
-/// 9. `structure.tree`：树形图（向右/向左/分支左对齐/分支右对齐及自下而上变体）。
+/// 9. `structure.tree`：树形图（向右/向左/两侧平衡/分支左对齐/分支右对齐及自下而上变体）。
+///
+/// 两侧平衡对应原版树形图家族的 timeline.vertical 系列（docs/format/05 §6.5），
+/// 分支在主干两侧交替；balancedBtt 为自下而上。
 pub(super) fn structure_tree(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     apply_structure(
         session,
@@ -233,6 +236,8 @@ pub(super) fn structure_tree(session: &mut Session, args: &Args) -> Result<Value
             ("left", "org.xmind.ui.tree.left"),
             ("rightBtt", "org.xmind.ui.tree.right.btt"),
             ("leftBtt", "org.xmind.ui.tree.left.btt"),
+            ("balanced", "org.xmind.ui.timeline.vertical"),
+            ("balancedBtt", "org.xmind.ui.timeline.vertical.btt"),
             ("branchAlignedLeft", "org.xmind.ui.tree.branch-aligned.left"),
             (
                 "branchAlignedRight",

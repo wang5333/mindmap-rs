@@ -14,31 +14,31 @@ fn layout(s: &Session) -> mm_layout::SheetLayout {
     .expect("画布应能排版")
 }
 
-/// 主题在布局里的矩形。标题必须唯一。
-fn rect_of(s: &Session, layout: &mm_layout::SheetLayout, title: &str) -> mm_layout::Rect {
-    let id = s
-        .doc()
-        .find(title)
-        .unwrap_or_else(|| panic!("找不到主题 {title}"));
-    layout
-        .nodes
-        .iter()
-        .find(|n| n.topic == id)
-        .unwrap_or_else(|| panic!("主题 {title} 没有参与排版"))
-        .rect
+/// 按 ID 或唯一标题解析主题。
+fn key_of(s: &mut Session, id_or_title: &str) -> mm_model::TopicKey {
+    if let Some(key) = s.doc().find(id_or_title) {
+        return key;
+    }
+    let found = super::id(s, id_or_title);
+    s.doc().find(&found).expect("搜索到的 ID 应能解析")
+}
+
+/// 主题在布局里的矩形。参数可以是 ID 或唯一的标题。
+fn rect_of(s: &mut Session, layout: &mm_layout::SheetLayout, title: &str) -> mm_layout::Rect {
+    node_of(s, layout, title).rect
 }
 
 fn node_of<'a>(
-    s: &Session,
+    s: &mut Session,
     layout: &'a mm_layout::SheetLayout,
     title: &str,
 ) -> &'a mm_layout::Placed {
-    let id = s.doc().find(title).expect("主题应存在");
+    let key = key_of(s, title);
     layout
         .nodes
         .iter()
-        .find(|n| n.topic == id)
-        .expect("主题应参与排版")
+        .find(|n| n.topic == key)
+        .unwrap_or_else(|| panic!("主题 {title} 没有参与排版"))
 }
 
 /// 5 个高度明显不同的主分支（孙主题数量递增），用于非对称验证。
@@ -77,7 +77,7 @@ fn p1_337_clockwise_and_anticlockwise_are_mirrored() {
     let cw_layout = layout(&s);
     let cw: Vec<mm_layout::Rect> = branches
         .iter()
-        .map(|b| rect_of(&s, &cw_layout, b))
+        .map(|b| rect_of(&mut s, &cw_layout, b))
         .collect();
 
     ok(
@@ -88,12 +88,12 @@ fn p1_337_clockwise_and_anticlockwise_are_mirrored() {
     let acw_layout = layout(&s);
     let acw: Vec<mm_layout::Rect> = branches
         .iter()
-        .map(|b| rect_of(&s, &acw_layout, b))
+        .map(|b| rect_of(&mut s, &acw_layout, b))
         .collect();
 
     // 第一个主分支：顺时针在右半，逆时针翻到左半。
-    let first_cw = node_of(&s, &cw_layout, &branches[0]);
-    let first_acw = node_of(&s, &acw_layout, &branches[0]);
+    let first_cw = node_of(&mut s, &cw_layout, &branches[0]);
+    let first_acw = node_of(&mut s, &acw_layout, &branches[0]);
     assert_eq!(first_cw.side, mm_layout::Side::Right);
     assert_eq!(first_acw.side, mm_layout::Side::Left);
 
@@ -107,7 +107,7 @@ fn p1_337_clockwise_and_anticlockwise_are_mirrored() {
 
     // 顺时针：右侧分支从上往下按文档顺序，第一个右侧分支的顶边高于其余右侧分支。
     let right_cw: Vec<usize> = (0..5)
-        .filter(|&i| node_of(&s, &cw_layout, &branches[i]).side == mm_layout::Side::Right)
+        .filter(|&i| node_of(&mut s, &cw_layout, &branches[i]).side == mm_layout::Side::Right)
         .collect();
     assert!(
         right_cw.windows(2).all(|w| cw[w[0]].y < cw[w[1]].y),
@@ -115,7 +115,7 @@ fn p1_337_clockwise_and_anticlockwise_are_mirrored() {
     );
     // 逆时针：右侧分支从下往上按文档顺序（第一个在最下）。
     let right_acw: Vec<usize> = (0..5)
-        .filter(|&i| node_of(&s, &acw_layout, &branches[i]).side == mm_layout::Side::Right)
+        .filter(|&i| node_of(&mut s, &acw_layout, &branches[i]).side == mm_layout::Side::Right)
         .collect();
     assert!(
         right_acw.windows(2).all(|w| acw[w[0]].y > acw[w[1]].y),
@@ -123,14 +123,14 @@ fn p1_337_clockwise_and_anticlockwise_are_mirrored() {
     );
     // 逆时针左侧从上往下按文档顺序；顺时针左侧从下往上。
     let left_acw: Vec<usize> = (0..5)
-        .filter(|&i| node_of(&s, &acw_layout, &branches[i]).side == mm_layout::Side::Left)
+        .filter(|&i| node_of(&mut s, &acw_layout, &branches[i]).side == mm_layout::Side::Left)
         .collect();
     assert!(
         left_acw.windows(2).all(|w| acw[w[0]].y < acw[w[1]].y),
         "逆时针左侧分支应按文档顺序从上往下排：{left_acw:?}"
     );
     let left_cw: Vec<usize> = (0..5)
-        .filter(|&i| node_of(&s, &cw_layout, &branches[i]).side == mm_layout::Side::Left)
+        .filter(|&i| node_of(&mut s, &cw_layout, &branches[i]).side == mm_layout::Side::Left)
         .collect();
     assert!(
         left_cw.windows(2).all(|w| cw[w[0]].y > cw[w[1]].y),
@@ -140,7 +140,7 @@ fn p1_337_clockwise_and_anticlockwise_are_mirrored() {
     // 撤销回到顺时针的坐标。
     ok(&mut s, "edit.undo", json!({}));
     let undo_layout = layout(&s);
-    let back = rect_of(&s, &undo_layout, &branches[0]);
+    let back = rect_of(&mut s, &undo_layout, &branches[0]);
     assert!(
         (back.x - cw[0].x).abs() < 0.01 && (back.y - cw[0].y).abs() < 0.01,
         "撤销后应回到顺时针布局"
@@ -180,9 +180,12 @@ fn p1_347_right_count_drives_layout_immediately() {
     let mut s = Session::blank_seeded(1103);
     let (_r, branches) = five_asymmetric_branches(&mut s);
 
-    let sides = |s: &Session| -> Vec<mm_layout::Side> {
+    let sides = |s: &mut Session| -> Vec<mm_layout::Side> {
+        let keys: Vec<_> = branches.iter().map(|b| key_of(s, b)).collect();
         let l = layout(s);
-        branches.iter().map(|b| node_of(s, &l, b).side).collect()
+        keys.iter()
+            .map(|&k| l.nodes.iter().find(|n| n.topic == k).unwrap().side)
+            .collect()
     };
 
     // 固定 4 个在右侧：前 4 个分支在右，最后 1 个在左。
@@ -192,7 +195,7 @@ fn p1_347_right_count_drives_layout_immediately() {
         json!({ "count": 4 }),
     );
     assert_eq!(res["count"], 4);
-    let now = sides(&s);
+    let now = sides(&mut s);
     assert_eq!(
         now,
         [
@@ -211,7 +214,7 @@ fn p1_347_right_count_drives_layout_immediately() {
         "structure.unbalancedRightCount",
         json!({ "count": 1 }),
     );
-    let now = sides(&s);
+    let now = sides(&mut s);
     assert_eq!(
         now.iter()
             .filter(|side| **side == mm_layout::Side::Right)
@@ -227,13 +230,15 @@ fn p1_347_right_count_drives_layout_immediately() {
         json!({ "count": 0 }),
     );
     assert!(
-        sides(&s).iter().all(|side| *side == mm_layout::Side::Left),
+        sides(&mut s)
+            .iter()
+            .all(|side| *side == mm_layout::Side::Left),
         "count=0 时全部分支应在左侧"
     );
 
     // 撤销一步：count=0 的事务回滚，回到 count=1 的布局。
     ok(&mut s, "edit.undo", json!({}));
-    let now = sides(&s);
+    let now = sides(&mut s);
     assert_eq!(
         now.iter()
             .filter(|side| **side == mm_layout::Side::Right)
@@ -244,7 +249,7 @@ fn p1_347_right_count_drives_layout_immediately() {
     // 再撤销一步回到 count=4。
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(
-        sides(&s)
+        sides(&mut s)
             .iter()
             .filter(|side| **side == mm_layout::Side::Right)
             .count(),
@@ -263,5 +268,226 @@ fn p1_347_right_count_drives_layout_immediately() {
         .unwrap_err()
         .code(),
         "read-only"
+    );
+}
+
+/// #342：水平时间轴的「上离轴」「下离轴」两个方向必须可排版：
+/// 轴上主题的中心压在轴线上，全部子主题统一挂在上方（或下方），
+/// 两个方向的 SVG 产物不同。改动前 horizontalUp/horizontalDown 会报告不支持的结构。
+#[test]
+fn p1_342_timeline_horizontal_up_and_down_hang_children_off_axis() {
+    let mut s = Session::blank_seeded(1104);
+    let r = root(&mut s, 0);
+    let mut mains = Vec::new();
+    for t in ["阶段一", "阶段二", "阶段三"] {
+        let m = add(&mut s, &r, t);
+        add(&mut s, &m, &format!("{t}子"));
+        mains.push((t, m));
+    }
+
+    let dir = TempDir::new("p1-342");
+    let mut svgs = Vec::new();
+    let mut ups = Vec::new();
+    for (variant, path) in [
+        ("horizontalUp", dir.path("up.svg")),
+        ("horizontalDown", dir.path("down.svg")),
+    ] {
+        let res = ok(
+            &mut s,
+            "structure.timeline",
+            json!({ "topic": r, "variant": variant }),
+        );
+        assert_eq!(res["changed"], true);
+        let l = layout(&s);
+        assert_eq!(
+            l.unsupported_structure, None,
+            "{variant} 不应再报告不支持的结构"
+        );
+        let axis_y = rect_of(&mut s, &l, &r).center_y();
+        let mut hung = Vec::new();
+        for (t, _) in &mains {
+            let main = rect_of(&mut s, &l, t);
+            assert!(
+                (main.center_y() - axis_y).abs() < 0.01,
+                "轴上主题 {t} 的中心应压在轴线上"
+            );
+            let child = rect_of(&mut s, &l, &format!("{t}子"));
+            hung.push((child, main));
+        }
+        ups.push(hung);
+        ok(&mut s, "file.export.svg", json!({ "path": path }));
+        svgs.push(std::fs::read_to_string(&path).unwrap());
+    }
+
+    // horizontalUp：所有子主题在轴上主题上方；horizontalDown 相反。
+    for (child, main) in &ups[0] {
+        assert!(
+            child.bottom() <= main.y,
+            "horizontalUp 的子主题应在轴上方：{child:?} vs {main:?}"
+        );
+    }
+    for (child, main) in &ups[1] {
+        assert!(
+            child.y >= main.bottom(),
+            "horizontalDown 的子主题应在轴下方：{child:?} vs {main:?}"
+        );
+    }
+    assert_ne!(svgs[0], svgs[1], "两个方向的 SVG 产物必须不同");
+
+    // 撤销一步回到 horizontalUp 的结构值，再撤到底回到空白画布的无结构状态。
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({ "topic": r }))["structure"],
+        "org.xmind.ui.timeline.horizontal.up",
+        "撤销一步应回到 horizontalUp"
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({ "topic": r }))["structure"],
+        "org.xmind.ui.map.unbalanced",
+        "撤销两步应回到新建画布的默认结构"
+    );
+    let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
+    assert_eq!(
+        run(
+            &mut ro,
+            "structure.timeline",
+            json!({ "variant": "horizontalUp" })
+        )
+        .unwrap_err()
+        .code(),
+        "read-only"
+    );
+}
+
+/// #341：树形图补「两侧平衡」及自下而上变体（原版界面里的 Balanced Tree，
+/// 结构 ID 为 timeline.vertical 系列）。分支在主干两侧交替。
+#[test]
+fn p1_341_tree_balanced_variants_alternate_sides() {
+    let mut s = Session::blank_seeded(1105);
+    let r = root(&mut s, 0);
+    for t in ["枝一", "枝二", "枝三", "枝四"] {
+        add(&mut s, &r, t);
+    }
+
+    let balanced = ok(
+        &mut s,
+        "structure.tree",
+        json!({ "topic": r, "variant": "balanced" }),
+    );
+    assert_eq!(balanced["structure"], "org.xmind.ui.timeline.vertical");
+    let l = layout(&s);
+    assert_eq!(l.unsupported_structure, None);
+    let sides: Vec<mm_layout::Side> = ["枝一", "枝二", "枝三", "枝四"]
+        .iter()
+        .map(|t| node_of(&mut s, &l, t).side)
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            mm_layout::Side::Right,
+            mm_layout::Side::Left,
+            mm_layout::Side::Right,
+            mm_layout::Side::Left
+        ],
+        "两侧平衡树应在主干左右交替，第一个在右"
+    );
+
+    // 自下而上变体：分支在中心主题上方。
+    let up = ok(
+        &mut s,
+        "structure.tree",
+        json!({ "topic": r, "variant": "balancedBtt" }),
+    );
+    assert_eq!(up["structure"], "org.xmind.ui.timeline.vertical.btt");
+    let l = layout(&s);
+    assert_eq!(l.unsupported_structure, None);
+    let root_rect = rect_of(&mut s, &l, &r);
+    for t in ["枝一", "枝二", "枝三", "枝四"] {
+        assert!(
+            rect_of(&mut s, &l, t).bottom() <= root_rect.y,
+            "自下而上时分支 {t} 应在中心主题上方"
+        );
+    }
+
+    assert!(run(&mut s, "structure.tree", json!({ "variant": "nope" })).is_err());
+}
+
+/// #335：structure.set 清单中列出的每个结构 ID，设置后必须真能排版，
+/// 即布局不再报告 unsupported_structure，且不认识的 ID 明确报错。
+/// 这一条在表格族（treetable/matrix/grid）实现前会失败。
+#[test]
+fn p1_335_every_structure_set_variant_actually_lays_out() {
+    let mut s = Session::blank_seeded(1106);
+    let r = root(&mut s, 0);
+    for t in ["支一", "支二", "支三"] {
+        let b = add(&mut s, &r, t);
+        add(&mut s, &b, &format!("{t}子"));
+    }
+
+    let listed = [
+        "map",
+        "map.clockwise",
+        "map.anticlockwise",
+        "map.unbalanced",
+        "map.unbalanced.symmetric",
+        "map.floating",
+        "map.floating.clockwise",
+        "map.floating.anticlockwise",
+        "logic.right",
+        "logic.left",
+        "tree.right",
+        "tree.left",
+        "timeline.vertical",
+        "tree.branch-aligned.left",
+        "tree.branch-aligned.right",
+        "tree.right.btt",
+        "tree.left.btt",
+        "timeline.vertical.btt",
+        "tree.branch-aligned.left.btt",
+        "tree.branch-aligned.right.btt",
+        "treetable",
+        "treetable.toptitle",
+        "treetable.righttitle",
+        "treetable.bottomtitle",
+        "spreadsheet",
+        "spreadsheet.column",
+        "timeline.horizontal",
+        "timeline.horizontal.rtl",
+        "timeline.horizontal.up",
+        "timeline.horizontal.down",
+        "timeline.sided.horizontal",
+        "timeline.sided.horizontal.rtl",
+        "timeline.through.vertical",
+        "timeline.through.vertical.btt",
+        "timeline.through.symmetric.vertical",
+        "timeline.through.symmetric.vertical.btt",
+        "fishbone.leftHeaded",
+        "fishbone.rightHeaded",
+        "org-chart.down",
+        "org-chart.up",
+        "brace.right",
+        "brace.left",
+        "grid",
+        "grid.brainstorming.root",
+    ];
+    for short in listed {
+        ok(
+            &mut s,
+            "structure.set",
+            json!({ "topic": r, "structure": short }),
+        );
+        let l = layout(&s);
+        assert_eq!(
+            l.unsupported_structure, None,
+            "structure.set 宣称支持 org.xmind.ui.{short}，但布局报告不支持"
+        );
+    }
+
+    // 不认识的结构明确报错且不写入。
+    assert!(run(&mut s, "structure.set", json!({ "structure": "no.such" })).is_err());
+    assert_ne!(
+        ok(&mut s, "topic.get", json!({ "topic": r }))["structure"],
+        "org.xmind.ui.no.such"
     );
 }

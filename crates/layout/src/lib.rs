@@ -148,6 +148,10 @@ pub enum Structure {
     /// 水平时间轴，子主题挂在轴上主题的上下。
     TimelineHorizontal,
     TimelineHorizontalRtl,
+    /// 水平时间轴，子主题统一挂在轴线上方（离轴向上）。
+    TimelineHorizontalUp,
+    /// 水平时间轴，子主题统一挂在轴线下方（离轴向下）。
+    TimelineHorizontalDown,
     /// 竖直时间轴，轴线穿过各个主题。
     TimelineThrough,
     TimelineThroughUp,
@@ -163,7 +167,7 @@ pub enum Structure {
 
 impl Structure {
     /// 已经实现的全部结构。
-    pub const ALL: [Structure; 28] = [
+    pub const ALL: [Structure; 30] = [
         Structure::MindMap,
         Structure::MindMapUnbalanced,
         Structure::LogicRight,
@@ -184,6 +188,8 @@ impl Structure {
         Structure::TimelineVerticalUp,
         Structure::TimelineHorizontal,
         Structure::TimelineHorizontalRtl,
+        Structure::TimelineHorizontalUp,
+        Structure::TimelineHorizontalDown,
         Structure::TimelineThrough,
         Structure::TimelineThroughUp,
         Structure::TimelineSymmetric,
@@ -217,6 +223,8 @@ impl Structure {
             Structure::TimelineVerticalUp => "timeline.vertical.up",
             Structure::TimelineHorizontal => "timeline.horizontal",
             Structure::TimelineHorizontalRtl => "timeline.horizontal.rtl",
+            Structure::TimelineHorizontalUp => "timeline.horizontal.up",
+            Structure::TimelineHorizontalDown => "timeline.horizontal.down",
             Structure::TimelineThrough => "timeline.through",
             Structure::TimelineThroughUp => "timeline.through.up",
             Structure::TimelineSymmetric => "timeline.symmetric",
