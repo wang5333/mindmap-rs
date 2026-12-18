@@ -2,7 +2,7 @@
 
 use super::{
     Args,
-    fields::{Owner, set_extension, set_field},
+    fields::{Owner, set_extension, set_extension_with_refs, set_field},
     flag, id_of, index, required_topic, sheet, text,
 };
 use crate::{CommandError, Session};
@@ -348,13 +348,10 @@ pub(super) fn insert_attachment(session: &mut Session, args: &Args) -> Result<Va
 pub(super) fn insert_audio_note(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let path_str = text(args, "path");
-    let duration_ms = args
-        .get("durationMs")
-        .and_then(Value::as_u64)
-        .unwrap_or(5000);
+    let explicit_duration = args.get("durationMs").and_then(Value::as_u64);
     let title = text(args, "title").unwrap_or("语音备注").to_string();
 
-    let (resource, entry_path, embedded) = if let Some(p) = path_str {
+    let (resource, entry_path, embedded, duration_ms, bytes_len) = if let Some(p) = path_str {
         let path = Path::new(p);
         let meta = std::fs::metadata(path)
             .map_err(|_| CommandError::BadArgs(format!("音频文件不存在：{p}")))?;
@@ -368,17 +365,27 @@ pub(super) fn insert_audio_note(session: &mut Session, args: &Args) -> Result<Va
             )));
         }
         let bytes = std::fs::read(path)?;
+        let len = bytes.len() as u64;
+        let detected_ms = detect_wav_duration_ms(&bytes);
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "audio.m4a".into());
+            .unwrap_or_else(|| "audio.wav".into());
         let (entry, uri) = session.stage_resource(bytes, Some(&name));
-        (uri, Some(entry), true)
+        (
+            uri,
+            Some(entry),
+            true,
+            explicit_duration.or(detected_ms).unwrap_or(5000),
+            len,
+        )
     } else {
         (
             format!("xap:resources/{}_audio.m4a", session.fresh_id()),
             None,
             false,
+            explicit_duration.unwrap_or(5000),
+            0,
         )
     };
 
@@ -389,7 +396,17 @@ pub(super) fn insert_audio_note(session: &mut Session, args: &Args) -> Result<Va
         "durationMs": duration_ms,
         "embedded": embedded,
     }]);
-    set_extension(session, Owner::Topic(key), AUDIO_EXT, Some(content))?;
+    if embedded {
+        set_extension_with_refs(
+            session,
+            Owner::Topic(key),
+            AUDIO_EXT,
+            content,
+            vec![resource.clone()],
+        )?;
+    } else {
+        set_extension(session, Owner::Topic(key), AUDIO_EXT, Some(content))?;
+    }
 
     Ok(json!({
         "topic": id_of(session, key),
@@ -397,8 +414,46 @@ pub(super) fn insert_audio_note(session: &mut Session, args: &Args) -> Result<Va
         "entry": entry_path,
         "title": title,
         "durationMs": duration_ms,
+        "bytes": bytes_len,
         "embedded": embedded,
+        "hasAudioBytes": embedded,
     }))
+}
+
+/// 纯 Rust 解析标准 RIFF/WAVE 头部，根据字节率与 data chunk 大小精确计算时长（毫秒）。
+fn detect_wav_duration_ms(bytes: &[u8]) -> Option<u64> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut i = 12usize;
+    let mut byte_rate: Option<u32> = None;
+    let mut data_size: Option<u32> = None;
+    while i + 8 <= bytes.len() {
+        let id = &bytes[i..i + 4];
+        let size = u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]);
+        let payload_start = i + 8;
+        let payload_end = payload_start.saturating_add(size as usize).min(bytes.len());
+        if id == b"fmt " && payload_end - payload_start >= 16 {
+            let br = u32::from_le_bytes([
+                bytes[payload_start + 8],
+                bytes[payload_start + 9],
+                bytes[payload_start + 10],
+                bytes[payload_start + 11],
+            ]);
+            if br > 0 {
+                byte_rate = Some(br);
+            }
+        } else if id == b"data" {
+            data_size = Some((payload_end - payload_start) as u32);
+        }
+        i = payload_start.saturating_add(size as usize);
+        if size % 2 == 1 {
+            i = i.saturating_add(1);
+        }
+    }
+    let br = u64::from(byte_rate?);
+    let ds = u64::from(data_size?);
+    Some(ds.saturating_mul(1000) / br)
 }
 
 // ---- 5. audio.play ----

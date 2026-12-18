@@ -300,3 +300,36 @@ pub(super) fn set_extension(
     }
     set_array(session, owner, "extensions", items)
 }
+
+/// 设置某个 provider 扩展的 `content` 并同时写入原版标准的 `resourceRefs` 数组
+///（供 `org.xmind.ui.audionotes` 等关联包内资源的扩展使用）。
+pub(super) fn set_extension_with_refs(
+    session: &mut Session,
+    owner: Owner,
+    provider: &str,
+    content: Value,
+    resource_refs: Vec<String>,
+) -> Result<bool, CommandError> {
+    let mut items = array_field(session, owner, "extensions")?;
+    let found = items
+        .iter()
+        .position(|item| item.get("provider").and_then(Value::as_str) == Some(provider));
+    let refs_val = Value::Array(resource_refs.into_iter().map(Value::String).collect());
+    match found {
+        Some(i) => match items.get_mut(i) {
+            Some(Value::Object(item)) => {
+                item.insert("content".into(), content);
+                item.insert("resourceRefs".into(), refs_val);
+            }
+            _ => return Err(unknown_shape("extensions")),
+        },
+        None => {
+            items.push(json!({
+                "provider": provider,
+                "content": content,
+                "resourceRefs": refs_val,
+            }));
+        }
+    }
+    set_array(session, owner, "extensions", items)
+}

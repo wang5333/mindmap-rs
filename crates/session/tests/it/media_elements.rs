@@ -357,3 +357,54 @@ fn embedded_attachment_local_image_and_drag_file_survive_save_reopen_after_sourc
     assert!(manifest2["file-entries"].get(&extra_entry).is_some());
     assert!(manifest2["file-entries"].get(&att_entry).is_some());
 }
+
+#[test]
+fn audio_note_embeds_real_wav_computes_duration_and_exports_via_save_audio() {
+    let dir = TempDir::new("audio-note-real-wav");
+    // 构造合法的 1.5 秒 8000 Hz 16-bit 单声道 RIFF/WAVE 文件（data = 24000 字节）
+    let sample_rate: u32 = 8000;
+    let byte_rate: u32 = sample_rate * 2;
+    let data_len: u32 = 24_000; // 1.5 秒 = 1500 ms
+    let mut wav = Vec::with_capacity(44 + data_len as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&byte_rate.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.resize(44 + data_len as usize, 0u8);
+
+    let wav_src = dir.path("voice.wav");
+    std::fs::write(&wav_src, &wav).unwrap();
+
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let res = ok(
+        &mut s,
+        "insert.audioNote",
+        json!({ "topic": r, "path": wav_src, "title": "现场录音" }),
+    );
+    assert_eq!(res["embedded"], true);
+    assert_eq!(res["durationMs"], 1500);
+    assert_eq!(res["bytes"], wav.len());
+
+    let xmind = dir.path("with-audio.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": xmind }));
+    std::fs::remove_file(&wav_src).unwrap();
+
+    let mut reopened = Session::open(PathBuf::from(&xmind).as_path()).unwrap();
+    let exported = dir.path("out.wav");
+    ok(
+        &mut reopened,
+        "export.saveAudio",
+        json!({ "topic": r, "path": exported }),
+    );
+    assert_eq!(std::fs::read(&exported).unwrap(), wav);
+}

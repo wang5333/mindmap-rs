@@ -99,5 +99,18 @@
 - **验证证据**：
   - 集成测试：`crates/session/tests/it/file_ops.rs` 新增 3 个端到端测试：`file_cache_persists_to_disk_and_recovers_after_crash_restart`、`repair_open_recovers_hierarchy_resources_and_reports_losses`、`security_prompt_enforced_before_opening_external_links_and_attachments`，验证崩溃跨重启恢复、受损包图片资源逐字节导出与损失清单、高危脚本链接/附件强制拦截。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`901accf8`
 - **残余未完成部分**：桌面端定时自动调用 `autoBackup` 的 UI 恢复提示条与系统级 `open`/ShellExecute 调用待桌面端迭代串联。
+
+### 8. #449 `pitch.video`、#253 `insert.audioNote` — 纯 Rust 真实 MP4 视频容器编码与真实音频解析入包
+- **改前问题**：
+  - `pitch.video` 往 `.mp4` 路径写入的是 JSON 分镜文本，而非可播放视频容器；
+  - `insert.audioNote` 仅拼接虚拟路径且未写入 `resourceRefs`，无法真实打包音频或通过 `export.saveAudio` 提取。
+- **改后实现**：
+  - `crates/export/src/video.rs` 实现纯 Rust 演说幻灯片渲染与 ISO BMFF / QuickTime `.mp4` 封装器（`ftyp` `mp42`/`isom`/`qt  ` + `mdat` 真实 JPEG 帧 + `moov`/`mvhd`/`trak`/`stbl` Photo-JPEG 视频轨），零外部工具依赖即可在 macOS/Windows 离线产出可播放 `.mp4`（显式 `.json` 仍输出分镜脚本）。
+  - `insert.audioNote` 真实读取音频字节入包、纯 Rust 解析 RIFF/WAVE 头部精确计算 `durationMs`，并通过 `set_extension_with_refs` 写入原版标准 `resourceRefs`，跨机重开可用 `export.saveAudio` 逐字节导出。
+- **验证证据**：
+  - 集成测试：`pitch_video_mp4_writes_real_iso_bmff_video_container_not_json` 验证 `.mp4` 具有合法 `ftyp`/`mdat`/`moov`/`vide`/`jpeg` 容器头与 JPEG 帧，并用本机 `ffprobe` 独立验证视频流可解码、分辨率 1280×720 与精确时长；`audio_note_embeds_real_wav_computes_duration_and_exports_via_save_audio` 验证真实 WAV 1500ms 时长解析、删源重开后 `export.saveAudio` 逐字节还原。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：麦克风实时采集录音与音频硬件回放（`audio.play`）待后续接入纯 Rust 跨平台音频采集/播放驱动（如 cpal）。
 

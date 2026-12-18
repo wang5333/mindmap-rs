@@ -7,7 +7,10 @@ use super::{
     flag, id_of, index, required_topic, sheet, text, topic, write_export,
 };
 use crate::{CommandError, Session};
-use mm_export::{GanttTask, RasterFormat, render_gantt_svg, svg_to_raster, svg_with_images};
+use mm_export::{
+    GanttTask, PitchSlide, RasterFormat, render_gantt_svg, render_pitch_mp4, svg_to_raster,
+    svg_with_images,
+};
 use mm_layout::{EstimateMeasurer, Metrics, layout_sheet};
 use mm_model::{Op, TopicKey};
 use serde_json::{Map, Value, json};
@@ -366,28 +369,96 @@ pub(super) fn pitch_video(session: &mut Session, args: &Args) -> Result<Value, C
 
     let slides = collect_pitch_slides(session, sheet_idx);
     let total_seconds = slides.len() * seconds_per_slide;
-    let payload = json!({
-        "format": "mindmap-pitch-video-storyboard-v1",
-        "sheetIndex": sheet_idx,
-        "fps": fps,
-        "secondsPerSlide": seconds_per_slide,
-        "totalSeconds": total_seconds,
-        "theme": session.view.pitch_options.theme,
-        "aspectRatio": session.view.pitch_options.aspect_ratio,
-        "slides": slides,
-    });
-    let bytes =
-        serde_json::to_vec_pretty(&payload).map_err(|e| CommandError::Internal(e.to_string()))?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    let (bytes, container, codec, width, height) = match ext.as_str() {
+        "mp4" | "mov" => {
+            let rich_slides = collect_pitch_slide_models(session, sheet_idx);
+            let (mp4, w, h) = render_pitch_mp4(
+                &rich_slides,
+                session.view.pitch_options.theme,
+                session.view.pitch_options.aspect_ratio,
+                seconds_per_slide as u32,
+                fps as u32,
+            )
+            .map_err(CommandError::BadArgs)?;
+            (mp4, "mp4", Some("mjpeg"), Some(w), Some(h))
+        }
+        "json" => {
+            let payload = json!({
+                "format": "mindmap-pitch-video-storyboard-v1",
+                "sheetIndex": sheet_idx,
+                "fps": fps,
+                "secondsPerSlide": seconds_per_slide,
+                "totalSeconds": total_seconds,
+                "theme": session.view.pitch_options.theme,
+                "aspectRatio": session.view.pitch_options.aspect_ratio,
+                "slides": slides,
+            });
+            let json_bytes = serde_json::to_vec_pretty(&payload)
+                .map_err(|e| CommandError::Internal(e.to_string()))?;
+            (json_bytes, "storyboard-json", None, None, None)
+        }
+        other => {
+            return Err(CommandError::BadArgs(format!(
+                "演说视频导出仅支持 .mp4/.mov 视频或 .json 分镜脚本，收到 .{other}"
+            )));
+        }
+    };
     write_export(path, &bytes, overwrite)?;
 
     Ok(json!({
         "path": path.display().to_string(),
         "sheetIndex": sheet_idx,
+        "container": container,
+        "codec": codec,
+        "width": width,
+        "height": height,
         "slides": slides.len(),
         "fps": fps,
         "totalSeconds": total_seconds,
         "bytes": bytes.len(),
     }))
+}
+
+fn collect_pitch_slide_models(session: &Session, sheet_idx: usize) -> Vec<PitchSlide> {
+    let root = session.doc().sheets()[sheet_idx].root;
+    let mut slides = Vec::new();
+    let mut stack = vec![(root, 0usize)];
+    while let Some((key, depth)) = stack.pop() {
+        let Some(node) = session.doc().topic(key) else {
+            continue;
+        };
+        let note = node
+            .extra
+            .get("notes")
+            .and_then(|n| n.pointer("/plain/content"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let bullets: Vec<String> = node
+            .children()
+            .iter()
+            .filter_map(|&ck| session.doc().topic(ck))
+            .map(|c| c.title_str().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        slides.push(PitchSlide {
+            index: slides.len(),
+            title: node.title_str().to_string(),
+            depth,
+            note,
+            bullets,
+        });
+        for &child in node.children().iter().rev() {
+            stack.push((child, depth + 1));
+        }
+    }
+    slides
 }
 
 // ---- 7. gantt.exportImage ----

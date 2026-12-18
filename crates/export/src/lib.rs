@@ -6,8 +6,10 @@
 
 mod gantt;
 mod raster;
+mod video;
 pub use gantt::{GanttTask, render_gantt_svg};
 pub use raster::{RasterFormat, RasterOptions, rasterize, svg_to_raster};
+pub use video::{PitchSlide, render_pitch_mp4};
 mod markdown;
 mod office;
 mod opml;

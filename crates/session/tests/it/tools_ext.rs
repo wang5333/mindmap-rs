@@ -475,3 +475,41 @@ fn data_masking_outputs_independent_file_without_original_sheet_notes_or_attachm
     assert!(raw_content.contains("h***@corp.com"));
     assert!(raw_content.contains("c***@corp.com"));
 }
+
+#[test]
+fn pitch_video_mp4_writes_real_iso_bmff_video_container_not_json() {
+    let dir = TempDir::new("pitch-mp4-real");
+    let mut s = Session::blank_seeded(404);
+    let r = root(&mut s, 0);
+    let c1 = add(&mut s, &r, "演说要点一");
+    add(&mut s, &c1, "详细论据");
+    ok(
+        &mut s,
+        "insert.note",
+        json!({ "topic": r, "text": "开场白备注" }),
+    );
+
+    let mp4_path = dir.path("deck.mp4");
+    let res = ok(
+        &mut s,
+        "pitch.video",
+        json!({ "path": mp4_path, "secondsPerSlide": 3, "fps": 30, "overwrite": true }),
+    );
+    assert_eq!(res["container"], "mp4");
+    assert_eq!(res["codec"], "mjpeg");
+    assert_eq!(res["width"], 1280);
+    assert_eq!(res["height"], 720);
+    assert_eq!(res["slides"], 3);
+    assert_eq!(res["totalSeconds"], 9);
+
+    let bytes = std::fs::read(&mp4_path).unwrap();
+    // 绝不是 JSON 对象开头，而是标准 ISO BMFF ftyp + mdat + moov 容器
+    assert!(!bytes.starts_with(b"{"));
+    assert_eq!(&bytes[4..8], b"ftyp");
+    assert!(bytes.windows(4).any(|w| w == b"mdat"));
+    assert!(bytes.windows(4).any(|w| w == b"moov"));
+    assert!(bytes.windows(4).any(|w| w == b"vide"));
+    assert!(bytes.windows(4).any(|w| w == b"jpeg"));
+    // 内部确实包含真实 JPEG 帧 SOI 签名
+    assert!(bytes.windows(3).any(|w| w == [0xFF, 0xD8, 0xFF]));
+}
