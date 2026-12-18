@@ -126,6 +126,8 @@ fn paste_links_between_roots_follow_new_ids_and_protect_target() {
     assert!(!s.is_dirty());
 }
 
+// P1 #123 审计要求「粘贴时资源字节真实复制进目标包」：跨文档粘贴从拒绝升级为
+// 真实迁移字节并改写引用，本测试预期按审计文档更新（不再要求拒绝外来包粘贴）。
 #[test]
 fn paste_preserves_resource_bytes_and_refuses_foreign_package() {
     let content=br#"[{"id":"s","rootTopic":{"id":"r","children":{"attached":[{"id":"a","href":"xap:resources/data.bin","children":{"callout":[{"id":"c","title":"Note"}]}}]}}}]"#;
@@ -142,7 +144,22 @@ fn paste_preserves_resource_bytes_and_refuses_foreign_package() {
     ok(&mut s, "edit.copy", json!({"topic":"a"}));
     ok(&mut s, "file.newTab", json!({}));
     let other = root(&mut s, 0);
-    assert!(run(&mut s, "edit.paste", json!({"topic":other})).is_err());
+    // 跨文档粘贴成功：资源字节真实迁移进目标包，引用改写为迁移后的条目。
+    let cross = ok(&mut s, "edit.paste", json!({"topic":other}));
+    let cross_id = cross["ids"][0].as_str().unwrap().to_string();
+    let cross_href = field(&s, &cross_id, "href").unwrap();
+    let migrated_entry = cross_href
+        .as_str()
+        .unwrap()
+        .strip_prefix("xap:")
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        s.package().entry_bytes(&migrated_entry).unwrap().unwrap(),
+        b"\0\xff\n",
+        "迁移后的条目必须含原资源字节"
+    );
+    ok(&mut s, "edit.undo", json!({}));
     assert!(!s.is_dirty());
     ok(&mut s, "window.prevTab", json!({}));
     ok(&mut s, "sheet.add", json!({}));
