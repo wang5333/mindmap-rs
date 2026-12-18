@@ -35,6 +35,7 @@ mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
 mod media_elements;
+mod structure_ext;
 mod style;
 mod task;
 mod theme_ext;
@@ -5118,6 +5119,136 @@ static REGISTRY: &[CommandSpec] = &[
             opt("properties", ParamKind::Json, "预览样式属性对象"),
         ],
         run: theme_ext::theme_editor_preview,
+    },
+    CommandSpec {
+        id: "theme.defaultForNew",
+        title: "设置或切换新建文档时使用上次的骨架与配色",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("skeleton", ParamKind::Text, "记录的默认骨架名"),
+            opt("colorTheme", ParamKind::Text, "记录的默认配色方案 ID"),
+        ],
+        run: structure_ext::theme_default_for_new,
+    },
+    CommandSpec {
+        id: "structure.treeTable",
+        title: "将主题结构切换为树型表格（leftTitle/topTitle/rightTitle/bottomTitle，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt(
+                "variant",
+                ParamKind::Text,
+                "leftTitle（默认）/topTitle/rightTitle/bottomTitle",
+            ),
+            SHEET,
+        ],
+        run: structure_ext::structure_tree_table,
+    },
+    CommandSpec {
+        id: "structure.matrix",
+        title: "将主题结构切换为矩阵图（row/column，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt("variant", ParamKind::Text, "row（默认）或 column"),
+            SHEET,
+        ],
+        run: structure_ext::structure_matrix,
+    },
+    CommandSpec {
+        id: "structure.grid",
+        title: "将主题结构切换为网格（standard/brainstorming，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt(
+                "variant",
+                ParamKind::Text,
+                "standard（默认）或 brainstorming",
+            ),
+            SHEET,
+        ],
+        run: structure_ext::structure_grid,
+    },
+    CommandSpec {
+        id: "structure.mindMap",
+        title: "将主题结构切换为思维导图（balanced/clockwise/anticlockwise/unbalanced/unbalancedSymmetric，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt(
+                "variant",
+                ParamKind::Text,
+                "clockwise（默认）/balanced/anticlockwise/unbalanced/unbalancedSymmetric",
+            ),
+            SHEET,
+        ],
+        run: structure_ext::structure_mind_map,
+    },
+    CommandSpec {
+        id: "structure.logic",
+        title: "将主题结构切换为逻辑图（right/left，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt("variant", ParamKind::Text, "right（默认）或 left"),
+            SHEET,
+        ],
+        run: structure_ext::structure_logic,
+    },
+    CommandSpec {
+        id: "structure.brace",
+        title: "将主题结构切换为括号图（right/left，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt("variant", ParamKind::Text, "right（默认）或 left"),
+            SHEET,
+        ],
+        run: structure_ext::structure_brace,
+    },
+    CommandSpec {
+        id: "structure.org",
+        title: "将主题结构切换为组织结构图（down/up，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt("variant", ParamKind::Text, "down（默认）或 up"),
+            SHEET,
+        ],
+        run: structure_ext::structure_org,
+    },
+    CommandSpec {
+        id: "structure.tree",
+        title: "将主题结构切换为树形图（right/left/branchAlignedLeft/branchAlignedRight 及 Btt 变体，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt(
+                "variant",
+                ParamKind::Text,
+                "right（默认）/left/rightBtt/leftBtt/branchAlignedLeft/branchAlignedRight/branchAlignedLeftBtt/branchAlignedRightBtt",
+            ),
+            SHEET,
+        ],
+        run: structure_ext::structure_tree,
+    },
+    CommandSpec {
+        id: "structure.timeline",
+        title: "将主题结构切换为时间轴（horizontal/horizontalRtl/horizontalUp/horizontalDown/sidedHorizontal/vertical 等，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt(
+                "variant",
+                ParamKind::Text,
+                "horizontal（默认）/horizontalRtl/horizontalUp/horizontalDown/sidedHorizontal/sidedHorizontalRtl/vertical/verticalBtt/throughVertical/throughVerticalBtt/throughSymmetricVertical/throughSymmetricVerticalBtt",
+            ),
+            SHEET,
+        ],
+        run: structure_ext::structure_timeline,
     },
     CommandSpec {
         id: "style.rel.shape",

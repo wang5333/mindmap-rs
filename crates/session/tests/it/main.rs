@@ -23,6 +23,7 @@ mod resources;
 mod rich_elements;
 mod sheet_fields;
 mod structure;
+mod structure_ext;
 mod style;
 mod task;
 mod theme_ext;
