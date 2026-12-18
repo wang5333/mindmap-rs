@@ -35,6 +35,7 @@ mod selection;
 mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
+mod cloud_ext;
 mod media_elements;
 mod prefs_ext;
 mod print_ext;
@@ -6054,6 +6055,130 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Query,
         params: &[TOPIC],
         run: topic_get,
+    },
+    CommandSpec {
+        id: "share.invite",
+        title: "邀请协作者（邮箱、角色：editor/viewer）",
+        effect: Effect::View,
+        params: &[
+            req("email", ParamKind::Text, "协作者邮箱"),
+            opt("role", ParamKind::Text, "角色：editor/viewer，默认 viewer"),
+            opt("message", ParamKind::Text, "可选邀请附言"),
+        ],
+        run: cloud_ext::share_invite,
+    },
+    CommandSpec {
+        id: "share.manageAccess",
+        title: "管理访问权限（list/setRole/remove/transferOwner）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：list/setRole/remove/transferOwner",
+            ),
+            opt("email", ParamKind::Text, "目标协作者邮箱"),
+            opt("role", ParamKind::Text, "新角色：owner/editor/viewer"),
+        ],
+        run: cloud_ext::share_manage_access,
+    },
+    CommandSpec {
+        id: "share.realtime",
+        title: "开启或关闭实时协作",
+        effect: Effect::View,
+        params: &[
+            opt("enabled", ParamKind::Bool, "是否启用实时协作，省略时切换"),
+            opt("showCursors", ParamKind::Bool, "是否显示协作者光标"),
+            opt("presence", ParamKind::Bool, "是否显示在线状态"),
+        ],
+        run: cloud_ext::share_realtime,
+    },
+    CommandSpec {
+        id: "share.followView",
+        title: "跟随或取消跟随协作者视角",
+        effect: Effect::View,
+        params: &[
+            opt("enabled", ParamKind::Bool, "是否开启跟随，默认 true"),
+            opt("collaborator", ParamKind::Text, "被跟随协作者邮箱"),
+            opt("email", ParamKind::Text, "被跟随协作者邮箱别名"),
+        ],
+        run: cloud_ext::share_follow_view,
+    },
+    CommandSpec {
+        id: "share.report",
+        title: "举报云端内容",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "reason",
+                ParamKind::Text,
+                "原因：spam/copyright/abuse/inappropriate/other",
+            ),
+            opt("detail", ParamKind::Text, "补充说明"),
+            opt("targetId", ParamKind::Text, "被举报资源标识"),
+        ],
+        run: cloud_ext::share_report,
+    },
+    CommandSpec {
+        id: "cloud.saveToCloud",
+        title: "保存当前导图到云端（我的导图 / 团队空间）",
+        effect: Effect::View,
+        params: &[
+            opt("space", ParamKind::Text, "空间：myWorks/team，默认 myWorks"),
+            opt("folder", ParamKind::Text, "目标文件夹，默认 /"),
+            opt("title", ParamKind::Text, "云端文件名"),
+            opt("teamId", ParamKind::Text, "团队空间 ID"),
+        ],
+        run: cloud_ext::cloud_save_to_cloud,
+    },
+    CommandSpec {
+        id: "cloud.uploadLocal",
+        title: "上传本地文件到团队空间",
+        effect: Effect::View,
+        params: &[
+            req("teamId", ParamKind::Text, "目标团队 ID"),
+            opt("path", ParamKind::Path, "本地文件路径"),
+            opt("title", ParamKind::Text, "上传后的文件名"),
+            opt("folder", ParamKind::Text, "目标文件夹，默认 /"),
+        ],
+        run: cloud_ext::cloud_upload_local,
+    },
+    CommandSpec {
+        id: "cloud.myWorks",
+        title: "我的导图（云端文件列表、文件夹、搜索、排序）",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：list/search/createFolder"),
+            opt("folder", ParamKind::Text, "筛选或新建文件夹名"),
+            opt("query", ParamKind::Text, "搜索关键词"),
+            opt("sort", ParamKind::Text, "排序：name/updated/sheets"),
+            opt("order", ParamKind::Text, "排序方向：asc/desc"),
+        ],
+        run: cloud_ext::cloud_my_works,
+    },
+    CommandSpec {
+        id: "cloud.starred",
+        title: "收藏/取消收藏云端导图或列出收藏",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：list/add/remove/toggle"),
+            opt("fileId", ParamKind::Text, "云端文件 ID"),
+        ],
+        run: cloud_ext::cloud_starred,
+    },
+    CommandSpec {
+        id: "cloud.trash",
+        title: "云端回收站（list/move/restore/delete/empty）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：list/move/restore/delete/empty",
+            ),
+            opt("fileId", ParamKind::Text, "云端文件 ID"),
+        ],
+        run: cloud_ext::cloud_trash,
     },
 ];
 

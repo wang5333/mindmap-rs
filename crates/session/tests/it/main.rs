@@ -9,6 +9,7 @@ mod alignment;
 mod app_ext;
 mod boundary;
 mod clipboard;
+mod cloud_ext;
 mod element_style;
 mod elements;
 mod export_edit_ext;
