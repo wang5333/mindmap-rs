@@ -412,6 +412,67 @@ fn add_summary_defaults_to_all_children_and_refuses_bad_ranges() {
 }
 
 #[test]
+fn rich_text_sets_styled_title_runs_and_undoes() {
+    let mut s = from_root(r#"{"id":"r","children":{"attached":[{"id":"t","title":"粗体常规"}]}}"#);
+    let before = s.doc().clone();
+    let runs = json!([
+        {"text": "粗体", "fo:font-weight": "bold"},
+        {"text": "常规", "fo:font-style": "italic", "fo:color": "#ff0000"}
+    ]);
+    assert_eq!(
+        ok(
+            &mut s,
+            "topic.richText",
+            json!({"topic": "t", "runs": runs})
+        )["changed"],
+        true
+    );
+    assert_eq!(field(&s, "t", "attributedTitle"), Some(runs));
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({"topic": "t"}))["title"],
+        "粗体常规"
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    ok(&mut s, "edit.redo", json!({}));
+    assert!(field(&s, "t", "attributedTitle").is_some());
+
+    // 单段纯文本等于标题时按文件约定省略 attributedTitle（docs/format/02 §2）。
+    ok(
+        &mut s,
+        "topic.richText",
+        json!({"topic": "t", "runs": [{"text": "粗体常规"}]}),
+    );
+    assert_eq!(field(&s, "t", "attributedTitle"), None);
+    // 空 runs 清除富文本。
+    ok(
+        &mut s,
+        "topic.richText",
+        json!({"topic": "t", "runs": [
+            {"text": "粗体", "fo:font-weight": "bold"}, {"text": "常规"}]}),
+    );
+    ok(&mut s, "topic.richText", json!({"topic": "t", "runs": []}));
+    assert_eq!(field(&s, "t", "attributedTitle"), None);
+}
+
+#[test]
+fn rich_text_rejects_unknown_shape_without_changing_the_document() {
+    let mut s = from_root(r#"{"id":"r","children":{"attached":[{"id":"t","title":"标题"}]}}"#);
+    let before = s.doc().clone();
+    for bad in [
+        json!({"topic": "t", "runs": "粗体"}),
+        json!({"topic": "t", "runs": [{"fo:font-weight": "bold"}]}),
+        json!({"topic": "t", "runs": [{"text": "标题", "color": "red"}]}),
+        json!({"topic": "t", "runs": [{"text": "标题", "fo:color": 3}]}),
+        json!({"topic": "t"}),
+    ] {
+        assert!(run(&mut s, "topic.richText", bad).is_err());
+    }
+    assert!(s.doc().content_eq(&before));
+    assert!(!s.can_undo());
+}
+
+#[test]
 fn delete_single_topic_is_refused_when_the_topic_is_referenced() {
     let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
     let before = tree(&mut s, 0);

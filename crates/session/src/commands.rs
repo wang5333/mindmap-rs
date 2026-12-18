@@ -63,6 +63,8 @@ pub enum ParamKind {
     /// 非负整数。
     Index,
     Path,
+    /// 任意非 null 的 JSON 值（数组、对象等结构化参数）。
+    Json,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -108,6 +110,7 @@ impl CommandSpec {
                 (Some(Value::Number(_)), ParamKind::Number) => true,
                 (Some(value), ParamKind::Sheet | ParamKind::Index) => value.as_u64().is_some(),
                 (Some(Value::Bool(_)), ParamKind::Bool) => true,
+                (Some(value), ParamKind::Json) => !value.is_null(),
                 _ => false,
             };
             if !ok {
@@ -150,6 +153,7 @@ impl CommandSpec {
                     ParamKind::Index => "index",
                     ParamKind::Number => "number",
                     ParamKind::Path => "path",
+                    ParamKind::Json => "json",
                 },
                 "required": p.required,
                 "doc": p.doc,
@@ -1652,6 +1656,20 @@ static REGISTRY: &[CommandSpec] = &[
             ),
         ],
         run: topic_edit::add_summary,
+    },
+    CommandSpec {
+        id: "topic.richText",
+        title: "设置主题标题的富文本分段：每段 text 加 fo:* 文字样式，连起来是标题；空 runs 清除富文本",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "runs",
+                ParamKind::Json,
+                "数组，每项 {text, 可选 fo:font-weight、fo:font-style、fo:color、fo:text-decoration、fo:font-size、fo:font-family 等字符串样式}；每段文字连起来是新标题；空数组清除富文本",
+            ),
+        ],
+        run: topic_edit::rich_text,
     },
     CommandSpec {
         id: "summary.resize",
