@@ -147,7 +147,7 @@ fn attachment_audio_marker_sticker_illustration_and_local_image() {
     ok(&mut s, "edit.undo", json!({}));
     assert_eq!(
         field(&s, &t1, "image").unwrap()["illustrationId"],
-        "teamwork"
+        "business-team-08"
     );
 
     let mut ro = Session::open(&fixture("legacy-xml-only.xmind")).unwrap();
