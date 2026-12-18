@@ -4985,3 +4985,29 @@ fn reveal_boundary_and_recent() {
     let expected = std::path::absolute(&p).unwrap();
     assert_eq!(log.lock().unwrap().as_slice(), &[expected]);
 }
+
+#[test]
+fn zen_toggle_desktop() {
+    let mut h = harness();
+
+    let sel_before = h.state().selected().map(str::to_owned);
+    // 快捷键 Cmd+Alt+F 进入专注
+    press_with(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::F);
+    assert!(h.state().session().view().zen.is_some());
+    assert!(h.state().session().view().full_screen);
+
+    // 选择保留
+    assert_eq!(h.state().selected(), sel_before.as_deref());
+
+    // 退出专注按钮可见
+    h.get_by_label("退出专注");
+
+    // 通过 Action 退出
+    h.state_mut().perform(Action::ToggleZen);
+    h.run();
+    assert!(h.state().session().view().zen.is_none());
+    assert!(!h.state().session().view().full_screen);
+
+    // 选择恢复
+    assert_eq!(h.state().selected(), sel_before.as_deref());
+}

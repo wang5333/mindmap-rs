@@ -814,6 +814,32 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "zen.toggle",
+        title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: |s, args| {
+            let entering = flag(args, "enabled").unwrap_or(s.view.zen.is_none());
+            if entering {
+                if s.view.outliner {
+                    return Err(CommandError::BadArgs(
+                        "大纲视图下不能进入专注模式".to_string(),
+                    ));
+                }
+                if s.view.zen.is_none() {
+                    s.view.zen = Some(s.view.full_screen);
+                    s.view.full_screen = true;
+                }
+            } else if let Some(prev) = s.view.zen.take() {
+                s.view.full_screen = prev;
+            }
+            Ok(json!({
+                "enabled": s.view.zen.is_some(),
+                "fullScreen": s.view.full_screen,
+            }))
+        },
+    },
+    CommandSpec {
         id: "view.fullScreen",
         title: "全屏视图：无窗口时仅记录目标状态",
         effect: Effect::View,

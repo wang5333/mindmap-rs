@@ -189,7 +189,7 @@ impl App {
         let center = area.center();
 
         self.place_view(&layout, area);
-        let overview = self.session.view().overview;
+        let overview = self.session.view().zen.is_none() && self.session.view().overview;
         if overview
             && let Some(map) = crate::overview::Overview::new(area, layout.bounds, self.view)
         {
@@ -576,7 +576,8 @@ impl App {
 
         // 概览面板打开时计算避让区域
         let mut avoid = Rect::NOTHING;
-        if self.session.view().overview
+        if self.session.view().zen.is_none()
+            && self.session.view().overview
             && let Some(o) = crate::overview::Overview::new(area, layout.bounds, self.view)
         {
             avoid = o.frame;
@@ -661,11 +662,12 @@ impl App {
         let screen_rect = self.view.to_screen(area.center(), node.rect);
 
         // 小地图区域（仅当概览开启时参与碰撞检测）
-        let overview_frame: Option<egui::Rect> = if self.session.view().overview {
-            crate::overview::Overview::new(area, layout.bounds, self.view).map(|o| o.frame)
-        } else {
-            None
-        };
+        let overview_frame: Option<egui::Rect> =
+            if self.session.view().zen.is_none() && self.session.view().overview {
+                crate::overview::Overview::new(area, layout.bounds, self.view).map(|o| o.frame)
+            } else {
+                None
+            };
 
         // 候选位置：右上、左上、右下、左下
         let candidates = [

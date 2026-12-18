@@ -3388,3 +3388,36 @@ fn test_home_open_folder() {
     assert_eq!(s.path(), Some(p.as_path()));
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn zen_toggle_session() {
+    let mut s = Session::blank();
+
+    // 进入专注模式
+    let v = ok(&mut s, "zen.toggle", json!({}));
+    assert_eq!(v["enabled"], true);
+    assert_eq!(v["fullScreen"], true);
+    assert_eq!(s.view().zen, Some(false));
+    assert!(s.view().full_screen);
+
+    // 幂等：再次进入不改变
+    let v = ok(&mut s, "zen.toggle", json!({"enabled": true}));
+    assert_eq!(v["enabled"], true);
+    assert_eq!(s.view().zen, Some(false));
+
+    // 退出专注模式，还原 full_screen
+    let v = ok(&mut s, "zen.toggle", json!({"enabled": false}));
+    assert_eq!(v["enabled"], false);
+    assert_eq!(v["fullScreen"], false);
+    assert_eq!(s.view().zen, None);
+    assert!(!s.view().full_screen);
+
+    // 大纲视图下进入失败
+    ok(&mut s, "view.outliner", json!({}));
+    let r = run(&mut s, "zen.toggle", json!({}));
+    assert!(r.is_err());
+
+    // 脏标记与撤销
+    assert!(!s.is_dirty());
+    assert!(!s.can_undo());
+}

@@ -17,6 +17,7 @@ mod overview;
 mod panel;
 mod search;
 mod toolbar;
+mod zen;
 use search::Search;
 
 use eframe::egui;
@@ -123,6 +124,7 @@ pub enum Action {
     Minimize,
     MinimizeAll,
     BringAllFront,
+    ToggleZen,
     ToggleFullScreen,
     ToggleStatusBar,
     ToggleNotes,
@@ -525,7 +527,10 @@ impl App {
 
     /// 当前导图小地图在窗口中的范围。
     pub fn overview_rect(&self) -> Option<egui::Rect> {
-        if !self.session.view().overview || self.session.view().outliner {
+        if self.session.view().zen.is_some()
+            || !self.session.view().overview
+            || self.session.view().outliner
+        {
             return None;
         }
         overview::Overview::new(self.canvas_area, self.layout()?.bounds, self.view).map(|o| o.frame)
@@ -776,6 +781,16 @@ impl App {
             let value = self.session.run(id, args)?;
             self.pending_minimize = self.session.view().minimized;
             self.pending_front = false;
+            return Ok(value);
+        }
+        if id == "zen.toggle" {
+            self.session.sync_full_screen(self.full_screen);
+            let value = self.session.run(id, args)?;
+            let new_full = self.session.view().full_screen;
+            if new_full != self.full_screen {
+                self.pending_full_screen = Some(new_full);
+                self.full_screen = new_full;
+            }
             return Ok(value);
         }
         if id == "view.fullScreen" {
@@ -1548,6 +1563,9 @@ impl App {
             Action::Minimize => {
                 self.run("window.minimize", json!({}));
             }
+            Action::ToggleZen => {
+                self.run("zen.toggle", json!({}));
+            }
             Action::ToggleFullScreen => {
                 self.run("view.fullScreen", json!({}));
             }
@@ -2011,6 +2029,9 @@ impl App {
         if self.pending_full_screen.is_none()
             && let Some(actual) = reported
         {
+            if self.session.view().zen.is_some() {
+                return;
+            }
             self.full_screen = actual;
             self.session.sync_full_screen(actual);
         }
@@ -2082,12 +2103,17 @@ impl App {
             self.handle_shortcuts(&ctx);
         }
 
-        if !self.native_menu {
-            egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        }
-        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
-        if self.session.tab_bar_visible() {
-            egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
+        let zen = self.session.view().zen.is_some();
+        if zen {
+            egui::Panel::top("zen").show(ui, |ui| self.zen_bar(ui));
+        } else {
+            if !self.native_menu {
+                egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+            }
+            egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
+            if self.session.tab_bar_visible() {
+                egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
+            }
         }
         if let Access::ReadOnly(reason) = self.session.access() {
             let reason = reason.clone();
@@ -2101,11 +2127,12 @@ impl App {
                 ui.colored_label(ui.visuals().warn_fg_color, message);
             });
         }
-        if self.session.view().sheet_bar || self.session.view().status_bar {
+        if !zen && (self.session.view().sheet_bar || self.session.view().status_bar) {
             egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_bar(ui));
         }
         // 隐藏状态栏时，系统菜单模式下仍须显示错误和操作结果。
-        if self.native_menu
+        if !zen
+            && self.native_menu
             && !self.session.view().status_bar
             && let Some(message) = &self.status
         {
@@ -2117,46 +2144,50 @@ impl App {
             egui::Panel::top("search").show(ui, |ui| self.search_bar(ui));
         }
 
-        if self.session.view().beginner_mode {
-            self.beginner_bar(ui);
+        if !zen {
+            if self.session.view().beginner_mode {
+                self.beginner_bar(ui);
+            }
+            self.auxiliary_selection(ui);
+            self.relationship_selection(ui);
+            self.summary_handles(ui);
+            self.highlight_bar(ui);
         }
-        self.auxiliary_selection(ui);
-        self.relationship_selection(ui);
-        self.summary_handles(ui);
-        self.highlight_bar(ui);
         self.refresh_layout(&ctx);
-        egui::Panel::right("format")
-            .resizable(false)
-            .exact_size(if self.session.view().format_panel.is_some() {
-                252.0
-            } else {
-                28.0
-            })
-            .show(ui, |ui| self.format_panel(ui));
-        if let Some(current) = self.session.view().navigation {
-            egui::Panel::left("navigation")
-                .default_size(270.0)
-                .size_range(200.0..=420.0)
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for (name, title, cmd) in [
-                            ("topic", "主题树", "view.navPanel.topic"),
-                            ("notes", "笔记列表", "view.navPanel.notes"),
-                            ("markers", "标签与标记", "view.navPanel.markers"),
-                        ] {
-                            if ui.selectable_label(current == name, title).clicked() {
-                                self.run(cmd, json!({}));
+        if !zen {
+            egui::Panel::right("format")
+                .resizable(false)
+                .exact_size(if self.session.view().format_panel.is_some() {
+                    252.0
+                } else {
+                    28.0
+                })
+                .show(ui, |ui| self.format_panel(ui));
+            if let Some(current) = self.session.view().navigation {
+                egui::Panel::left("navigation")
+                    .default_size(270.0)
+                    .size_range(200.0..=420.0)
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (name, title, cmd) in [
+                                ("topic", "主题树", "view.navPanel.topic"),
+                                ("notes", "笔记列表", "view.navPanel.notes"),
+                                ("markers", "标签与标记", "view.navPanel.markers"),
+                            ] {
+                                if ui.selectable_label(current == name, title).clicked() {
+                                    self.run(cmd, json!({}));
+                                }
                             }
+                        });
+                        ui.separator();
+                        match self.session.view().navigation {
+                            Some("topic") => self.outline(ui),
+                            Some("notes") => self.notes_panel(ui),
+                            Some("markers") => self.tags_panel(ui),
+                            _ => {}
                         }
                     });
-                    ui.separator();
-                    match self.session.view().navigation {
-                        Some("topic") => self.outline(ui),
-                        Some("notes") => self.notes_panel(ui),
-                        Some("markers") => self.tags_panel(ui),
-                        _ => {}
-                    }
-                });
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -2313,6 +2344,10 @@ impl App {
             }
         }
         if ctx.input_mut(|i| i.consume_key(none, Key::Escape)) {
+            if self.session.view().zen.is_some() {
+                self.perform(Action::ToggleZen);
+                return;
+            }
             self.select_one(None);
         }
 

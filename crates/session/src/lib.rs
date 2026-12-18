@@ -35,6 +35,8 @@ pub struct ViewState {
     pub minimized: bool,
     pub maximized: bool,
     pub full_screen: bool,
+    /// 专注时保存进入前的全屏状态。
+    pub zen: Option<bool>,
     pub status_bar: bool,
     pub beginner_mode: bool,
     pub overview: bool,
@@ -52,6 +54,7 @@ impl Default for ViewState {
             minimized: false,
             maximized: false,
             full_screen: false,
+            zen: None,
             status_bar: true,
             beginner_mode: false,
             overview: false,
@@ -292,6 +295,14 @@ impl Session {
         let spec =
             commands::find(id).ok_or_else(|| CommandError::UnknownCommand(id.to_string()))?;
         spec.check_args(args)?;
+        if self.view.zen.is_some()
+            && matches!(
+                id,
+                "view.fullScreen" | "view.outliner" | "view.switchMapOutliner"
+            )
+        {
+            return Err(CommandError::BadArgs("请先退出专注模式".into()));
+        }
         if spec.effect != Effect::Edit {
             return (spec.run)(self, args);
         }
@@ -503,6 +514,11 @@ impl Session {
 
     fn inherit_window_settings(&mut self, mut next: Session) -> Session {
         next.view.maximized = self.view.maximized;
+        next.view.zen = self.view.zen.take();
+        next.view.full_screen = self.view.full_screen;
+        if next.view.zen.is_some() {
+            next.view.outliner = false;
+        }
         next.view.minimized = self.view.minimized;
         next.recent = std::mem::take(&mut self.recent);
         next.prefs = self.prefs.clone();

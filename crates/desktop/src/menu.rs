@@ -162,6 +162,7 @@ impl Action {
             Action::Minimize => "window.minimize",
             Action::MinimizeAll => "window.minimizeAll",
             Action::BringAllFront => "window.bringAllFront",
+            Action::ToggleZen => "zen.toggle",
             Action::ToggleFullScreen => "view.fullScreen",
             Action::ToggleStatusBar => "view.statusBar",
             Action::ToggleOutline => "view.navPanel.topic",
@@ -228,6 +229,27 @@ impl App {
         let sheet = self.sheet;
 
         let entry = |label, action, shortcut: Option<Shortcut>, enabled, while_typing| {
+            let enabled = enabled
+                && (self.session.view().zen.is_none()
+                    || !matches!(
+                        action,
+                        Action::Outliner
+                            | Action::SwitchRepresentation
+                            | Action::ToggleFullScreen
+                            | Action::TogglePanel
+                            | Action::ToggleOverview
+                            | Action::ToggleOutline
+                            | Action::ToggleNotes
+                            | Action::ToggleTags
+                            | Action::ToggleSheetBar
+                            | Action::ToggleTabBar
+                            | Action::ToggleStatusBar
+                            | Action::ToggleBeginner
+                            | Action::MapPanel
+                            | Action::MarkerPanel
+                            | Action::ColorThemePanel
+                            | Action::ToolbarStyle(_)
+                    ));
             MenuItem::Entry(MenuEntry {
                 label,
                 action,
@@ -656,6 +678,13 @@ impl App {
                         key(Modifiers::CTRL, Key::Tab),
                         true,
                         false,
+                    ),
+                    entry(
+                        "专注模式",
+                        Action::ToggleZen,
+                        key(CMD | Modifiers::ALT, Key::F),
+                        !self.session.view().outliner,
+                        true,
                     ),
                     entry(
                         "切换全屏",
