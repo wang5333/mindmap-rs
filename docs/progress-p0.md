@@ -46,5 +46,18 @@
 - **验证证据**：
   - 集成测试：`crates/session/tests/it/print_ext.rs` 新增 `print_split_page_size_and_monochrome_produce_real_multipage_pdf`——验证默认 A4 横向 `/Count 1` 与 `/MediaBox [0 0 842 595]`；单画布 2×3 + A3 纵向 + 黑白打印产出 `/Count 6`、6 个 `/Type /Page` 对象、`/MediaBox [0 0 842 1191]`，且直接提取嵌入 JPEG 解码校验全图灰阶无彩色偏移；两画布 2×2 `scope=all` 产出 `/Count 8` 与 8 个 `/Type /Page` 对象。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`abbd0984`
 - **残余未完成部分**：物理打印机系统队列提交（`print.printer` 枚举系统设备与提交打印作业）待后续 OS 打印后端补齐。
+
+### 4. #29 `file.setPassword`、#30 `file.openEncrypted` — 兼容原版 Xmind 27.01 的真实文件加密与解密
+- **改前问题**：设密仅在 `content.json` 中写入一段哈希元数据，落盘后 `content.json` 与附件均为明文，普通路径可直接读取大纲；`file.openEncrypted` 无法解密真实加密包。
+- **改后实现**：
+  - `crates/format-xmind/src/crypto.rs` 纯 Rust 实现标准 FIPS-197 AES-128/192/256-CBC + PKCS#7 填充、RFC-2104 HMAC-SHA512、RFC-2898 PBKDF2-HMAC-SHA512 与 Base64，零 `unsafe`，自带 NIST FIPS-197 与 RFC-4231 标准测试向量单测。
+  - 严格遵循 `docs/format/01-文件包.md` 第 6 节原版加密规范：每条目（`content.json`、`metadata.json` 及全部 `resources/...`）使用独立随机 8 字节 salt + 16 字节 iv、1024 轮 `PBKDF2WithHmacSHA512` 派生 128 位密钥执行 `AES/CBC/PKCS5Padding` 加密，`manifest.json` 登记 `encryption-data` 与顶层 `password-hint`，并跳过旧明文缩略图以防内容泄露。
+  - `Package::open` 遇到加密包返回只读且不解析明文文档；`Package::open_with_password` / `Session::open_with_password` 执行真实解密并校验填充与 JSON 有效性；`Session::save_to` 与撤销/重做联动，在加密状态落盘时自动走真加密并做带口令读回校验，移除密码后再保存恢复明文包。
+- **验证证据**：
+  - 密码学单测：`crates/format-xmind/src/crypto.rs` 中 `fips_197_aes_128_and_256_vectors` 与 `rfc_4231_hmac_sha512_and_entry_roundtrip` 通过。
+  - 集成测试：`crates/session/tests/it/file_ops.rs` 新增 `encrypted_package_hides_plaintext_and_encrypts_attachments_until_unlocked`——验证设密保存后普通 `Session::open` 只读且 `doc.outline` 失败；直接读 ZIP 内 `content.json` 和附件均无明文；`manifest.json` 包含原版规范字段；错误口令拒绝、正确口令完整解密正文和附件；移除密码重存后恢复明文且附件无损。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：旧版 XML 一代 PKCS12 密钥派生分支（原版旧格式）与真机 Xmind 27.01 双向打开加密样本互测待真机验证。
 

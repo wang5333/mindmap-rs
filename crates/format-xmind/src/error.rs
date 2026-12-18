@@ -19,6 +19,7 @@ pub enum FormatError {
     /// 文件只读，原因见内容。只读文件只能原样另存。
     ReadOnly(String),
     Model(ModelError),
+    Crypto(String),
     Io(String),
 }
 
@@ -35,6 +36,7 @@ impl fmt::Display for FormatError {
             Self::TooManyEntries(n) => write!(f, "文件包里有 {n} 个条目，超过上限"),
             Self::ReadOnly(reason) => write!(f, "文件只读：{reason}"),
             Self::Model(e) => write!(f, "{e}"),
+            Self::Crypto(e) => write!(f, "加解密失败：{e}"),
             Self::Io(e) => write!(f, "读写失败：{e}"),
         }
     }

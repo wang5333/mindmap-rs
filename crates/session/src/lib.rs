@@ -132,6 +132,9 @@ pub struct Session {
     ids: IdSource,
     txn: Option<Txn>,
     agent_origin: bool,
+    encryption_password: Option<String>,
+    encryption_hint: Option<String>,
+    encryption_removed: bool,
     pub(crate) file_cache: Vec<commands::file_ops::CacheEntry>,
     pub(crate) version_history: Vec<commands::file_ops::VersionEntry>,
     pub(crate) custom_themes: Vec<Value>,
@@ -167,6 +170,9 @@ impl Session {
             ids,
             txn: None,
             agent_origin: false,
+            encryption_password: None,
+            encryption_hint: None,
+            encryption_removed: false,
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
@@ -200,6 +206,55 @@ impl Session {
         Ok(session)
     }
 
+    /// 使用密码打开并解密受密码保护的 `.xmind` 文件。
+    pub fn open_with_password(path: &Path, password: &str) -> Result<Self, CommandError> {
+        let mut session = Self::from_bytes_with_password(std::fs::read(path)?, password)?;
+        session.remember_recent(path);
+        session.path = Some(path.to_path_buf());
+        Ok(session)
+    }
+
+    pub fn from_bytes_with_password(bytes: Vec<u8>, password: &str) -> Result<Self, CommandError> {
+        let Opened {
+            package,
+            document,
+            diagnostics,
+        } = mm_format_xmind::open_with_password(bytes, password)?;
+        let is_enc = package.is_encrypted();
+        let hint = package.password_hint().map(str::to_string);
+        Ok(Self {
+            readable: document.is_some(),
+            view: ViewState::default(),
+            zoom: 1.0,
+            doc: document.unwrap_or_default(),
+            package,
+            diagnostics,
+            path: None,
+            history: History::default(),
+            saved_state: 0,
+            ids: IdSource::from_clock(),
+            txn: None,
+            agent_origin: false,
+            encryption_password: is_enc.then(|| password.to_string()),
+            encryption_hint: hint,
+            encryption_removed: false,
+            inactive: Vec::new(),
+            active: 0,
+            tab_bar: None,
+            recent: Vec::new(),
+            prefs: Preferences::default(),
+            toolbar_text: false,
+            document_token: Arc::new(()),
+            sheet_clipboard: None,
+            topic_clipboard: None,
+            marker_clipboard: None,
+            style_clipboard: None,
+            file_cache: Vec::new(),
+            version_history: Vec::new(),
+            custom_themes: Vec::new(),
+        })
+    }
+
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, CommandError> {
         let Opened {
             package,
@@ -219,6 +274,9 @@ impl Session {
             ids: IdSource::from_clock(),
             txn: None,
             agent_origin: false,
+            encryption_password: None,
+            encryption_hint: None,
+            encryption_removed: false,
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
@@ -466,6 +524,52 @@ impl Session {
         hint_name: Option<&str>,
     ) -> (String, String) {
         self.package.stage_resource(bytes, hint_name)
+    }
+
+    pub(crate) fn set_encryption_credentials(
+        &mut self,
+        password: Option<String>,
+        hint: Option<String>,
+    ) {
+        self.encryption_password = password;
+        self.encryption_hint = hint;
+        self.encryption_removed = false;
+    }
+
+    pub(crate) fn mark_encryption_removed(&mut self, removed: bool) {
+        self.encryption_removed = removed;
+    }
+
+    pub(crate) fn encryption_password(&self) -> Option<&str> {
+        self.encryption_password.as_deref()
+    }
+
+    /// 判断当前文档状态是否应以真实加密格式保存，并返回 `(明文口令, 可选提示)`。
+    /// 与撤销/重做联动：若 `file.setPassword` 被撤销则自动返回 `None`，重做后自动恢复。
+    pub(crate) fn active_encryption(&self) -> Option<(String, Option<String>)> {
+        let doc_pw_ext = self
+            .doc
+            .sheets()
+            .first()
+            .and_then(|s| s.extra.get("extensions"))
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find(|e| {
+                    e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.password")
+                })
+            });
+        let doc_hint = doc_pw_ext
+            .and_then(|e| e.pointer("/content/hint"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let should_encrypt =
+            doc_pw_ext.is_some() || (self.package.is_encrypted() && !self.encryption_removed);
+        if !should_encrypt {
+            return None;
+        }
+        let pw = self.encryption_password.as_ref()?.clone();
+        let hint = doc_hint.or_else(|| self.encryption_hint.clone());
+        Some((pw, hint))
     }
 
     /// 把 `root` 这棵子树复制成一棵还没接入文档的新树，返回新树的根。之后用
@@ -929,8 +1033,19 @@ impl Session {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => return Err(e.into()),
             };
-            let bytes = tab.package.write(&tab.doc)?;
-            let reopened = mm_format_xmind::open(bytes.clone())?;
+            let enc = tab.active_encryption();
+            let (bytes, reopened) = match enc.as_ref() {
+                Some((pw, hint)) => {
+                    let bytes = tab.package.write_encrypted(&tab.doc, pw, hint.as_deref())?;
+                    let reopened = mm_format_xmind::open_with_password(bytes.clone(), pw)?;
+                    (bytes, reopened)
+                }
+                None => {
+                    let bytes = tab.package.write(&tab.doc)?;
+                    let reopened = mm_format_xmind::open(bytes.clone())?;
+                    (bytes, reopened)
+                }
+            };
             if !reopened
                 .document
                 .as_ref()
@@ -1044,15 +1159,30 @@ impl Session {
             Err(e) => return Err(e.into()),
         }
 
-        if let (false, false, Some(source)) = (
+        let enc = self.active_encryption();
+        let encryption_changed = enc.is_some() != self.package.is_encrypted();
+        if let (false, false, false, Some(source)) = (
             self.is_dirty(),
             self.package.has_staged(),
+            encryption_changed,
             self.package.source(),
         ) {
             store::write_atomic(path, source)?;
         } else {
-            let bytes = self.package.write(&self.doc)?;
-            let reopened = mm_format_xmind::open(bytes.clone())?;
+            let (bytes, reopened) = match enc.as_ref() {
+                Some((pw, hint)) => {
+                    let bytes = self
+                        .package
+                        .write_encrypted(&self.doc, pw, hint.as_deref())?;
+                    let reopened = mm_format_xmind::open_with_password(bytes.clone(), pw)?;
+                    (bytes, reopened)
+                }
+                None => {
+                    let bytes = self.package.write(&self.doc)?;
+                    let reopened = mm_format_xmind::open(bytes.clone())?;
+                    (bytes, reopened)
+                }
+            };
             if !reopened
                 .document
                 .as_ref()

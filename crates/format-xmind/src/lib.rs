@@ -10,6 +10,7 @@
 //! 核对结果记录在 `corpus/` 的样本清单里。
 
 mod compare;
+mod crypto;
 mod error;
 mod json;
 mod package;
@@ -20,5 +21,7 @@ mod write;
 pub use compare::{package_diff, semantic_diff};
 pub use error::FormatError;
 pub use json::MAX_JSON_DEPTH;
-pub use package::{Access, Diagnostic, EntryInfo, Generation, Opened, Package, open};
+pub use package::{
+    Access, Diagnostic, EntryInfo, Generation, Opened, Package, open, open_with_password,
+};
 pub use template::{DEFAULT_STRUCTURE, root_topic_extra, sheet_extra};

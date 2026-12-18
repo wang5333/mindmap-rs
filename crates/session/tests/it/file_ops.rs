@@ -176,6 +176,135 @@ fn set_password_open_encrypted_undo_redo_and_readonly() {
 }
 
 #[test]
+fn encrypted_package_hides_plaintext_and_encrypts_attachments_until_unlocked() {
+    let dir = TempDir::new("real-encryption-audit");
+    let att_file = dir.path("secret-note.txt");
+    let att_secret = b"TOP_SECRET_ATTACHMENT_PAYLOAD_999";
+    std::fs::write(&att_file, att_secret).unwrap();
+
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    let secret_topic = add(&mut s, &r, "绝密财务报表2026");
+    let att = ok(
+        &mut s,
+        "insert.attachment",
+        json!({ "topic": secret_topic, "path": att_file }),
+    );
+    let att_entry = att["entry"].as_str().unwrap().to_string();
+
+    ok(
+        &mut s,
+        "file.setPassword",
+        json!({ "password": "Strong!Pass#2026", "hint": "年份口令" }),
+    );
+    let enc_path = dir.path("vault.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": enc_path }));
+
+    // 1. 直接用普通方式打开：必须只读且无法读到任何正文大纲
+    let mut plain_open = Session::open(PathBuf::from(&enc_path).as_path()).unwrap();
+    assert!(plain_open.package().is_encrypted());
+    assert!(!plain_open.is_readable());
+    assert!(matches!(plain_open.access(), Access::ReadOnly(_)));
+    assert_eq!(plain_open.doc().live_count(), 0);
+    assert!(run(&mut plain_open, "doc.outline", json!({})).is_err());
+
+    // 2. 直接读取 ZIP 内部 content.json 与附件条目：绝不能出现明文标题或附件明文
+    let raw_content = plain_open
+        .package()
+        .entry_bytes("content.json")
+        .unwrap()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&raw_content).contains("绝密财务报表2026"),
+        "加密后的 content.json 不得包含明文标题"
+    );
+    let raw_att = plain_open
+        .package()
+        .entry_bytes(&att_entry)
+        .unwrap()
+        .unwrap();
+    assert!(
+        !raw_att.windows(att_secret.len()).any(|w| w == att_secret),
+        "加密后的附件条目不得包含明文字节"
+    );
+
+    // 3. 验证 manifest.json 符合原版 encryption-data 与 password-hint 结构
+    let manifest_raw = plain_open
+        .package()
+        .entry_bytes("manifest.json")
+        .unwrap()
+        .unwrap();
+    let manifest: Value = serde_json::from_slice(&manifest_raw).unwrap();
+    assert_eq!(manifest["password-hint"], "年份口令");
+    assert_eq!(
+        manifest["file-entries"]["content.json"]["encryption-data"]["algorithm-name"],
+        "AES/CBC/PKCS5Padding"
+    );
+    assert_eq!(
+        manifest["file-entries"]["content.json"]["encryption-data"]["key-derivation-name"],
+        "PBKDF2WithHmacSHA512"
+    );
+    assert_eq!(
+        manifest["file-entries"]["content.json"]["encryption-data"]["size"],
+        128
+    );
+    assert_eq!(
+        manifest["file-entries"]["content.json"]["encryption-data"]["iteration-count"],
+        1024
+    );
+
+    // 4. 错误口令必须被拒绝，正确口令能完整解密正文和附件
+    let mut reader = Session::blank();
+    assert!(
+        run(
+            &mut reader,
+            "file.openEncrypted",
+            json!({ "path": enc_path, "password": "wrong-password" })
+        )
+        .is_err()
+    );
+    let unlocked = ok(
+        &mut reader,
+        "file.openEncrypted",
+        json!({ "path": enc_path, "password": "Strong!Pass#2026" }),
+    );
+    assert_eq!(unlocked["encrypted"], true);
+    assert_eq!(unlocked["unlocked"], true);
+    assert_eq!(unlocked["topics"], 2);
+    assert!(tree(&mut reader, 0).contains("绝密财务报表2026"));
+
+    // 解密后的包内附件也可正常导出并逐字节一致
+    let extracted_att = dir.path("decrypted-note.txt");
+    ok(
+        &mut reader,
+        "export.saveAttachment",
+        json!({ "topic": secret_topic, "path": extracted_att }),
+    );
+    assert_eq!(std::fs::read(&extracted_att).unwrap(), att_secret);
+
+    // 5. 移除密码后再保存，恢复为明文可读包，且附件完好无损
+    ok(
+        &mut reader,
+        "file.setPassword",
+        json!({ "currentPassword": "Strong!Pass#2026", "remove": true }),
+    );
+    let plain_path = dir.path("unencrypted.xmind");
+    ok(&mut reader, "file.saveAs", json!({ "path": plain_path }));
+    let mut reopened_plain = Session::open(PathBuf::from(&plain_path).as_path()).unwrap();
+    assert!(!reopened_plain.package().is_encrypted());
+    assert!(reopened_plain.is_readable());
+    assert!(tree(&mut reopened_plain, 0).contains("绝密财务报表2026"));
+    assert_eq!(
+        reopened_plain
+            .package()
+            .entry_bytes(&att_entry)
+            .unwrap()
+            .unwrap(),
+        att_secret
+    );
+}
+
+#[test]
 fn close_file_repair_open_and_open_attachment() {
     let dir = TempDir::new("close-repair-attach");
 

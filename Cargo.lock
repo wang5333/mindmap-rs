@@ -1917,6 +1917,7 @@ dependencies = [
 name = "mm-format-xmind"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "mm-model",
  "serde",
  "serde_json",

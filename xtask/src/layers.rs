@@ -33,7 +33,7 @@ pub const LAYERS: &[Layer] = &[
     Layer {
         package: "mm-format-xmind",
         level: 1,
-        external: &["serde", "serde_json", "sha2", "zip"],
+        external: &["serde", "serde_json", "sha2", "getrandom", "zip"],
     },
     // roxmltree：OPML、FreeMind 导入用的只读 XML 解析，MIT OR Apache-2.0，纯 Rust。
     Layer {

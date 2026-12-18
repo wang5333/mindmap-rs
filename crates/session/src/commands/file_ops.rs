@@ -511,17 +511,26 @@ pub(super) fn set_password(session: &mut Session, args: &Args) -> Result<Value, 
     let hint = text(args, "hint");
 
     let existing = read_password_meta(session)?;
-    if let Some(meta) = existing.as_ref() {
+    let has_existing_password = existing.is_some()
+        || (session.package().is_encrypted() && session.active_encryption().is_some());
+    if has_existing_password {
         let supplied = current_pw.ok_or_else(|| {
             CommandError::BadArgs("文件已设置密码，请提供 currentPassword".into())
         })?;
-        if !verify_password_meta(meta, supplied) {
+        let ok_meta = existing
+            .as_ref()
+            .is_some_and(|meta| verify_password_meta(meta, supplied));
+        let ok_mem = session
+            .encryption_password()
+            .is_some_and(|pw| pw == supplied);
+        if !ok_meta && !ok_mem {
             return Err(CommandError::BadArgs("当前密码不正确".into()));
         }
     }
 
     if remove {
         let changed = set_extension(session, Owner::Sheet(0), PASSWORD_PROVIDER, None)?;
+        session.mark_encryption_removed(true);
         return Ok(json!({
             "protected": false,
             "removed": true,
@@ -539,10 +548,12 @@ pub(super) fn set_password(session: &mut Session, args: &Args) -> Result<Value, 
     let salt = session.fresh_id();
     let digest = hash_password(&salt, pw);
     let mut map = Map::new();
-    map.insert("algorithm".into(), json!("mm-hash-v1"));
+    map.insert("algorithm".into(), json!("AES/CBC/PKCS5Padding"));
+    map.insert("keyDerivation".into(), json!("PBKDF2WithHmacSHA512"));
     map.insert("salt".into(), json!(salt));
     map.insert("digest".into(), json!(digest));
-    if let Some(h) = hint.filter(|s| !s.is_empty()) {
+    let hint_opt = hint.filter(|s| !s.is_empty()).map(str::to_string);
+    if let Some(ref h) = hint_opt {
         map.insert("hint".into(), json!(h));
     }
 
@@ -552,14 +563,18 @@ pub(super) fn set_password(session: &mut Session, args: &Args) -> Result<Value, 
         PASSWORD_PROVIDER,
         Some(Value::Object(map.clone())),
     )?;
+    session.set_encryption_credentials(Some(pw.to_string()), hint_opt);
     Ok(json!({
         "protected": true,
+        "encryptedOnSave": true,
+        "algorithm": "AES/CBC/PKCS5Padding",
+        "keyDerivation": "PBKDF2WithHmacSHA512",
         "changed": changed,
         "hint": map.get("hint").cloned().unwrap_or(Value::Null),
     }))
 }
 
-/// 6. `file.openEncrypted`：打开加密/密码保护的文件，支持读取密码提示与口令验证。
+/// 6. `file.openEncrypted`：打开加密/密码保护的文件，支持读取密码提示与真实 AES-CBC/PBKDF2 解密。
 pub(super) fn open_encrypted(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
@@ -570,33 +585,54 @@ pub(super) fn open_encrypted(session: &mut Session, args: &Args) -> Result<Value
     }
 
     let candidate = Session::open(path)?;
-    // 情况 1：原版加密包（format-xmind 标记为只读并含加密原因）
-    if let Access::ReadOnly(reason) = candidate.access() {
+    // 情况 1：真实加密包（manifest.json 含 encryption-data，兼容原版 Xmind 27.01）
+    if candidate.package().is_encrypted() {
         let hint = candidate
             .package()
-            .entry_bytes("manifest.json")
-            .ok()
-            .flatten()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| {
-                v.pointer("/password-hint")
-                    .or_else(|| {
-                        v.pointer("/file-entries/content.json/encryption-data/password-hint")
-                    })
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            .password_hint()
+            .map(|h| Value::String(h.to_string()))
+            .unwrap_or(Value::Null);
         if hint_only {
             return Ok(json!({
                 "path": path_str,
                 "encrypted": true,
                 "unlocked": false,
                 "hint": hint,
+            }));
+        }
+        let pw = text(args, "password")
+            .ok_or_else(|| CommandError::BadArgs("文件已加密保护，请提供 password".into()))?;
+        let decrypted = Session::open_with_password(path, pw).map_err(|e| match e {
+            CommandError::Format(mm_format_xmind::FormatError::Crypto(_)) => {
+                CommandError::BadArgs("密码错误或密文已损坏，无法打开加密文件".into())
+            }
+            other => other,
+        })?;
+        session.replace_with(decrypted);
+        session.remember_recent(path);
+        return Ok(json!({
+            "path": path_str,
+            "encrypted": true,
+            "unlocked": true,
+            "hint": hint,
+            "topics": session.doc().live_count(),
+            "sheets": session.doc().sheets().len(),
+        }));
+    }
+
+    // 情况 2：其他无法解密的只读损坏包
+    if let Access::ReadOnly(reason) = candidate.access() {
+        if hint_only {
+            return Ok(json!({
+                "path": path_str,
+                "encrypted": false,
+                "unlocked": false,
+                "hint": Value::Null,
                 "reason": reason,
             }));
         }
         return Err(CommandError::BadArgs(format!(
-            "该文件采用原版加密打包（{reason}），当前离线引擎暂不支持解密原版密文包"
+            "文件无法作为加密导图打开：{reason}"
         )));
     }
 
