@@ -19,6 +19,7 @@ mod office;
 mod raster;
 mod relationship;
 mod resources;
+mod rich_elements;
 pub use resources::{attachment_entry, topic_image_entry};
 mod palette;
 pub use palette::PALETTES;
@@ -4105,6 +4106,132 @@ static REGISTRY: &[CommandSpec] = &[
             ),
         ],
         run: advanced_style::grid_cell_align,
+    },
+    CommandSpec {
+        id: "style.grid.cellFill",
+        title: "设置或清除网格单元格填充颜色与填充方式",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "填充方式如 solid/hachure，空串清除",
+            ),
+        ],
+        run: rich_elements::grid_cell_fill,
+    },
+    CommandSpec {
+        id: "style.grid.cellBorder",
+        title: "设置或清除网格单元格边框颜色、粗细与线型",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "color",
+                ParamKind::Text,
+                "#RRGGBB、#RRGGBBAA、none 或空串清除",
+            ),
+            opt("width", ParamKind::Text, "线宽如 1.5pt，空串清除"),
+            opt(
+                "pattern",
+                ParamKind::Text,
+                "线型如 solid/dash/dot，空串清除",
+            ),
+        ],
+        run: rich_elements::grid_cell_border,
+    },
+    CommandSpec {
+        id: "style.matrix.borders",
+        title: "设置或清除矩阵单元格边框合并方式（merged/unmerged）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt(
+                "value",
+                ParamKind::Text,
+                "merged 或 unmerged，省略或空串清除",
+            ),
+        ],
+        run: rich_elements::matrix_borders,
+    },
+    CommandSpec {
+        id: "note.richText",
+        title: "写入富文本笔记（同步生成 plain/ops/realHTML），空 ops 移除笔记",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req(
+                "ops",
+                ParamKind::Json,
+                "富文本操作数组 [{insert, attributes?}]，空数组清除",
+            ),
+        ],
+        run: rich_elements::note_rich_text,
+    },
+    CommandSpec {
+        id: "audio.remove",
+        title: "移除主题上的语音备注扩展（保留包内共享资源）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: rich_elements::audio_remove,
+    },
+    CommandSpec {
+        id: "insert.equation",
+        title: "在主题上插入或更新数学方程（LaTeX）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("latex", ParamKind::Text, "LaTeX 方程内容"),
+            opt("size", ParamKind::Text, "small/medium/large 或 pt 字号"),
+        ],
+        run: rich_elements::insert_equation,
+    },
+    CommandSpec {
+        id: "equation.resize",
+        title: "调整主题方程尺寸",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("width", ParamKind::Number, "新宽度（> 0）"),
+            opt("height", ParamKind::Number, "新高度（> 0）"),
+        ],
+        run: rich_elements::equation_resize,
+    },
+    CommandSpec {
+        id: "image.rotateLeft",
+        title: "将主题图片逆时针旋转 90°（拒绝公式渲染图）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: rich_elements::image_rotate_left,
+    },
+    CommandSpec {
+        id: "insert.embedLink",
+        title: "插入网页嵌入链接（设置 href 与 linkPreview.mode=embed）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("url", ParamKind::Text, "完整 http:// 或 https:// 网址"),
+            opt("width", ParamKind::Number, "嵌入宽度 100–1920，默认 480"),
+            opt("height", ParamKind::Number, "嵌入高度 100–1920，默认 271"),
+        ],
+        run: rich_elements::insert_embed_link,
+    },
+    CommandSpec {
+        id: "link.open",
+        title: "打开、复制、编辑或移除主题链接",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("action", ParamKind::Text, "open（默认）/copy/edit/remove"),
+            opt("url", ParamKind::Text, "action=edit 时的新链接地址"),
+        ],
+        run: rich_elements::link_open,
     },
     CommandSpec {
         id: "style.rel.shape",

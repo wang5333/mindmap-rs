@@ -15,6 +15,7 @@ mod link_image;
 mod map_format;
 mod relationship;
 mod resources;
+mod rich_elements;
 mod sheet_fields;
 mod structure;
 mod style;
