@@ -13,6 +13,7 @@ pub use elements::marker_groups;
 mod fields;
 mod find_replace;
 mod link_image;
+mod map_format;
 mod office;
 mod raster;
 mod relationship;
@@ -3848,6 +3849,118 @@ static REGISTRY: &[CommandSpec] = &[
             ),
         ],
         run: element_style::map_texture,
+    },
+    CommandSpec {
+        id: "task.displayInTopic",
+        title: "切换画布上是否在主题中显示任务信息",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: map_format::task_display_in_topic,
+    },
+    CommandSpec {
+        id: "task.globalSettings",
+        title: "设置全局任务选项（跳过非工作日、隐藏创建者、项目日历名）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt("skipNonWorkingDays", ParamKind::Bool, "是否跳过非工作日"),
+            opt("hideCreator", ParamKind::Bool, "是否隐藏任务创建者"),
+            opt("calendar", ParamKind::Text, "项目日历名称，空串清除"),
+        ],
+        run: map_format::task_global_settings,
+    },
+    CommandSpec {
+        id: "task.workingDays",
+        title: "设置项目工作日日历（周工作日 0–6 与例外规则）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt(
+                "workingDays",
+                ParamKind::Json,
+                "周工作日整数数组（0=周日..6=周六）",
+            ),
+            opt(
+                "exceptions",
+                ParamKind::Json,
+                "例外规则对象数组 [{date, working, repeat?}]",
+            ),
+            opt("name", ParamKind::Text, "日历名称，空串清除"),
+        ],
+        run: map_format::task_working_days,
+    },
+    CommandSpec {
+        id: "map.watermark",
+        title: "设置或清除画布水印（org.xmind.ui.watermark）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            ENABLED,
+            opt("kind", ParamKind::Text, "text（默认）或 image"),
+            opt("text", ParamKind::Text, "文字水印内容"),
+            opt("src", ParamKind::Text, "图片水印资源地址"),
+            opt("fontFamily", ParamKind::Text, "字体名"),
+            opt("fontSize", ParamKind::Number, "字号 6–200"),
+            opt("color", ParamKind::Text, "颜色 #RRGGBB 或 #RRGGBBAA"),
+            opt("opacity", ParamKind::Number, "不透明度 0.0–1.0"),
+            opt("rotation", ParamKind::Number, "旋转角度 -180–180"),
+            opt("scale", ParamKind::Number, "缩放 0.1–5.0"),
+            opt("density", ParamKind::Text, "密度：sparse、normal 或 dense"),
+        ],
+        run: map_format::map_watermark,
+    },
+    CommandSpec {
+        id: "map.globalFont",
+        title: "设置或清除画布全局字体（fo:font-family）",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt("value", ParamKind::Text, "字体名，空串或省略清除"),
+        ],
+        run: map_format::map_global_font,
+    },
+    CommandSpec {
+        id: "map.branchLineWidth",
+        title: "设置或清除画布全局分支线粗细及渐细开关",
+        effect: Effect::Edit,
+        params: &[
+            SHEET,
+            opt(
+                "value",
+                ParamKind::Text,
+                "线宽如 2、2pt、thin/medium/thick，空串清除",
+            ),
+            opt("tapered", ParamKind::Bool, "是否开启渐细"),
+        ],
+        run: map_format::map_branch_line_width,
+    },
+    CommandSpec {
+        id: "map.uniformLength",
+        title: "切换画布统一同级主题长度",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: map_format::map_uniform_length,
+    },
+    CommandSpec {
+        id: "map.freeBranch",
+        title: "切换画布分支自由布局",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: map_format::map_free_branch,
+    },
+    CommandSpec {
+        id: "map.handDrawn",
+        title: "切换画布手绘风格",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: map_format::map_hand_drawn,
+    },
+    CommandSpec {
+        id: "map.showBoundaryTitle",
+        title: "切换是否显示外框标题",
+        effect: Effect::Edit,
+        params: &[SHEET, ENABLED],
+        run: map_format::map_show_boundary_title,
     },
     CommandSpec {
         id: "style.rel.shape",

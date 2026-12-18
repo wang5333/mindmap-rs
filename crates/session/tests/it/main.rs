@@ -11,6 +11,7 @@ mod element_style;
 mod elements;
 mod find_replace;
 mod link_image;
+mod map_format;
 mod relationship;
 mod resources;
 mod sheet_fields;
