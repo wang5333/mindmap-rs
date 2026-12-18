@@ -196,6 +196,10 @@ impl Action {
             Action::SwitchSheet(_) => {
                 return None;
             }
+            // W8：纯窗口交互动作，不对应引擎命令。
+            Action::ZoneTool => {
+                return None;
+            }
         })
     }
 }
@@ -531,6 +535,13 @@ impl App {
                     entry(
                         "自由主题",
                         Action::AddFloating,
+                        None,
+                        editable && !self.session.view().outliner,
+                        false,
+                    ),
+                    entry(
+                        "专区（拖拽创建）",
+                        Action::ZoneTool,
                         None,
                         editable && !self.session.view().outliner,
                         false,

@@ -16,6 +16,8 @@ use std::fmt::Write;
 /// 一条要画的关系线。
 #[derive(Clone, Debug)]
 pub struct RelDraw {
+    /// 联系在文件里的 id（桌面拖动控制点时回写给引擎）。
+    pub id: String,
     /// SVG path 的 `d`，布局坐标系。
     pub d: String,
     pub stroke: Color,
@@ -24,12 +26,22 @@ pub struct RelDraw {
     pub title: Option<(f32, f32, String)>,
     /// 参与画布尺寸计算的包围盒（含控制点）。
     pub bounds: Rect,
+    /// 起点端/终点端锚点（主题中心，布局坐标）。W8 追加：拖动控制点换算需要。
+    pub end1: (f32, f32),
+    pub end2: (f32, f32),
+    /// 两端控制点的绝对位置（布局坐标；无控制点时退化为连线三分点）。
+    pub ctrl1: (f32, f32),
+    pub ctrl2: (f32, f32),
 }
 
 /// 一个要画的外框。
 #[derive(Clone, Debug)]
 pub struct BoundaryDraw {
     pub file_id: String,
+    /// 外框宿主题（范围相对它的普通子主题下标）。W8 追加：画布手柄拖动需要。
+    pub parent: TopicKey,
+    /// 覆盖范围（闭区间下标）。master 外框为 None（不可拖动）。
+    pub range: Option<(usize, usize)>,
     pub body: Rect,
     pub radius: f32,
     pub fill: Option<(Color, f32)>,
@@ -61,6 +73,30 @@ pub struct CalloutDraw {
     pub tail_color: Color,
 }
 
+/// 一个要画的专区（P1 #202，W8）。
+/// 几何依据 docs/observed/02 §6：区域体即 position/size（布局坐标，未经原版确认，
+/// 与本仓库导出裁切同一约定）；标题贴在体上方，高出体 34、左边与体差 1，
+/// 文字在标题框内左对齐、左缩进 10。折叠的专区照常画体（成员被布局隐藏，
+/// 专区容器本身不消失，与 zone.fold 命令「只写折叠值」的语义一致）。
+#[derive(Clone, Debug)]
+pub struct ZoneDraw {
+    pub id: String,
+    /// 区域体矩形（布局坐标）。
+    pub body: Rect,
+    /// 填充色与不透明度（0-1）。默认 #ffffff33（§5.5.3）。
+    pub fill: (Color, f32),
+    pub stroke: Color,
+    pub stroke_width: f32,
+    pub dashed: bool,
+    /// 标题文本、文字基线起点与颜色。标题框在体上方 TITLE_HEIGHT 高。
+    pub title: Option<(f32, f32, String, Color)>,
+    /// 标题框矩形（用于桌面命中：点在标题上也算命中专区）。
+    pub title_rect: Option<Rect>,
+}
+
+/// 专区标题露出高度（docs/observed/02 §6：区域整体高 = 体高 + 34）。
+pub const ZONE_TITLE_HEIGHT: f32 = 34.0;
+
 /// 一个编号标签。x/y 是文本基线起点（左对齐）。
 #[derive(Clone, Debug)]
 pub struct NumberDraw {
@@ -75,6 +111,10 @@ pub struct NumberDraw {
 pub struct Adornments {
     pub relationships: Vec<RelDraw>,
     pub boundaries: Vec<BoundaryDraw>,
+    /// 专区，按文件数组顺序（arrange* 命令排序后的层序，末尾最上层）。
+    pub zones: Vec<ZoneDraw>,
+    /// 数据不合法（缺 position/size、宽高非正）而没有画出的专区个数。
+    pub skipped_zones: usize,
     pub summaries: Vec<SummaryDraw>,
     pub callouts: Vec<CalloutDraw>,
     pub numbers: Vec<NumberDraw>,
@@ -95,6 +135,7 @@ impl Adornments {
     pub fn is_empty(&self) -> bool {
         self.relationships.is_empty()
             && self.boundaries.is_empty()
+            && self.zones.is_empty()
             && self.summaries.is_empty()
             && self.callouts.is_empty()
             && self.numbers.is_empty()
@@ -114,6 +155,12 @@ impl Adornments {
         }
         for b in &self.boundaries {
             grow(b.body);
+        }
+        for z in &self.zones {
+            grow(z.body);
+            if let Some(title_rect) = z.title_rect {
+                grow(title_rect);
+            }
         }
         for s in &self.summaries {
             grow(s.bounds);
@@ -177,6 +224,7 @@ pub fn adorn_sheet(
     }
 
     compute_relationships(doc, sheet_obj, layout, &at, &mut out);
+    compute_zones(sheet_obj, &mut out);
     // 逐主题计算外框、概要、标注、编号。显式栈，不用递归。
     let mut stack = vec![sheet_obj.root];
     let mut done_boundaries = std::collections::HashSet::new();
@@ -203,6 +251,109 @@ pub fn adorn_sheet(
     }
     compute_numbering(doc, sheet_obj.root, layout, &at, measurer, &mut out);
     out
+}
+
+// ---- 专区（P1 #202）----
+
+fn compute_zones(sheet: &mm_model::Sheet, out: &mut Adornments) {
+    let Some(zones) = sheet.extra.get("zones").and_then(Value::as_array) else {
+        return;
+    };
+    for zone in zones {
+        let Some(obj) = zone.as_object() else {
+            out.skipped_zones += 1;
+            continue;
+        };
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let pos = obj.get("position").and_then(Value::as_object);
+        let size = obj.get("size").and_then(Value::as_object);
+        let xywh = pos.zip(size).and_then(|(p, s)| {
+            let x = p.get("x")?.as_f64()?;
+            let y = p.get("y")?.as_f64()?;
+            let w = s.get("width")?.as_f64()?;
+            let h = s.get("height")?.as_f64()?;
+            (x.is_finite()
+                && y.is_finite()
+                && w.is_finite()
+                && h.is_finite()
+                && w > 0.0
+                && h > 0.0
+                && x.abs() <= 1e7
+                && y.abs() <= 1e7)
+                .then_some((x as f32, y as f32, w as f32, h as f32))
+        });
+        let Some((x, y, w, h)) = xywh else {
+            out.skipped_zones += 1;
+            continue;
+        };
+        // 样式（docs/format/03 §5.5.3：边框 #000000/1/solid、填充 #ffffff33、
+        // 文字 inherited——实测标题为深色，按 #333333 近似，未经原版确认）。
+        let props = obj.get("style").and_then(|s| s.get("properties"));
+        let prop_str = |keys: &[&str]| -> Option<&str> {
+            keys.iter()
+                .find_map(|k| props.and_then(|p| p.get(*k)).and_then(Value::as_str))
+        };
+        let fill_color = prop_str(&["svg:fill", "fillColor"])
+            .and_then(Color::parse)
+            .unwrap_or(Color::rgb(0xff, 0xff, 0xff));
+        let fill_opacity = prop_str(&["svg:opacity", "fillOpacity"])
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.2)
+            .clamp(0.0, 1.0);
+        let stroke = prop_str(&["line-color", "lineColor", "svg:stroke"])
+            .and_then(Color::parse)
+            .unwrap_or(Color::BLACK);
+        let stroke_width = prop_str(&["line-width", "lineWidth", "svg:stroke-width"])
+            .and_then(|s| s.trim_end_matches("pt").parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0 && *v <= 40.0)
+            .unwrap_or(1.0);
+        let dashed = matches!(
+            prop_str(&["line-pattern", "linePattern"]),
+            Some("dash") | Some("dot") | Some("dashdot")
+        );
+        let body = Rect { x, y, w, h };
+        let title_text = obj
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string);
+        let (title, title_rect) = match title_text {
+            Some(text) => {
+                // 标题框：体上方、左边与体差 1、宽按文字估算（下限 44，
+                // 上限不裁——文字如实完整显示，框宽只是背景范围）。
+                let text_color = prop_str(&["fo:color", "textColor"])
+                    .and_then(Color::parse)
+                    .unwrap_or(Color::rgb(0x33, 0x33, 0x33));
+                let est_w = (text.chars().count() as f32 * 14.0 + 20.0).max(44.0);
+                let tr = Rect {
+                    x: x + 1.0,
+                    y: y - ZONE_TITLE_HEIGHT,
+                    w: est_w,
+                    h: ZONE_TITLE_HEIGHT,
+                };
+                (
+                    Some((x + 11.0, y - ZONE_TITLE_HEIGHT + 22.0, text, text_color)),
+                    Some(tr),
+                )
+            }
+            None => (None, None),
+        };
+        out.zones.push(ZoneDraw {
+            id,
+            body,
+            fill: (fill_color, fill_opacity),
+            stroke,
+            stroke_width,
+            dashed,
+            title,
+            title_rect,
+        });
+    }
 }
 
 // ---- 关系线 ----
@@ -364,6 +515,11 @@ fn compute_relationships(
             out.rendered_relationship_titles += 1;
         }
         out.relationships.push(RelDraw {
+            id: rel
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             d,
             stroke,
             width,
@@ -374,6 +530,10 @@ fn compute_relationships(
                 w: max_x - min_x,
                 h: max_y - min_y,
             },
+            end1: (x1, y1),
+            end2: (x2, y2),
+            ctrl1: c1,
+            ctrl2: c2,
         });
     }
 }
@@ -528,8 +688,15 @@ fn boundaries_for(
                     text_color,
                 )
             });
+        let range_idx = if range == "master" {
+            None
+        } else {
+            parse_range(range)
+        };
         out.boundaries.push(BoundaryDraw {
             file_id,
+            parent: parent_key,
+            range: range_idx,
             body,
             radius,
             fill,

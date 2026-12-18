@@ -425,6 +425,9 @@ pub struct SheetLayout {
     pub builtin_theme: bool,
     /// 未排版的附属主题及其后代数量，包括缺少有效坐标的自由分支。
     pub skipped_aux: usize,
+    /// 因为所属专区折叠（zones[].folded）而没有排版的主题及其后代数量。
+    /// 语义见 `tidy`：成员子树整棵隐藏，根主题即使被 items 引用也绝不隐藏。
+    pub zone_hidden: usize,
     /// 表格族（矩阵/树型表格/网格）的格线几何；其他结构为空。
     pub table_cells: Vec<TableCell>,
 }
@@ -470,6 +473,7 @@ pub fn layout_branch(
         background: styles.background,
         builtin_theme: styles.builtin_theme,
         skipped_aux: tree.skipped_aux,
+        zone_hidden: tree.zone_hidden,
         table_cells: arranged.table_cells,
     })
 }
