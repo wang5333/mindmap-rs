@@ -74,9 +74,8 @@ mod window_pref_ext;
 mod zone;
 
 use crate::{CommandError, Session, store};
-use mm_export::svg_with_images;
 use mm_format_xmind::Access;
-use mm_layout::{EstimateMeasurer, Metrics, layout_sheet};
+use mm_layout::{EstimateMeasurer, Metrics};
 use mm_model::{Op, Slot, TopicKey};
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -4870,26 +4869,6 @@ static REGISTRY: &[CommandSpec] = &[
         run: export_edit_ext::export_zone,
     },
     CommandSpec {
-        id: "export.svg",
-        title: "按 export.image.content 范围导出 SVG（当前画布/全部画布/分支），关系线、外框、概要、标注、编号与画布水印一并渲染",
-        effect: Effect::File,
-        params: &[
-            req(
-                "path",
-                ParamKind::Path,
-                "输出 .svg 路径；全部画布导出时以此为命名模板",
-            ),
-            SHEET,
-            opt(
-                "topic",
-                ParamKind::Topic,
-                "branch 范围下要导出的分支主题（缺省导出整张当前画布）",
-            ),
-            OVERWRITE,
-        ],
-        run: export_edit_ext::export_svg,
-    },
-    CommandSpec {
         id: "export.copyAsImage",
         title: "将画布或指定分支渲染为内存图片（base64 dataUrl）供复制",
         effect: Effect::View,
@@ -7577,58 +7556,98 @@ fn write_export(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), Comman
 }
 
 fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let path = Path::new(text(args, "path").unwrap_or_default());
-    let overwrite = flag(args, "overwrite") == Some(true);
-    if path.exists() && !overwrite {
-        return Err(CommandError::BadArgs(format!(
-            "{} 已存在；确认覆盖请加 overwrite: true",
-            path.display()
-        )));
+    let path_str = text(args, "path").unwrap_or_default();
+    let path = Path::new(path_str);
+    if !path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        return Err(CommandError::BadArgs(
+            "file.export.svg 的路径要以 .svg 结尾".into(),
+        ));
     }
-    let sheet = sheet(session, args)?;
-    let (layout, adornments) = export_helpers::layout_with_adornments(session, sheet)?;
-    let package = session.package();
-    let overlays = export_helpers::export_overlays(session, sheet, false);
-    let image = mm_export::svg_full(
-        session.doc(),
-        &layout,
-        &|entry| package.entry_bytes(entry).ok().flatten(),
-        Some(&adornments),
-        &overlays,
-    );
-    // 一致性自检：附加物管线的节点内容必须与基础管线相容（同一布局对象），
-    // 两条管线都不应产出空 SVG；这同时保活基础管线的入口以防静默退化。
-    debug_assert!(
-        !svg_with_images(session.doc(), &layout, &|entry| {
-            package.entry_bytes(entry).ok().flatten()
-        })
-        .is_empty(),
-        "基础 SVG 管线不应产出空文档"
-    );
-    let _probe_layout = layout_sheet(session.doc(), sheet, &EstimateMeasurer, &Metrics::default());
-    debug_assert_eq!(
-        _probe_layout.map(|l| l.nodes.len()),
-        Some(layout.nodes.len()),
-        "重算布局的节点数必须与附加物管线一致"
-    );
-    write_export(path, image.as_bytes(), overwrite)?;
+    let overwrite = flag(args, "overwrite") == Some(true);
+    // 内容范围偏好（export.image.content）：currentSheet / allSheets / branch。
+    let content = session
+        .preference(export_edit_ext::IMAGE_CONTENT_KEY)
+        .and_then(Value::as_str)
+        .unwrap_or("currentSheet")
+        .to_string();
+    let sheet_idx = sheet(session, args)?;
+    let branch = if content == "branch" {
+        topic(session, args, "topic")?.or_else(|| session.branch_root(sheet_idx))
+    } else {
+        topic(session, args, "topic")?
+    };
+    let targets: Vec<usize> = if content == "allSheets" {
+        (0..session.doc().sheets().len()).collect()
+    } else {
+        vec![sheet_idx]
+    };
+    let mut files = Vec::new();
+    for (n, &idx) in targets.iter().enumerate() {
+        let (layout, adornments) = match branch {
+            Some(k) if idx == sheet_idx => {
+                export_helpers::branch_layout_adornments(session, idx, k)?
+            }
+            _ => export_helpers::layout_with_adornments(session, idx)?,
+        };
+        let overlays = export_helpers::export_overlays(session, idx, false);
+        let image = {
+            let package = session.package();
+            mm_export::svg_full(
+                session.doc(),
+                &layout,
+                &|entry| package.entry_bytes(entry).ok().flatten(),
+                Some(&adornments),
+                &overlays,
+            )
+        };
+        let target = if targets.len() > 1 {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("sheet");
+            path.with_file_name(format!("{stem}-{}.svg", n + 1))
+        } else {
+            path.to_path_buf()
+        };
+        write_export(&target, image.as_bytes(), overwrite)?;
+        files.push(json!({
+            "path": target.display().to_string(),
+            "sheetIndex": idx,
+            "width": layout.bounds.w,
+            "height": layout.bounds.h,
+            "topics": layout.nodes.len(),
+            "renderedRelationships": adornments.rendered_relationships,
+            "renderedRelationshipTitles": adornments.rendered_relationship_titles,
+            "skippedRelationships": adornments.skipped_relationships,
+            "skippedRelationshipTitles": adornments.skipped_relationship_titles,
+            "skippedSummaries": adornments.skipped_summaries,
+            "skippedCallouts": adornments.skipped_callouts,
+            "skippedBoundaries": adornments.skipped_boundaries,
+        }));
+    }
+    let single = targets.len() == 1;
+    let first = files.first().cloned().unwrap_or_else(|| json!({}));
     Ok(json!({
-        "path": path.display().to_string(),
-        "topics": layout.nodes.len(),
-        "width": layout.bounds.w,
-        "height": layout.bounds.h,
+        "path": if single { json!(path_str) } else { Value::Null },
+        "files": files,
+        "content": content,
+        "branch": branch.map(|k| id_of(session, k)),
+        "topics": first.get("topics").cloned().unwrap_or(json!(0)),
+        "width": first.get("width").cloned().unwrap_or(json!(0)),
+        "height": first.get("height").cloned().unwrap_or(json!(0)),
         // 以下两项不为空时，画面和原版会有出入。
-        "unsupportedStructure": layout.unsupported_structure,
-        "skippedTopics": layout.skipped_aux,
-        "renderedRelationships": adornments.rendered_relationships,
-        "renderedRelationshipTitles": adornments.rendered_relationship_titles,
+        "unsupportedStructure": export_helpers::layout_with_adornments(session, sheet_idx).ok().map(|(l, _)| l.unsupported_structure).flatten(),
+        "skippedTopics": first.get("skippedTopics").cloned().unwrap_or(json!(0)),
+        "renderedRelationships": first.get("renderedRelationships").cloned().unwrap_or(json!(0)),
+        "renderedRelationshipTitles": first.get("renderedRelationshipTitles").cloned().unwrap_or(json!(0)),
         // 端点缺失或指向不认识的对象的关系线如实报告。
-        "skippedRelationships": adornments.skipped_relationships,
-        "skippedRelationshipTitles": adornments.skipped_relationship_titles,
-        "skippedSummaries": adornments.skipped_summaries,
-        "skippedCallouts": adornments.skipped_callouts,
-        "skippedBoundaries": adornments.skipped_boundaries,
-        "watermarkNote": export_helpers::watermark_image_unsupported(session, sheet),
+        "skippedRelationships": first.get("skippedRelationships").cloned().unwrap_or(json!(0)),
+        "skippedRelationshipTitles": first.get("skippedRelationshipTitles").cloned().unwrap_or(json!(0)),
+        "skippedSummaries": first.get("skippedSummaries").cloned().unwrap_or(json!(0)),
+        "skippedCallouts": first.get("skippedCallouts").cloned().unwrap_or(json!(0)),
+        "skippedBoundaries": first.get("skippedBoundaries").cloned().unwrap_or(json!(0)),
+        "watermarkNote": export_helpers::watermark_image_unsupported(session, sheet_idx),
     }))
 }
 

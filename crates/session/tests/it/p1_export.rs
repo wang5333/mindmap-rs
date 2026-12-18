@@ -1071,7 +1071,7 @@ fn p1_export_svg_command_registered_with_scope() {
     let dir = TempDir::new("p1-exportsvg");
     let mut s = launch_plan();
     let path = dir.path("out.svg");
-    let v = ok(&mut s, "export.svg", json!({ "path": path }));
+    let v = ok(&mut s, "file.export.svg", json!({ "path": path }));
     let svg = std::fs::read_to_string(&path).unwrap();
     assert!(svg.contains("<svg"), "必须是 SVG 文档");
     assert!(svg.contains("发布会"), "内容必须是当前画布");
@@ -1084,7 +1084,7 @@ fn p1_export_svg_command_registered_with_scope() {
         json!({ "content": "allSheets" }),
     );
     let path2 = dir.path("book.svg");
-    let v2 = ok(&mut s, "export.svg", json!({ "path": path2 }));
+    let v2 = ok(&mut s, "file.export.svg", json!({ "path": path2 }));
     let files = v2["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     assert!(files[0]["path"].as_str().unwrap().contains("book-1.svg"));
@@ -1096,7 +1096,14 @@ fn p1_export_svg_command_registered_with_scope() {
     );
 
     // 错误输入：非 .svg 后缀明确报错。
-    assert!(run(&mut s, "export.svg", json!({ "path": dir.path("x.png") })).is_err());
+    assert!(
+        run(
+            &mut s,
+            "file.export.svg",
+            json!({ "path": dir.path("x.png") })
+        )
+        .is_err()
+    );
 }
 
 /// #78 补口：专区文档格式——PDF 为专区视口图、docx 含 item 标题、markdown 含层级。

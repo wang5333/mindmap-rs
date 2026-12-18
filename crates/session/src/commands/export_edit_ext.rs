@@ -9,7 +9,7 @@ use mm_model::{Op, TopicKey};
 use serde_json::{Value, json};
 use std::path::Path;
 
-const IMAGE_CONTENT_KEY: &str = "imageExportContent";
+pub(super) const IMAGE_CONTENT_KEY: &str = "imageExportContent";
 const IMAGE_BRANDING_KEY: &str = "imageExportBranding";
 const REMOVE_WATERMARK_KEY: &str = "exportRemoveWatermark";
 
