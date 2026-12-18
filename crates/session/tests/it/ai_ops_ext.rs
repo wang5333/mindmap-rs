@@ -82,6 +82,117 @@ fn ai_agent_sessions_and_connectors_and_review() {
 }
 
 #[test]
+fn ai_agent_review_protects_manual_edits_and_tracks_transactions() {
+    // 1. 只有人工修改时拒绝 AI 撤回，画布、历史和脏状态保持不变。
+    let mut s = Session::blank();
+    ok(&mut s, "sheet.add", json!({ "title": "人工新增" }));
+    assert_eq!(s.doc().sheets().len(), 2);
+    assert!(s.is_dirty());
+    assert!(s.can_undo());
+
+    let err = run(&mut s, "ai.agent.review", json!({ "action": "revert" })).unwrap_err();
+    assert_eq!(err.code(), "conflict");
+    assert_eq!(s.doc().sheets().len(), 2);
+    assert!(s.is_dirty());
+    assert!(s.can_undo());
+
+    // 2. 紧邻 AI 编辑时可预览事务标识，仅撤回该 AI 编辑，保留人工修改和普通撤销重做。
+    let root_children_len = |session: &Session| {
+        session
+            .doc()
+            .topic(session.doc().sheets()[0].root)
+            .unwrap()
+            .children()
+            .len()
+    };
+    let r = root(&mut s, 0);
+    ok(&mut s, "ai.growIdeas", json!({ "topic": r, "count": 2 }));
+    assert_eq!(root_children_len(&s), 2);
+
+    let preview = ok(&mut s, "ai.agent.review", json!({ "action": "preview" }));
+    assert_eq!(preview["pendingCount"], 1);
+    let latest = &preview["latestPending"];
+    let txn_id = latest["txnId"].as_str().unwrap().to_string();
+    assert_eq!(latest["commandId"], "ai.growIdeas");
+    assert_eq!(latest["canRevertSafely"], true);
+
+    let rev = ok(
+        &mut s,
+        "ai.agent.review",
+        json!({ "action": "revert", "txnId": txn_id }),
+    );
+    assert_eq!(rev["undone"], true);
+    assert_eq!(rev["commandId"], "ai.growIdeas");
+    assert_eq!(root_children_len(&s), 0);
+    // 人工新增的画布丝毫未受影响，且普通重做/撤销仍正常。
+    assert_eq!(s.doc().sheets().len(), 2);
+    assert!(s.can_redo());
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(root_children_len(&s), 2);
+
+    // 3. AI 编辑之后又有人工修改时，不得盲目撤销栈顶，明确报告冲突。
+    ok(&mut s, "sheet.add", json!({ "title": "后续人工画布" }));
+    assert_eq!(s.doc().sheets().len(), 3);
+
+    let preview_conflict = ok(&mut s, "ai.agent.review", json!({ "action": "preview" }));
+    assert_eq!(preview_conflict["latestPending"]["canRevertSafely"], false);
+
+    let err_after_manual =
+        run(&mut s, "ai.agent.review", json!({ "action": "revert" })).unwrap_err();
+    assert_eq!(err_after_manual.code(), "conflict");
+    assert_eq!(s.doc().sheets().len(), 3);
+    assert_eq!(root_children_len(&s), 2);
+
+    // 4. 指定过期的期望版本号时拒绝撤回。
+    ok(&mut s, "edit.undo", json!({})); // 先人工撤销“后续人工画布”，此时栈顶重新是 AI 编辑
+    let err_stale = run(
+        &mut s,
+        "ai.agent.review",
+        json!({ "action": "revert", "expectedState": 999 }),
+    )
+    .unwrap_err();
+    assert_eq!(err_stale.code(), "conflict");
+    assert_eq!(root_children_len(&s), 2);
+
+    // 5. 确认后的 AI 事务不会被无参 revert 再次撤回。
+    let accepted = ok(
+        &mut s,
+        "ai.agent.review",
+        json!({ "action": "accept", "feedback": "通过" }),
+    );
+    assert_eq!(accepted["decision"], "accepted");
+    assert!(accepted["txnId"].as_str().is_some());
+    let err_accepted = run(&mut s, "ai.agent.review", json!({ "action": "revert" })).unwrap_err();
+    assert_eq!(err_accepted.code(), "conflict");
+
+    // 6. 切换新文档标签页后，旧文档的 AI 事务不可在新文档被撤回。
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "sheet.add", json!({ "title": "新文档人工画布" }));
+    let err_other_doc = run(
+        &mut s,
+        "ai.agent.review",
+        json!({ "action": "revert", "txnId": txn_id }),
+    )
+    .unwrap_err();
+    assert_eq!(err_other_doc.code(), "conflict");
+    assert_eq!(s.doc().sheets().len(), 2);
+
+    // 7. 外部 Agent 通过 run_as_agent 执行的普通编辑同样被标记为智能体事务，可预览和安全撤回。
+    let r2 = root(&mut s, 0);
+    let mut agent_args = mm_session::Args::new();
+    agent_args.insert("parent".into(), json!(r2));
+    agent_args.insert("title".into(), json!("外部Agent节点"));
+    s.run_as_agent("topic.addChild", &agent_args).unwrap();
+    let p_agent = ok(&mut s, "ai.agent.review", json!({ "action": "preview" }));
+    assert_eq!(p_agent["pendingCount"], 1);
+    assert_eq!(p_agent["latestPending"]["commandId"], "topic.addChild");
+    let rev_agent = ok(&mut s, "ai.agent.review", json!({ "action": "revert" }));
+    assert_eq!(rev_agent["undone"], true);
+    assert_eq!(rev_agent["commandId"], "topic.addChild");
+    assert_eq!(s.doc().sheets().len(), 2);
+}
+
+#[test]
 fn ai_create_with_ai_and_undo_redo() {
     let mut s = Session::blank();
     let before_sheets = s.doc().sheets().len();

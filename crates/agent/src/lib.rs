@@ -45,6 +45,6 @@ pub trait Host {
 
 impl Host for Session {
     fn run(&mut self, id: &str, args: &Args) -> Result<Value, Failure> {
-        Session::run(self, id, args).map_err(Failure::from)
+        Session::run_as_agent(self, id, args).map_err(Failure::from)
     }
 }

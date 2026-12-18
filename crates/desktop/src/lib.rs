@@ -2052,7 +2052,10 @@ impl App {
                 mm_session::CommandError::BadArgs("请等待用户结束编辑或重命名".into()).into(),
             );
         }
-        let result = self.run_window(id, args)?;
+        self.session.set_agent_origin(true);
+        let run_res = self.run_window(id, args);
+        self.session.set_agent_origin(false);
+        let result = run_res?;
         if id == "home.recent" {
             self.recent_query.clear();
         }

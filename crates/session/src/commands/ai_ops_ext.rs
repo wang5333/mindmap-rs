@@ -284,37 +284,79 @@ pub(super) fn ai_agent_connectors(
     }))
 }
 
-/// 4. `ai.agent.review`：确认/撤回智能体改动与反馈评分。
+/// 4. `ai.agent.review`：按 AI 事务标识预览、确认、安全撤回智能体改动与反馈评分。
 pub(super) fn ai_agent_review(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let action = text(args, "action").unwrap_or("accept");
-    let mut state = load_ai_state(session);
+    let txn_id = text(args, "txnId").map(str::trim).filter(|s| !s.is_empty());
+    let expected_state = index(args, "expectedState").map(|v| v as u64);
 
     match action {
+        "preview" => {
+            let entries = session.ai_review_entries();
+            let pending_count = entries.iter().filter(|e| e.status == "pending").count();
+            let serialized: Vec<Value> = entries.iter().map(ai_txn_to_json).collect();
+            let latest_pending = entries
+                .iter()
+                .rev()
+                .find(|e| e.status == "pending")
+                .map(ai_txn_to_json)
+                .unwrap_or(Value::Null);
+            Ok(json!({
+                "action": "preview",
+                "currentState": session.doc_state(),
+                "pendingCount": pending_count,
+                "totalAiTransactions": serialized.len(),
+                "latestPending": latest_pending,
+                "transactions": serialized,
+            }))
+        }
         "accept" => {
             let feedback = text(args, "feedback").unwrap_or("");
+            let accepted = session.accept_ai_txn(txn_id)?;
+            let accepted_id = accepted.as_ref().map(|e| e.txn_id.clone());
+            let mut state = load_ai_state(session);
             state.insert(
                 "lastReview".into(),
-                json!({"decision": "accepted", "feedback": feedback}),
+                json!({
+                    "decision": "accepted",
+                    "txnId": accepted_id,
+                    "feedback": feedback,
+                }),
             );
             save_ai_state(session, state)?;
             Ok(json!({
                 "action": "accept",
                 "decision": "accepted",
                 "undone": false,
+                "txnId": accepted.as_ref().map(|e| e.txn_id.as_str()),
+                "commandId": accepted.as_ref().map(|e| e.command_id),
+                "currentState": session.doc_state(),
             }))
         }
         "revert" => {
-            let undone = session.undo()?;
+            let summary = session.revert_ai_txn(txn_id, expected_state)?;
+            let mut state = load_ai_state(session);
             state.insert(
                 "lastReview".into(),
-                json!({"decision": "reverted", "revertedCommand": undone}),
+                json!({
+                    "decision": "reverted",
+                    "txnId": summary.txn_id,
+                    "commandId": summary.command_id,
+                    "revertedCommand": summary.label,
+                }),
             );
             save_ai_state(session, state)?;
             Ok(json!({
                 "action": "revert",
                 "decision": "reverted",
                 "undone": true,
-                "revertedCommand": undone,
+                "txnId": summary.txn_id,
+                "serial": summary.serial,
+                "commandId": summary.command_id,
+                "revertedCommand": summary.label,
+                "baseState": summary.base_state,
+                "currentState": session.doc_state(),
+                "opCount": summary.op_count,
             }))
         }
         "feedback" => {
@@ -325,24 +367,44 @@ pub(super) fn ai_agent_review(session: &mut Session, args: &Args) -> Result<Valu
                 )));
             }
             let comment = text(args, "comment").unwrap_or("");
+            let mut state = load_ai_state(session);
             let mut feedbacks: Vec<Value> = state
                 .get("feedbacks")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            feedbacks.push(json!({"rating": rating, "comment": comment}));
+            feedbacks.push(json!({
+                "rating": rating,
+                "comment": comment,
+                "txnId": txn_id,
+            }));
             state.insert("feedbacks".into(), json!(feedbacks));
             save_ai_state(session, state)?;
             Ok(json!({
                 "action": "feedback",
                 "rating": rating,
+                "txnId": txn_id,
                 "totalFeedbacks": feedbacks.len(),
             }))
         }
         other => Err(CommandError::BadArgs(format!(
-            "action 仅支持 accept/revert/feedback，收到 {other}"
+            "action 仅支持 preview/accept/revert/feedback，收到 {other}"
         ))),
     }
+}
+
+fn ai_txn_to_json(summary: &crate::AiTxnSummary) -> Value {
+    json!({
+        "txnId": summary.txn_id,
+        "serial": summary.serial,
+        "commandId": summary.command_id,
+        "label": summary.label,
+        "status": summary.status,
+        "baseState": summary.base_state,
+        "opCount": summary.op_count,
+        "canRevertSafely": summary.can_revert_safely,
+        "conflictReason": summary.conflict_reason,
+    })
 }
 
 /// 5. `ai.createWithAI`：一键生成导图（新建画布与结构化分支，支持撤销/重做与只读拒绝）。

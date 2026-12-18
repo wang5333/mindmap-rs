@@ -12,6 +12,8 @@ pub enum CommandError {
     Io(String),
     /// 磁盘上的文件在打开之后被别的程序改过。
     Conflict(String),
+    /// 智能体审阅/撤回遇到版本变化、后续人工编辑或无目标 AI 事务。
+    ReviewConflict(String),
     /// 有未保存的修改，需要明确放弃才能继续。
     Unsaved,
     NothingToUndo,
@@ -34,7 +36,7 @@ impl CommandError {
             Self::Model(_) => "refused",
             Self::Format(_) => "format",
             Self::Io(_) => "io",
-            Self::Conflict(_) => "conflict",
+            Self::Conflict(_) | Self::ReviewConflict(_) => "conflict",
             Self::Unsaved => "unsaved",
             Self::NothingToUndo => "nothing-to-undo",
             Self::NothingToRedo => "nothing-to-redo",
@@ -60,6 +62,7 @@ impl fmt::Display for CommandError {
                     "{path} 在打开之后被其他程序改过，为避免覆盖请另存为新文件"
                 )
             }
+            Self::ReviewConflict(reason) => write!(f, "无法执行智能体审阅操作：{reason}"),
             Self::Unsaved => write!(f, "有未保存的修改；确认放弃请加 discardChanges: true"),
             Self::NothingToUndo => write!(f, "没有可以撤销的操作"),
             Self::NothingToRedo => write!(f, "没有可以重做的操作"),

@@ -6342,10 +6342,24 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.agent.review",
-        title: "确认/撤回智能体改动并提交反馈",
+        title: "预览、确认或安全撤回智能体改动并提交反馈",
         effect: Effect::View,
         params: &[
-            opt("action", ParamKind::Text, "操作：accept/revert/feedback"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：preview/accept/revert/feedback",
+            ),
+            opt(
+                "txnId",
+                ParamKind::Text,
+                "可选目标智能体事务 ID（如 ai-txn-2）",
+            ),
+            opt(
+                "expectedState",
+                ParamKind::Index,
+                "可选期望文档版本号，不一致时拒绝撤回",
+            ),
             opt("feedback", ParamKind::Text, "确认附言"),
             opt("rating", ParamKind::Text, "评价：up/down"),
             opt("comment", ParamKind::Text, "反馈说明"),

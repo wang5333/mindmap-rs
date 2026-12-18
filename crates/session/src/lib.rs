@@ -17,7 +17,7 @@ pub use commands::{Args, CommandSpec, Effect, ParamKind, ParamSpec};
 pub use error::CommandError;
 pub use mm_format_xmind::{Access, Diagnostic, Generation};
 
-use history::{History, Txn};
+use history::{History, ReviewStatus, Txn, TxnOrigin};
 use ids::IdSource;
 use mm_format_xmind::{DEFAULT_STRUCTURE, Opened, Package, root_topic_extra, sheet_extra};
 use mm_model::{Document, Op, Sheet, Topic, TopicKey};
@@ -131,6 +131,7 @@ pub struct Session {
     saved_state: u64,
     ids: IdSource,
     txn: Option<Txn>,
+    agent_origin: bool,
     pub(crate) file_cache: Vec<commands::file_ops::CacheEntry>,
     pub(crate) version_history: Vec<commands::file_ops::VersionEntry>,
     pub(crate) custom_themes: Vec<Value>,
@@ -165,6 +166,7 @@ impl Session {
             saved_state: 0,
             ids,
             txn: None,
+            agent_origin: false,
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
@@ -216,6 +218,7 @@ impl Session {
             saved_state: 0,
             ids: IdSource::from_clock(),
             txn: None,
+            agent_origin: false,
             inactive: Vec::new(),
             active: 0,
             tab_bar: None,
@@ -322,12 +325,33 @@ impl Session {
         self.run_with_layout(id, args, None)
     }
 
+    /// 设置当前会话后续编辑命令是否记作 AI 智能体来源（供窗口 Agent 桥接使用）。
+    pub fn set_agent_origin(&mut self, enabled: bool) {
+        self.agent_origin = enabled;
+    }
+
+    /// 以 AI 智能体身份执行一条登记过的命令：产生的文档修改会被标记为智能体事务，
+    /// 供 `ai.agent.review` 按事务标识预览、确认或安全撤回。
+    pub fn run_as_agent(&mut self, id: &str, args: &Args) -> Result<Value, CommandError> {
+        self.run_internal(id, args, None, TxnOrigin::Ai)
+    }
+
     /// 窗口可传入当前文档版本的布局，用实际量字结果执行对齐。校验、回滚和历史共用。
     pub fn run_with_layout(
         &mut self,
         id: &str,
         args: &Args,
         layout: Option<&mm_layout::SheetLayout>,
+    ) -> Result<Value, CommandError> {
+        self.run_internal(id, args, layout, TxnOrigin::User)
+    }
+
+    fn run_internal(
+        &mut self,
+        id: &str,
+        args: &Args,
+        layout: Option<&mm_layout::SheetLayout>,
+        caller_origin: TxnOrigin,
     ) -> Result<Value, CommandError> {
         let spec =
             commands::find(id).ok_or_else(|| CommandError::UnknownCommand(id.to_string()))?;
@@ -367,7 +391,15 @@ impl Session {
         match result {
             Ok(value) => {
                 if !txn.forward.is_empty() {
-                    self.history.push(spec.title, txn);
+                    let origin = if caller_origin == TxnOrigin::Ai
+                        || self.agent_origin
+                        || spec.id.starts_with("ai.")
+                    {
+                        TxnOrigin::Ai
+                    } else {
+                        TxnOrigin::User
+                    };
+                    self.history.push(spec.id, spec.title, origin, txn);
                 }
                 Ok(value)
             }
@@ -512,6 +544,199 @@ impl Session {
         let label = entry.label;
         self.history.undo.push(entry);
         Ok(label)
+    }
+
+    pub(crate) fn doc_state(&self) -> u64 {
+        self.history.state()
+    }
+
+    /// 列出当前文档撤销栈中可追溯的智能体事务，并标注是否可安全撤回。
+    pub(crate) fn ai_review_entries(&self) -> Vec<AiTxnSummary> {
+        self.history
+            .undo
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.origin == TxnOrigin::Ai)
+            .map(|(pos, entry)| {
+                let blockers: Vec<&'static str> = self.history.undo[pos + 1..]
+                    .iter()
+                    .map(|e| e.label)
+                    .collect();
+                let can_revert_safely = blockers.is_empty();
+                let conflict_reason = if can_revert_safely {
+                    None
+                } else {
+                    Some(format!(
+                        "其后已有 {} 项修改（{}），无法安全撤回",
+                        blockers.len(),
+                        blockers.join("、")
+                    ))
+                };
+                AiTxnSummary {
+                    txn_id: entry.txn_id(),
+                    serial: entry.serial(),
+                    command_id: entry.command_id,
+                    label: entry.label,
+                    status: entry.review.as_str(),
+                    base_state: entry.base_state,
+                    op_count: entry.txn.forward.len(),
+                    can_revert_safely,
+                    conflict_reason,
+                }
+            })
+            .collect()
+    }
+
+    /// 确认一条智能体事务（指定 `txn_id` 时必须存在且为 AI 事务；省略时确认最新未确认项）。
+    pub(crate) fn accept_ai_txn(
+        &mut self,
+        txn_id: Option<&str>,
+    ) -> Result<Option<AiTxnSummary>, CommandError> {
+        let target_pos = if let Some(raw) = txn_id {
+            let serial = parse_ai_txn_serial(raw)?;
+            let pos = self
+                .history
+                .undo
+                .iter()
+                .position(|e| e.serial() == serial)
+                .ok_or_else(|| {
+                    CommandError::ReviewConflict(format!("当前文档中未找到智能体事务 {raw}"))
+                })?;
+            let entry = &self.history.undo[pos];
+            if entry.origin != TxnOrigin::Ai {
+                return Err(CommandError::ReviewConflict(format!(
+                    "事务 {raw} 属于人工编辑「{}」，不能作为智能体改动确认",
+                    entry.label
+                )));
+            }
+            Some(pos)
+        } else {
+            self.history
+                .undo
+                .iter()
+                .rposition(|e| e.origin == TxnOrigin::Ai && e.review == ReviewStatus::Pending)
+        };
+
+        let Some(pos) = target_pos else {
+            return Ok(None);
+        };
+        self.history.undo[pos].review = ReviewStatus::Accepted;
+        let len = self.history.undo.len();
+        let entry = &self.history.undo[pos];
+        let blockers: Vec<&'static str> = self.history.undo[pos + 1..]
+            .iter()
+            .map(|e| e.label)
+            .collect();
+        let can_revert_safely = pos + 1 == len;
+        let conflict_reason = if can_revert_safely {
+            None
+        } else {
+            Some(format!(
+                "其后已有 {} 项修改（{}），无法安全撤回",
+                blockers.len(),
+                blockers.join("、")
+            ))
+        };
+        Ok(Some(AiTxnSummary {
+            txn_id: entry.txn_id(),
+            serial: entry.serial(),
+            command_id: entry.command_id,
+            label: entry.label,
+            status: entry.review.as_str(),
+            base_state: entry.base_state,
+            op_count: entry.txn.forward.len(),
+            can_revert_safely,
+            conflict_reason,
+        }))
+    }
+
+    /// 仅当目标 AI 事务位于当前文档撤销栈顶且无版本冲突时执行撤回，绝不误伤人工编辑。
+    pub(crate) fn revert_ai_txn(
+        &mut self,
+        txn_id: Option<&str>,
+        expected_state: Option<u64>,
+    ) -> Result<AiTxnSummary, CommandError> {
+        let current_state = self.history.state();
+        if let Some(expected) = expected_state
+            && current_state != expected
+        {
+            return Err(CommandError::ReviewConflict(format!(
+                "文档版本已变化（期望 {expected}，当前 {current_state}），已拒绝撤回"
+            )));
+        }
+
+        let len = self.history.undo.len();
+        let pos = if let Some(raw) = txn_id {
+            let serial = parse_ai_txn_serial(raw)?;
+            let pos = self
+                .history
+                .undo
+                .iter()
+                .position(|e| e.serial() == serial)
+                .ok_or_else(|| {
+                    CommandError::ReviewConflict(format!(
+                        "当前文档中不存在可撤回的智能体事务 {raw}（可能已撤销、不属于当前文档或尚未生成）"
+                    ))
+                })?;
+            let entry = &self.history.undo[pos];
+            if entry.origin != TxnOrigin::Ai {
+                return Err(CommandError::ReviewConflict(format!(
+                    "事务 {raw} 属于人工编辑「{}」，不能通过智能体撤回",
+                    entry.label
+                )));
+            }
+            pos
+        } else {
+            let pos = self
+                .history
+                .undo
+                .iter()
+                .rposition(|e| e.origin == TxnOrigin::Ai)
+                .ok_or_else(|| {
+                    CommandError::ReviewConflict("当前文档没有可撤回的智能体改动".into())
+                })?;
+            let entry = &self.history.undo[pos];
+            if pos + 1 == len && entry.review == ReviewStatus::Accepted {
+                return Err(CommandError::ReviewConflict(format!(
+                    "最近的智能体改动（{}，{}）已确认；如需撤回请显式指定 txnId",
+                    entry.txn_id(),
+                    entry.label
+                )));
+            }
+            pos
+        };
+
+        if pos + 1 != len {
+            let entry = &self.history.undo[pos];
+            let blockers: Vec<&'static str> = self.history.undo[pos + 1..]
+                .iter()
+                .map(|e| e.label)
+                .collect();
+            return Err(CommandError::ReviewConflict(format!(
+                "智能体事务 {}（{}）之后已有 {} 项后续修改（{}），无法安全撤回",
+                entry.txn_id(),
+                entry.label,
+                blockers.len(),
+                blockers.join("、")
+            )));
+        }
+
+        let summary = {
+            let entry = &self.history.undo[pos];
+            AiTxnSummary {
+                txn_id: entry.txn_id(),
+                serial: entry.serial(),
+                command_id: entry.command_id,
+                label: entry.label,
+                status: "reverted",
+                base_state: entry.base_state,
+                op_count: entry.txn.forward.len(),
+                can_revert_safely: true,
+                conflict_reason: None,
+            }
+        };
+        let _ = self.undo()?;
+        Ok(summary)
     }
 
     /// 返回当前激活标签的零基下标。
@@ -940,6 +1165,28 @@ pub struct SavedTab {
     pub index: usize,
     pub path: PathBuf,
     pub written: bool,
+}
+
+/// 智能体事务摘要，供 `ai.agent.review` 预览、确认与撤回使用。
+pub(crate) struct AiTxnSummary {
+    pub txn_id: String,
+    pub serial: u64,
+    pub command_id: &'static str,
+    pub label: &'static str,
+    pub status: &'static str,
+    pub base_state: u64,
+    pub op_count: usize,
+    pub can_revert_safely: bool,
+    pub conflict_reason: Option<String>,
+}
+
+fn parse_ai_txn_serial(raw: &str) -> Result<u64, CommandError> {
+    let trimmed = raw.trim();
+    let num = trimmed.strip_prefix("ai-txn-").unwrap_or(trimmed);
+    num.parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| CommandError::BadArgs(format!("无效的事务标识：{raw}")))
 }
 
 pub struct NoteRow<'a> {
