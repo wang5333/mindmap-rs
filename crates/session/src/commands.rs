@@ -895,6 +895,28 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pitch.skipBranch",
+        title: "演说跳过当前主题及其后代，无后续分支时停留",
+        effect: Effect::View,
+        params: &[],
+        run: |s, _| {
+            let pitch = s
+                .view
+                .pitch
+                .as_mut()
+                .ok_or_else(|| CommandError::BadArgs("请先开始演说".into()))?;
+            let cur_depth = pitch.slides[pitch.index].depth;
+            let start = pitch.index + 1;
+            for i in start..pitch.slides.len() {
+                if pitch.slides[i].depth <= cur_depth {
+                    pitch.index = i;
+                    break;
+                }
+            }
+            Ok(pitch.status())
+        },
+    },
+    CommandSpec {
         id: "zen.toggle",
         title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
         effect: Effect::View,
@@ -3639,6 +3661,7 @@ pub fn pitch_keys() -> Vec<(&'static str, &'static str)> {
     vec![
         ("空格 / → / ↓", "下一步"),
         ("← / ↑", "上一步"),
+        ("Shift + →", "跳过分支"),
         ("Esc / Q", "退出演说"),
         ("?", "快捷键"),
     ]

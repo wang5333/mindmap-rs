@@ -272,3 +272,20 @@ fn pitch_show_shortcuts() {
     run(&mut s, "pitch.present", json!({})).unwrap();
     assert!(!s.view().pitch.as_ref().unwrap().shortcuts);
 }
+
+#[test]
+fn test_pitch_skip_branch() {
+    let mut s = launch_plan();
+    assert!(run(&mut s, "pitch.skipBranch", json!({})).is_err());
+    ok(&mut s, "pitch.present", json!({}));
+    let v = ok(&mut s, "pitch.skipBranch", json!({}));
+    assert_eq!(v["index"], json!(0));
+    let v = ok(&mut s, "pitch.next", json!({}));
+    assert_eq!(v["index"], 1);
+    let v = ok(&mut s, "pitch.skipBranch", json!({}));
+    assert_eq!(v["index"], 5);
+    let v = ok(&mut s, "pitch.skipBranch", json!({}));
+    assert_eq!(v["index"], 7);
+    let v = ok(&mut s, "pitch.skipBranch", json!({}));
+    assert_eq!(v["index"], 7);
+}

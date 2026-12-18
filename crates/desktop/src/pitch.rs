@@ -25,6 +25,7 @@ fn pitch_key(ctx: &egui::Context) -> Option<&'static str> {
                 (egui::Key::Questionmark, _) | (egui::Key::Slash, true) => {
                     Some("pitch.showShortcuts")
                 }
+                (egui::Key::ArrowRight, true) => Some("pitch.skipBranch"),
                 _ => None,
             };
             action = action.or(command);
@@ -77,6 +78,9 @@ impl App {
                                 if ui.button("快捷键").clicked() {
                                     action = Some("pitch.showShortcuts");
                                 }
+                                if ui.button("跳过分支").clicked() {
+                                    action = Some("pitch.skipBranch");
+                                }
                                 end |= ui.button("退出演说").clicked();
                             });
                             // 页码（高对比度）
@@ -86,36 +90,38 @@ impl App {
                                     .size(18.0),
                             );
 
-                            egui::ScrollArea::vertical().id_salt(index).show(ui, |ui| {
-                                if pitch.shortcuts {
-                                    for (key, desc) in mm_session::commands::pitch_keys() {
+                            egui::ScrollArea::vertical()
+                                .id_salt((index, pitch.shortcuts))
+                                .show(ui, |ui| {
+                                    if pitch.shortcuts {
+                                        for (key, desc) in mm_session::commands::pitch_keys() {
+                                            ui.label(
+                                                egui::RichText::new(format!("{key}  {desc}"))
+                                                    .color(egui::Color32::WHITE),
+                                            );
+                                        }
+                                    }
+                                    // 父主题
+                                    if let Some(ref pt) = parent_title {
                                         ui.label(
-                                            egui::RichText::new(format!("{key}  {desc}"))
-                                                .color(egui::Color32::WHITE),
+                                            egui::RichText::new(format!("父主题：{}", pt))
+                                                .color(egui::Color32::GRAY)
+                                                .size(14.0),
                                         );
                                     }
-                                }
-                                // 父主题
-                                if let Some(ref pt) = parent_title {
-                                    ui.label(
-                                        egui::RichText::new(format!("父主题：{}", pt))
-                                            .color(egui::Color32::GRAY)
-                                            .size(14.0),
-                                    );
-                                }
 
-                                ui.add_space(40.0);
+                                    ui.add_space(40.0);
 
-                                // 可滚动居中白色大标题
+                                    // 可滚动居中白色大标题
 
-                                ui.vertical_centered(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(&slide.title)
-                                            .color(egui::Color32::WHITE)
-                                            .size(48.0),
-                                    );
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(&slide.title)
+                                                .color(egui::Color32::WHITE)
+                                                .size(48.0),
+                                        );
+                                    });
                                 });
-                            });
                         });
                     });
                 if end { Some("pitch.exit") } else { action }

@@ -127,3 +127,14 @@ fn pitch_shortcuts_via_desktop() {
     press(&mut h, Key::Questionmark);
     assert!(!h.state().session().view().pitch.as_ref().unwrap().shortcuts);
 }
+
+#[test]
+fn test_pitch_skip_branch_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::PitchPresent);
+    h.run();
+    press(&mut h, Key::ArrowRight);
+    press_with(&mut h, Modifiers::SHIFT, Key::ArrowRight);
+    assert_eq!(h.state().session().view().pitch.as_ref().unwrap().index, 3);
+}
