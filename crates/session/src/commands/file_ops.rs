@@ -1564,6 +1564,46 @@ pub(super) fn open_attachment(session: &mut Session, args: &Args) -> Result<Valu
     }
     write_export(path, &bytes, overwrite)?;
     let open_allowed = mode == "saveAndOpen" && (!path_verdict.requires_prompt || confirmed);
+
+    // 真实发起系统打开（P1 #37）：macOS `open`、Windows `cmd /c start`、其他 `xdg-open`。
+    // `opener` 参数是测试/集成显式指定的打开器（不拼接 shell、直接 spawn），
+    // 省略时按平台默认。启动失败如实反馈 openError，绝不假装成功；
+    // 打开器只负责启动进程，目标应用是否成功打开属系统行为，headless 无法验证的部分如实标注。
+    let mut open_attempted = false;
+    let mut open_spawned = false;
+    let mut open_error: Option<String> = None;
+    let mut opener_used: Option<String> = None;
+    if mode == "saveAndOpen" && open_allowed {
+        open_attempted = true;
+        let opener = text(args, "opener").map(str::to_string).or_else(|| {
+            Some(
+                if cfg!(target_os = "macos") {
+                    "/usr/bin/open"
+                } else if cfg!(target_os = "windows") {
+                    "cmd"
+                } else {
+                    "xdg-open"
+                }
+                .to_string(),
+            )
+        });
+        if let Some(program) = opener {
+            opener_used = Some(program.clone());
+            let spawn = if cfg!(target_os = "windows") && program == "cmd" {
+                std::process::Command::new(&program)
+                    .args(["/c", "start", "", ""])
+                    .arg(path)
+                    .spawn()
+            } else {
+                std::process::Command::new(&program).arg(path).spawn()
+            };
+            match spawn {
+                Ok(_child) => open_spawned = true,
+                Err(e) => open_error = Some(format!("系统打开启动失败：{e}")),
+            }
+        }
+    }
+
     Ok(json!({
         "topic": id_of(session, key),
         "entry": entry,
@@ -1572,6 +1612,11 @@ pub(super) fn open_attachment(session: &mut Session, args: &Args) -> Result<Valu
         "mode": mode,
         "openRequested": mode == "saveAndOpen",
         "openAllowed": open_allowed,
+        "openAttempted": open_attempted,
+        "openSpawned": open_spawned,
+        "openError": open_error,
+        "opener": opener_used,
+        "openVerifiedInGui": false,
         "security": path_verdict.to_json(),
         "slot": match session.doc().topic(key).map(Topic::slot) {
             Some(Slot::Attached) => "attached",

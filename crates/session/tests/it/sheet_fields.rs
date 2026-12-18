@@ -223,19 +223,62 @@ fn sheet_duplicate_copies_tree_styles_and_resources_with_new_ids_in_one_step() {
     assert!(saved.doc().content_eq(&after));
 }
 
+// P1 #352 审计要求受保护引用与复杂范围一步重映射：原「拒绝」预期升级为「复制并重映射」；
+// 仍原子拒绝的是指向其他画布的选区外引用。
 #[test]
-fn sheet_duplicate_refuses_opaque_ranges_and_protected_references_atomically() {
-    for content in [
-        r#"[{"id":"s","relationships":[{"id":"edge"}],"rootTopic":{"id":"r"}}]"#,
-        r#"[{"id":"s","rootTopic":{"id":"r","children":{"attached":[{"id":"c","boundaries":[{"range":"(0,1)"}]}]}}}]"#,
+fn sheet_duplicate_remaps_protected_references_and_complex_ranges() {
+    // 1. 关系线引用受保护主题：复制成功且端点重映射、副本内重新 pinned
+    let mut s = from_content(
+        r#"[{"id":"s","relationships":[{"id":"edge","end1Id":"r","end2Id":"c"}],"rootTopic":{"id":"r","children":{"attached":[{"id":"c"}]}}}]"#,
+    );
+    ok(&mut s, "sheet.duplicate", json!({}));
+    let copy = &s.doc().sheets()[1];
+    let rels = copy.extra["relationships"].as_array().unwrap();
+    let new_root = s.doc().topic(copy.root).unwrap().id.clone();
+    let new_child_key = s.doc().topic(copy.root).unwrap().children()[0];
+    let new_child = s.doc().topic(new_child_key).unwrap();
+    assert_ne!(rels[0]["id"], json!("edge"));
+    assert_eq!(rels[0]["end1Id"], json!(new_root));
+    assert_eq!(rels[0]["end2Id"], json!(new_child.id));
+    assert!(new_child.pinned, "副本中被关系线引用的主题必须重新 pinned");
+
+    // 2. 外框复杂范围：复制成功且范围按下标原样保留、id 换新
+    let mut s = from_content(
+        r#"[{"id":"s","rootTopic":{"id":"r","children":{"attached":[{"id":"c","boundaries":[{"id":"bd","range":"(0,1)"}],"children":{"attached":[{"id":"c1"},{"id":"c2"}]}}]}}}]"#,
+    );
+    ok(&mut s, "sheet.duplicate", json!({}));
+    let copy = &s.doc().sheets()[1];
+    let child_key = s.doc().topic(copy.root).unwrap().children()[0];
+    let boundaries = s.doc().topic(child_key).unwrap().extra["boundaries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(boundaries[0]["range"], json!("(0,1)"));
+    assert_ne!(boundaries[0]["id"], json!("bd"));
+
+    // 3. 画布内 xmind:# 链接：复制成功且重映射到副本内的新主题
+    let mut s = from_content(
         r#"[{"id":"s","rootTopic":{"id":"r","href":"xmind:#c","children":{"attached":[{"id":"c"}]}}}]"#,
-    ] {
-        let mut s = from_content(content);
-        let before = s.doc().clone();
-        assert!(run(&mut s, "sheet.duplicate", json!({})).is_err());
-        assert!(s.doc().content_eq(&before));
-        assert!(!s.is_dirty() && !s.can_undo());
-    }
+    );
+    ok(&mut s, "sheet.duplicate", json!({}));
+    let copy = &s.doc().sheets()[1];
+    let root_href = s.doc().topic(copy.root).unwrap().extra["href"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let child_key = s.doc().topic(copy.root).unwrap().children()[0];
+    let child_id = s.doc().topic(child_key).unwrap().id.clone();
+    assert_eq!(root_href, format!("xmind:#{child_id}"));
+
+    // 4. 指向同文档其他画布的引用：与 sheet.paste 同文档语义一致，逐字保留
+    let mut s = from_content(
+        r#"[{"id":"s","rootTopic":{"id":"r","href":"xmind:#other"}},{"id":"s2","rootTopic":{"id":"other"}}]"#,
+    );
+    ok(&mut s, "sheet.duplicate", json!({}));
+    let copy = &s.doc().sheets()[1];
+    let root_href = s.doc().topic(copy.root).unwrap().extra["href"]
+        .as_str()
+        .unwrap();
+    assert_eq!(root_href, "xmind:#other");
 }
 
 #[test]
@@ -284,26 +327,45 @@ fn copy_sheet_not_found() {
     assert!(!s.has_copied_sheet());
 }
 
+// P1 #350 审计要求画布拷贝支持关系线、层序与复杂范围：以下两项原「拒绝」预期
+// 升级为「成功拷贝并在粘贴时重映射」，依据 docs/audit-543/remaining.tsv 的待补动作。
 #[test]
-fn copy_sheet_with_relationships_rejected() {
+fn copy_sheet_with_relationships_remaps_endpoints_on_paste() {
     let mut s = from_content(
-        r#"[{"id":"sheet-1","title":"画布","rootTopic":{"id":"root-1","title":"根"},"relationships":[{"id":"rel-1","end1Id":"root-1","end2Id":"root-1","title":"关系"}]}]"#,
+        r#"[{"id":"sheet-1","title":"画布","rootTopic":{"id":"root-1","title":"根","children":{"attached":[{"id":"x-1","title":"子"}]}},"relationships":[{"id":"rel-1","end1Id":"root-1","end2Id":"x-1","title":"关系"}]}]"#,
     );
 
-    let result = run(&mut s, "sheet.copy", json!({}));
-    assert!(result.is_err());
-    assert!(!s.has_copied_sheet());
+    let result = ok(&mut s, "sheet.copy", json!({}));
+    assert_eq!(result["count"], 2);
+    assert!(s.has_copied_sheet());
+    ok(&mut s, "sheet.paste", json!({}));
+    let copy_sheet = &s.doc().sheets()[1];
+    let rels = copy_sheet.extra["relationships"].as_array().unwrap();
+    assert_eq!(rels.len(), 1);
+    assert_ne!(rels[0]["id"], json!("rel-1"));
+    let new_root = s.doc().topic(copy_sheet.root).unwrap().id.clone();
+    let child_key = s.doc().topic(copy_sheet.root).unwrap().children()[0];
+    let new_child = s.doc().topic(child_key).unwrap().id.clone();
+    assert_eq!(rels[0]["end1Id"], json!(new_root));
+    assert_eq!(rels[0]["end2Id"], json!(new_child));
 }
 
 #[test]
-fn copy_sheet_with_boundaries_rejected() {
+fn copy_sheet_with_boundaries_copies_ranges() {
     let mut s = from_content(
-        r#"[{"id":"sheet-1","title":"画布","rootTopic":{"id":"root-1","title":"根","children":{"attached":[{"id":"child-1","title":"子","boundaries":[{"range":"(0,0)"}]}]}}}]"#,
+        r#"[{"id":"sheet-1","title":"画布","rootTopic":{"id":"root-1","title":"根","children":{"attached":[{"id":"child-1","title":"子","boundaries":[{"id":"b1","range":"(0,0)"}],"children":{"attached":[{"id":"grand-1","title":"孙"}]}}]}}}]"#,
     );
 
-    let result = run(&mut s, "sheet.copy", json!({}));
-    assert!(result.is_err());
-    assert!(!s.has_copied_sheet());
+    let result = ok(&mut s, "sheet.copy", json!({}));
+    assert!(result["count"].as_u64().unwrap() >= 3);
+    assert!(s.has_copied_sheet());
+    ok(&mut s, "sheet.paste", json!({}));
+    let copy_sheet = &s.doc().sheets()[1];
+    let child_key = s.doc().topic(copy_sheet.root).unwrap().children()[0];
+    let child = s.doc().topic(child_key).unwrap();
+    let boundaries = child.extra["boundaries"].as_array().unwrap();
+    assert_eq!(boundaries[0]["range"], json!("(0,0)"));
+    assert_ne!(boundaries[0]["id"], json!("b1"), "外框 id 必须换新避免重复");
 }
 
 #[test]
@@ -369,6 +431,7 @@ fn paste_sheet_uses_snapshot() {
     assert_ne!(sheets[1].id, sheets[2].id);
 }
 
+// P1 #351 审计要求跨文档资源真实迁移：原「跨包拒绝」预期升级为「迁移并改写引用」。
 #[test]
 fn paste_sheet_preserves_real_resources_in_the_same_package_only() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -376,9 +439,26 @@ fn paste_sheet_preserves_real_resources_in_the_same_package_only() {
     let mut s = Session::open(&source).unwrap();
     ok(&mut s, "sheet.copy", json!({}));
     ok(&mut s, "file.newTab", json!({}));
-    let blank = s.doc().clone();
-    assert!(run(&mut s, "sheet.paste", json!({})).is_err());
-    assert!(s.doc().content_eq(&blank) && !s.can_undo());
+    // 跨文档粘贴成功：四个真实资源字节全部迁移进目标包
+    let cross = ok(&mut s, "sheet.paste", json!({}));
+    let cross_sheet = &s.doc().sheets()[1];
+    let mut migrated = 0usize;
+    for key in s.doc().walk(cross_sheet.root) {
+        let t = s.doc().topic(key).unwrap();
+        let href = t
+            .extra
+            .get("href")
+            .or_else(|| t.extra.get("image")?.get("src"));
+        if let Some(h) = href
+            .and_then(Value::as_str)
+            .and_then(|v| v.strip_prefix("xap:"))
+            && s.package().entry_bytes(h).unwrap().is_some()
+        {
+            migrated += 1;
+        }
+    }
+    assert_eq!(migrated, 4, "四个资源引用必须全部迁移进目标包");
+    assert!(cross["sheetIndex"].as_u64().unwrap() == 1);
     ok(&mut s, "window.prevTab", json!({}));
     ok(&mut s, "sheet.paste", json!({}));
     let dir = TempDir::new("paste-real-sheet");

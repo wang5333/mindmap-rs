@@ -114,11 +114,15 @@ impl Default for ViewState {
 }
 
 // 快照保留原主题键，只在快照内部用于恢复父子关系。
+// 拷贝时捕获 `xap:` 资源的真实字节（跨文档粘贴时迁移进目标包）；
+// 包内缺失的资源条目录入 missing，粘贴时明确报错而不是静默丢引用。
 struct TopicClipboard {
     source: Arc<()>,
     external: HashSet<String>,
     roots: Vec<TopicKey>,
     nodes: Vec<(TopicKey, Topic)>,
+    resources: HashMap<String, Vec<u8>>,
+    missing: Vec<String>,
 }
 
 struct SheetClipboard {
@@ -233,7 +237,8 @@ impl Session {
     }
 
     pub(crate) fn persist_recent_if_configured(&self) {
-        if let Some(dir) = cloud_store::peek_store_dir(self) {
+        // 最近打开列表必须跨重启保留：只用持久化目录，绝不写会话级临时目录（P1 #22）。
+        if let Some(dir) = cloud_store::persistent_store_dir(self) {
             let _ = std::fs::create_dir_all(&dir);
             if let Ok(bytes) = serde_json::to_vec_pretty(&self.recent) {
                 let _ = store::write_atomic(&dir.join("recent.json"), &bytes);
@@ -246,7 +251,7 @@ impl Session {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-            .or_else(|| cloud_store::peek_store_dir(self));
+            .or_else(|| cloud_store::persistent_store_dir(self));
         if let Some(d) = dir
             && let Ok(bytes) = std::fs::read(d.join("recent.json"))
             && let Ok(disk_list) = serde_json::from_slice::<Vec<String>>(&bytes)
@@ -1353,13 +1358,15 @@ fn canonical_target_key(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// 复制主题附加数据并改写已知引用。返回「非主题对象 ID（外框、概要条目）→ 新 ID」表：
+/// 关系线端点可以指向外框，画布级复制需要把这些 ID 一并重映射。
 fn copy_properties(
     topic: &Topic,
     copy: &mut Topic,
     renamed: &HashMap<String, String>,
     ids: &mut IdSource,
     doc: &Document,
-) {
+) -> HashMap<String, String> {
     copy.folded = topic.folded;
     copy.structure = topic.structure.clone();
     copy.extra = topic.extra.clone();
@@ -1370,6 +1377,23 @@ fn copy_properties(
     {
         style.insert("id".into(), Value::String(ids.next(doc)));
     }
+    // 外框与概要条目的 id 也换新：两份相同 id 的外框重新保存后无法区分，
+    // 而关系线端点可以指向外框（docs/format/02 §4）。返回重命名表供画布级引用改写。
+    let mut aux_renames = HashMap::new();
+    for key in ["boundaries", "summaries"] {
+        if let Some(Value::Array(items)) = copy.extra.get_mut(key) {
+            for item in items.iter_mut() {
+                let Some(obj) = item.as_object_mut() else {
+                    continue;
+                };
+                if let Some(Value::String(old)) = obj.get_mut("id") {
+                    let new = ids.next(doc);
+                    aux_renames.insert(std::mem::replace(old, new.clone()), new);
+                }
+            }
+        }
+    }
+    aux_renames
 }
 
 /// 把主题附加数据里**真正的主题 ID 引用**换成新 ID。只认文档写明含义的字段：

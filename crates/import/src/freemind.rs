@@ -13,8 +13,9 @@ use crate::xml::{document, html_text, name};
 use crate::{Builder, ImportError, Outline, decode, is_web_link};
 use std::collections::HashMap;
 
-/// 读了但不需要转换的属性：ID 和时间戳由本软件重新生成。
-const IGNORED_ATTRIBUTES: [&str; 3] = ["ID", "CREATED", "MODIFIED"];
+/// 读了但不需要转换的属性：时间戳由本软件重新生成。
+/// ID 保留用于 arrowlink 关系线端点解析（P1 #39），不再直接忽略。
+const IGNORED_ATTRIBUTES: [&str; 2] = ["CREATED", "MODIFIED"];
 
 pub fn parse(bytes: &[u8], fallback_title: &str) -> Result<Outline, ImportError> {
     let text = decode(bytes)?;
@@ -30,6 +31,8 @@ pub fn parse(bytes: &[u8], fallback_title: &str) -> Result<Outline, ImportError>
     let mut b = Builder::new();
     let mut index_of: HashMap<roxmltree::NodeId, usize> = HashMap::new();
     index_of.insert(map.id(), 0);
+    let mut outline_ids: HashMap<String, usize> = HashMap::new();
+    let mut pending_links: Vec<(usize, String)> = Vec::new();
     for node in map.descendants().skip(1).filter(|n| n.is_element()) {
         let Some(parent) = node
             .parent_element()
@@ -41,6 +44,8 @@ pub fn parse(bytes: &[u8], fallback_title: &str) -> Result<Outline, ImportError>
             "node" => {}
             // richcontent 在处理它所属的 node 时读取。
             "richcontent" if parent != 0 => continue,
+            // arrowlink 在处理它所属的 node 时收集（不在此计数为未转换内容）。
+            "arrowlink" => continue,
             other => {
                 b.skip(other);
                 continue;
@@ -67,9 +72,11 @@ pub fn parse(bytes: &[u8], fallback_title: &str) -> Result<Outline, ImportError>
         }
         let mut link = None;
         let mut folded = false;
+        let mut id_attr: Option<String> = None;
         for attribute in node.attributes() {
             match attribute.name() {
                 "TEXT" => {}
+                "ID" => id_attr = Some(attribute.value().to_string()),
                 "FOLDED" => folded = attribute.value().eq_ignore_ascii_case("true"),
                 "LINK" if is_web_link(attribute.value()) => {
                     link = Some(attribute.value().trim().to_string());
@@ -83,6 +90,30 @@ pub fn parse(bytes: &[u8], fallback_title: &str) -> Result<Outline, ImportError>
             n.note = note;
             n.link = link;
             n.folded = folded;
+        }
+        // arrowlink 关系线：ID 索引 + 目标引用两趟收集（目标可能在引用之后定义）。
+        if let Some(id) = id_attr {
+            outline_ids.insert(id, index);
+        }
+        for link_node in node
+            .children()
+            .filter(|c| c.is_element() && name(c) == "arrowlink")
+        {
+            let target = link_node
+                .attribute("DESTINATION")
+                .or_else(|| link_node.attribute("destination"))
+                .map(str::to_string);
+            match target {
+                Some(t) => pending_links.push((index, t)),
+                None => b.skip("arrowlink（缺 DESTINATION）"),
+            }
+        }
+    }
+    for (from, target) in pending_links {
+        match outline_ids.get(&target) {
+            Some(&to) if to == from => b.skip("arrowlink（指向自身的自环，关系线不支持）"),
+            Some(&to) => b.relationship(from, to),
+            None => b.skip(format!("arrowlink 未解析目标 {target}")),
         }
     }
     Ok(b.finish(None, fallback_title))

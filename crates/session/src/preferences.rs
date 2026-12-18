@@ -72,6 +72,11 @@ impl Session {
         self.prefs.data.get(key)
     }
 
+    /// 只读读取偏好键值（L6 桌面按键分派 hook 需要读取自定义快捷键映射）。
+    pub fn preference_value(&self, key: &str) -> Option<&Value> {
+        self.prefs.data.get(key)
+    }
+
     pub(crate) fn prefs_dir(&self) -> Option<PathBuf> {
         self.prefs
             .path

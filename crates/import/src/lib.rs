@@ -11,12 +11,19 @@
 
 mod freemind;
 mod markdown;
+mod mindmanager;
+mod mindnode;
 mod opml;
+mod plist_xml;
+mod tree_json;
 mod xml;
 
 pub use freemind::parse as freemind;
 pub use markdown::parse as markdown;
+pub use mindmanager::parse as mindmanager;
+pub use mindnode::parse as mindnode;
 pub use opml::parse as opml;
+pub use tree_json::parse as tree_json;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -84,6 +91,9 @@ pub struct Outline {
     /// 文件里自带的标题（例如 OPML 的 `head/title`），可用作画布名。
     pub title: Option<String>,
     pub nodes: Vec<Node>,
+    /// 跨主题关系线：`(起点序号, 终点序号)`，序号是 `nodes` 里的位置。
+    /// 来源：FreeMind arrowlink、MindManager Relationship、树形 JSON 的 id 引用。
+    pub relationships: Vec<(usize, usize)>,
     /// 没有转换的内容，键是元素名、`@属性名` 或说明文字，值是出现次数。
     pub skipped: BTreeMap<String, usize>,
 }
@@ -108,6 +118,7 @@ pub(crate) struct Builder {
     nodes: Vec<Node>,
     notes: Vec<Vec<String>>,
     skipped: BTreeMap<String, usize>,
+    relationships: Vec<(usize, usize)>,
 }
 
 impl Builder {
@@ -116,6 +127,7 @@ impl Builder {
             nodes: vec![Node::default()],
             notes: vec![Vec::new()],
             skipped: BTreeMap::new(),
+            relationships: Vec::new(),
         }
     }
 
@@ -157,6 +169,18 @@ impl Builder {
         *self.skipped.entry(what.into()).or_default() += 1;
     }
 
+    /// 登记一条跨主题关系线：去重、跳过自环与越界引用。
+    pub fn relationship(&mut self, end1: usize, end2: usize) {
+        if end1 == end2
+            || end1 >= self.nodes.len()
+            || end2 >= self.nodes.len()
+            || self.relationships.contains(&(end1, end2))
+        {
+            return;
+        }
+        self.relationships.push((end1, end2));
+    }
+
     pub fn finish(mut self, title: Option<String>, fallback: &str) -> Outline {
         for (node, lines) in self.nodes.iter_mut().zip(self.notes) {
             let start = lines.iter().position(|l| !l.trim().is_empty());
@@ -180,6 +204,16 @@ impl Builder {
             if let Some(root) = self.nodes.first_mut() {
                 root.parent = None;
             }
+            // 主题序号整体减一，关系线端点同步重映射；指向虚拟根的引用丢弃。
+            self.relationships = self
+                .relationships
+                .iter()
+                .filter_map(|(a, b)| {
+                    let x = a.checked_sub(1)?;
+                    let y = b.checked_sub(1)?;
+                    (x != y).then_some((x, y))
+                })
+                .collect();
         } else if let Some(root) = self.nodes.first_mut() {
             root.title = title
                 .clone()
@@ -189,6 +223,7 @@ impl Builder {
         Outline {
             title,
             nodes: self.nodes,
+            relationships: self.relationships,
             skipped: self.skipped,
         }
     }

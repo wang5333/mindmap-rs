@@ -7,6 +7,7 @@
 //! [`App::ui`] 不依赖真实窗口，测试里用 `egui_kittest` 直接驱动。
 
 mod canvas;
+pub mod drag_shortcut_hooks;
 mod highlight;
 mod measure;
 mod menu;

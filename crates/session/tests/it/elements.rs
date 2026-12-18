@@ -632,13 +632,13 @@ fn keep_text_only_no_change_no_history() {
 
 #[test]
 fn keep_text_only_rejects_unknown_content_and_attachments_atomically() {
+    // P1 #137 后语义更新：包内附件与公式对按规则安全清除（不再拒绝），
+    // 仍有明确未知形状的字段才拒绝（见 keep_text_only_clears_complex_objects 正向验证）。
     for mut other in [
         json!({"labels":[42]}),
         json!({"image":{"src":"xap:resources/a.svg","future":2}}),
-        json!({"image":{"src":"xap:resources/a.svg"},"extensions":[{"provider":"org.xmind.ui.mathJax"}]}),
         json!({"markers":[{"markerId":"flag-red","extra":1}]}),
         json!({"notes":{"plain":{"content":"保留","extra":true}}}),
-        json!({"href":"xap:resources/file.pdf"}),
         json!({"href":"https://example.com","extensions":[{"provider":"org.xmind.ui.linkPreview","extra":1}]}),
     ] {
         other["id"] = json!("b");
@@ -651,6 +651,34 @@ fn keep_text_only_rejects_unknown_content_and_attachments_atomically() {
         assert!(!s.is_dirty());
         assert!(!s.can_undo());
     }
+}
+
+#[test]
+fn keep_text_only_clears_complex_objects_per_rule() {
+    // 依据 docs/audit-543/remaining.tsv #137：附件/公式按规则清除（解除引用/成对移除），
+    // 资源字节保留、未知字段不动、单事务可撤销。
+    let mut s = from_root(
+        &json!({"id":"r","children":{"attached":[
+            {"id":"b","class":"topic","title":"附件",
+             "href":"xap:resources/file.pdf",
+             "extensions":[{"provider":"org.xmind.ui.attachment-meta","content":{"name":"file.pdf"}}]},
+            {"id":"c","class":"topic","title":"公式",
+             "image":{"src":"xap:resources/a.svg","type":"image"},
+             "extensions":[{"provider":"org.xmind.ui.mathJax","content":{"equation":"x^2"}}]}
+        ]}}).to_string(),
+    );
+    let v = ok(&mut s, "edit.keepTextOnly", json!({"topic":["b","c"]}));
+    assert_eq!(v["changed"], 2);
+    assert_eq!(field(&s, "b", "href"), None);
+    assert_eq!(field(&s, "b", "extensions"), None);
+    assert_eq!(field(&s, "c", "image"), None);
+    assert_eq!(field(&s, "c", "extensions"), None);
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        field(&s, "b", "href"),
+        Some(json!("xap:resources/file.pdf"))
+    );
+    assert!(field(&s, "c", "image").is_some());
 }
 
 #[test]

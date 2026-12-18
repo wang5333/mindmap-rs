@@ -23,6 +23,7 @@ pub use sheet_fields::notes_display_all as legacy_notes_display_all;
 pub use map_format::{
     legacy_task_display_in_topic, legacy_task_global_settings, legacy_task_working_days,
 };
+mod edit_ext;
 mod export_edit_ext;
 mod export_helpers;
 mod fields;
@@ -1488,7 +1489,7 @@ static REGISTRY: &[CommandSpec] = &[
                     .map(str::trim)
                     .filter(|v| !v.is_empty())
                     .map(std::path::PathBuf::from)
-                    .or_else(|| crate::cloud_store::peek_store_dir(s))
+                    .or_else(|| crate::cloud_store::persistent_store_dir(s))
                 {
                     let _ = std::fs::create_dir_all(&dir);
                     if let Ok(bytes) = serde_json::to_vec_pretty(&s.recent) {
@@ -2211,6 +2212,21 @@ static REGISTRY: &[CommandSpec] = &[
                 ParamKind::Index,
                 "取走该主题之后、在新父主题下的位置",
             ),
+            opt(
+                "floating",
+                ParamKind::Bool,
+                "true 时把普通子主题拖出为画布直属自由主题，必须同时给 x/y 落点坐标；不能与 parent/before/after/index/dx/dy 混用",
+            ),
+            opt(
+                "x",
+                ParamKind::Number,
+                "floating=true 时的水平落点坐标，文档坐标，绝对值不超过一千万",
+            ),
+            opt(
+                "y",
+                ParamKind::Number,
+                "floating=true 时的垂直落点坐标，文档坐标，绝对值不超过一千万",
+            ),
         ],
         run: topic_move,
     },
@@ -2613,7 +2629,7 @@ static REGISTRY: &[CommandSpec] = &[
             ParamKind::TopicSelection,
             "主题 ID 或同一画布内不重复的 ID 数组，整批一次撤销",
         )],
-        run: elements::keep_text_only,
+        run: edit_ext::keep_text_only,
     },
     CommandSpec {
         id: "edit.removeMarker",
@@ -3609,7 +3625,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "edit.paste",
-        title: "将窗口内拷贝的子树追加为目标的子主题，返回新根 ID 数组 ids。跨文档不支持包内资源或指向选区外的主题引用",
+        title: "将窗口内拷贝的子树追加为目标的子主题，返回新根 ID 数组 ids。跨文档粘贴时包内资源字节真实迁移进目标包并改写引用；指向选区外的主题引用跨文档明确拒绝、同文档要求目标仍存在",
         effect: Effect::Edit,
         params: &[req(
             "topic",
@@ -3673,7 +3689,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "sheet.copy",
-        title: "拷贝整张画布到窗口内独立快照，返回 id、title 和主题数 count。拒绝未建模的范围、关系、层序及缺失资源",
+        title: "拷贝整张画布到窗口内独立快照，返回 id、title 和主题数 count。关系线、专区、层序、外框与概要随快照复制并在粘贴时重映射；包内缺失资源拒绝拷贝",
         effect: Effect::View,
         params: &[opt(
             "sheet",
@@ -3684,7 +3700,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "sheet.paste",
-        title: "将窗口内的画布快照插到指定画布之后，保留原名，返回 id、sheetIndex 和 rootTopic。跨文档不支持包内资源和画布外主题引用",
+        title: "将窗口内的画布快照插到指定画布之后，保留原名，返回 id、sheetIndex 和 rootTopic。跨文档粘贴时资源字节真实迁移、关系线/专区/层序/外框引用全部重映射到新 ID；画布外主题引用跨文档明确拒绝",
         effect: Effect::Edit,
         params: &[opt(
             "sheet",
@@ -3695,7 +3711,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "sheet.duplicate",
-        title: "复制画布并插在原画布之后，返回新画布 id、sheetIndex 和 rootTopic。受保护的引用和未建模范围不支持复制",
+        title: "复制画布并插在原画布之后，返回新画布 id、sheetIndex 和 rootTopic。关系线、专区、层序、外框与概要一步重映射到新 ID，被引用主题在副本内重新获得删除保护；画布外引用仍拒绝",
         effect: Effect::Edit,
         params: &[
             opt(
@@ -4665,7 +4681,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "file.openAttachment",
-        title: "将主题包内附件保存到本地并可选请求打开（saveAndOpen 前强制安全检查）",
+        title: "将主题包内附件提取保存到本地，saveAndOpen 时真实经平台层发起系统打开（macOS open / Windows start / xdg-open）并反馈启动结果，启动失败如实返回 openError；目标应用是否完成打开属系统行为无法核实时 openVerifiedInGui 恒为 false",
         effect: Effect::File,
         params: &[
             TOPIC,
@@ -4673,6 +4689,11 @@ static REGISTRY: &[CommandSpec] = &[
             opt("mode", ParamKind::Text, "saveAndOpen（默认）或 saveOnly"),
             opt("confirmed", ParamKind::Bool, "确认高危附件风险并放行打开"),
             opt("trust", ParamKind::Bool, "同时将该目标加入可信白名单"),
+            opt(
+                "opener",
+                ParamKind::Text,
+                "显式指定打开器可执行文件路径（测试/集成用），缺省按平台选择 open/start/xdg-open",
+            ),
             OVERWRITE,
         ],
         run: file_ops::open_attachment,
@@ -4890,7 +4911,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "edit.spellCheck",
-        title: "检查主题或画布拼写与重复词问题，传 fix=true 自动修正（可撤销）",
+        title: "拼写检查：扫描建议（编辑距离候选）、学习拼写与忽略持久化、系统词典如实回报；传 fix=true 自动修正（可撤销）",
         effect: Effect::Edit,
         params: &[
             opt(
@@ -4899,9 +4920,15 @@ static REGISTRY: &[CommandSpec] = &[
                 "可选单个主题 ID，省略检查整张画布",
             ),
             opt("fix", ParamKind::Bool, "true 自动修正发现的问题"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "check（默认）/learn/ignore/resetLearning",
+            ),
+            opt("word", ParamKind::Text, "learn/ignore：目标单词"),
             SHEET,
         ],
-        run: export_edit_ext::spell_check,
+        run: edit_ext::spell_check,
     },
     CommandSpec {
         id: "edit.dictation",
@@ -4912,7 +4939,7 @@ static REGISTRY: &[CommandSpec] = &[
             req("text", ParamKind::Text, "听写文本内容"),
             opt("mode", ParamKind::Text, "append（默认）/replace/child/note"),
         ],
-        run: export_edit_ext::dictation,
+        run: edit_ext::dictation,
     },
     CommandSpec {
         id: "edit.writingTools",
@@ -4927,23 +4954,47 @@ static REGISTRY: &[CommandSpec] = &[
             ),
             opt("target", ParamKind::Text, "title（默认）或 note"),
         ],
-        run: export_edit_ext::writing_tools,
+        run: edit_ext::writing_tools,
     },
     CommandSpec {
         id: "edit.autofill",
-        title: "根据种子主题自动填充序列子主题或同级主题（支持数字/字母/星期/月份/季度，可撤销）",
+        title: "自动填充：缺省为序列填充（数字/字母/星期/月份/季度）；action 驱动系统资料语义——saveProfile/fill/capabilities/clearProfiles，联系人等资料存偏好持久化，密码/信用卡类默认拒绝（敏感资料须显式 allowSecrets），平台系统授权接口接通前如实回报不可用",
         effect: Effect::Edit,
         params: &[
-            TOPIC,
-            opt("count", ParamKind::Index, "生成数量 1–50，默认 3"),
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "种子主题 ID：序列填充与 fill 必填，profile 管理不需要",
+            ),
+            opt("count", ParamKind::Index, "序列填充：生成数量 1–50，默认 3"),
             opt(
                 "pattern",
                 ParamKind::Text,
-                "auto（默认）/number/alpha/weekday/month/quarter",
+                "序列填充：auto（默认）/number/alpha/weekday/month/quarter",
             ),
-            opt("target", ParamKind::Text, "children（默认）或 siblings"),
+            opt(
+                "target",
+                ParamKind::Text,
+                "序列填充：children（默认）或 siblings",
+            ),
+            opt(
+                "action",
+                ParamKind::Text,
+                "资料填充：saveProfile/fill/capabilities/clearProfiles",
+            ),
+            opt(
+                "profile",
+                ParamKind::Json,
+                "saveProfile：含 kind 的资料对象",
+            ),
+            opt("profileKind", ParamKind::Text, "fill：资料类别"),
+            opt(
+                "allowSecrets",
+                ParamKind::Bool,
+                "显式选择加入后才允许存取密码/信用卡类敏感资料",
+            ),
         ],
-        run: media_elements::autofill,
+        run: edit_ext::autofill,
     },
     CommandSpec {
         id: "link.refresh",
@@ -7831,6 +7882,80 @@ fn topic_delete(session: &mut Session, args: &Args) -> Result<Value, CommandErro
 }
 
 fn topic_move(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    // 普通主题拖出画布变自由主题（topic.dragMove 缺口）：floating 需要 x/y 落点坐标，
+    // 不能与 parent/before/after/index/dx/dy 混用。整棵子树随迁，一步撤销还原。
+    if flag(args, "floating") == Some(true) {
+        let has_exclusive = ["parent", "before", "after", "index", "dx", "dy"]
+            .iter()
+            .any(|k| args.contains_key(*k));
+        if has_exclusive {
+            return Err(CommandError::BadArgs(
+                "拖出为自由主题不能与 parent/before/after/index/dx/dy 混用".into(),
+            ));
+        }
+        let coord = |name: &str| -> Result<f64, CommandError> {
+            let v = args
+                .get(name)
+                .and_then(Value::as_f64)
+                .ok_or_else(|| CommandError::BadArgs(format!("拖出为自由主题需要 {name} 坐标")))?;
+            if !v.is_finite() || v.abs() > 1e7 {
+                return Err(CommandError::BadArgs(format!(
+                    "{name} 须为有限数且绝对值不超过一千万"
+                )));
+            }
+            Ok(v)
+        };
+        let x = coord("x")?;
+        let y = coord("y")?;
+        let key = required_topic(session, args, "topic")?;
+        let node = session
+            .doc()
+            .topic(key)
+            .ok_or(mm_model::ModelError::NoSuchTopic)?;
+        if node.parent().is_none() {
+            return Err(CommandError::BadArgs("中心主题不能拖出为自由主题".into()));
+        }
+        if node.slot() != &mm_model::Slot::Attached {
+            return Err(CommandError::BadArgs(
+                "只有普通子主题能拖出为自由主题；已有自由主题请用 dx/dy 位移".into(),
+            ));
+        }
+        let page = session
+            .doc()
+            .sheet_of(key)
+            .ok_or(mm_model::ModelError::NoSuchSheet)?;
+        let root = session.doc().sheets()[page].root;
+        let root_topic = session
+            .doc()
+            .topic(root)
+            .ok_or(mm_model::ModelError::NoSuchTopic)?;
+        if root_topic.order_locked {
+            return Err(mm_model::ModelError::OrderLocked(root_topic.id.clone()).into());
+        }
+        let aux = root_topic.aux();
+        let (group, index) = match aux.iter().position(|g| g.kind == "detached") {
+            Some(gi) => (gi, aux[gi].items.len()),
+            None => (aux.len(), 0),
+        };
+        // 先落位坐标，再摘下原位置，最后挂到画布根的 detached 组。
+        session.apply(Op::SetTopicField {
+            topic: key,
+            key: "position".into(),
+            value: Some(json!({ "x": x, "y": y })),
+            position: None,
+        })?;
+        session.apply(Op::Detach { topic: key })?;
+        session.apply(Op::AttachFloating {
+            topic: key,
+            parent: root,
+            group,
+            index,
+        })?;
+        return Ok(json!({ "floating": true, "position": { "x": x, "y": y } }));
+    }
+    if args.contains_key("floating") {
+        return Err(CommandError::BadArgs("floating 只接受 true".into()));
+    }
     if args.contains_key("dx") || args.contains_key("dy") {
         let has_dx = args.contains_key("dx");
         let has_dy = args.contains_key("dy");

@@ -147,10 +147,12 @@ fn drag_file_drag_folder_and_paste_content_undo_redo() {
     assert!(f["href"].as_str().unwrap().starts_with("file:///"));
     assert_eq!(f["mode"], "attachment");
 
+    // P1 #48 审计要求引擎验证真实目录：改用真实存在的临时目录（原 /tmp/project-docs 并不存在）。
+    let folder = TempDir::new("project-docs");
     let d = ok(
         &mut s,
         "import.dragFolder",
-        json!({ "parent": r, "path": "/tmp/project-docs" }),
+        json!({ "parent": r, "path": folder.path("") }),
     );
     assert!(d["href"].as_str().unwrap().ends_with('/'));
 
