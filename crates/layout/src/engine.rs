@@ -899,6 +899,16 @@ pub(crate) fn arrange(doc: &Document, tree: &mut Tree) -> Arranged {
         };
         let node = &mut tree.nodes[index];
         node.grow = turned(own, flipped[index], flopped[index]);
+        node.horizontal_order = match family[index] {
+            Family::Org { .. }
+            | Family::Axis {
+                vertical: false, ..
+            }
+            | Family::SidedAxis
+            | Family::FishHead => Some(turned(Side::Right, flipped[index], false)),
+            _ => None,
+        };
+
         node.rect.x = anchor[index].0 - node.rect.w / 2.0;
         node.rect.y = anchor[index].1 - node.rect.h / 2.0;
     }

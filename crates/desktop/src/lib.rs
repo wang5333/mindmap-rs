@@ -72,6 +72,7 @@ pub enum Action {
     Duplicate,
     MoveUp,
     MoveDown,
+    MoveLeft,
     ToggleFold,
     ToggleFoldAll,
     FontSizeUp,
@@ -1179,6 +1180,7 @@ impl App {
             }
             Action::MoveUp
             | Action::MoveDown
+            | Action::MoveLeft
             | Action::Bold
             | Action::Italic
             | Action::Underline

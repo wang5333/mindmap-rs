@@ -257,6 +257,8 @@ pub struct Placed {
     pub side: Side,
     /// 自己的子主题往哪边长，折叠标记画在这一边。
     pub grow: Side,
+    /// 普通子主题按文档顺序沿横轴排列时的前进方向，含祖先镜像。
+    pub horizontal_order: Option<Side>,
     pub font_size: f32,
     /// 文字到边框的距离。
     pub pad_x: f32,

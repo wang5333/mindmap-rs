@@ -288,7 +288,7 @@ pub(super) fn extend_in(
     Ok(out)
 }
 
-fn visible_layout<'a>(
+pub(super) fn visible_layout<'a>(
     s: &Session,
     page: usize,
     visible: Option<&'a SheetLayout>,

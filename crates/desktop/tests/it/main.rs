@@ -717,6 +717,7 @@ fn every_menu_item_maps_to_a_registered_command_or_a_window_action() {
         "topic.addParent",
         "topic.moveUp",
         "topic.moveDown",
+        "topic.moveLeft",
         "text.bold",
         "text.italic",
         "text.underline",
@@ -4168,4 +4169,22 @@ fn font_size_down_shortcut() {
     assert_eq!(h.state().selected(), Some(a.as_str()));
     press_with(&mut h, Modifiers::COMMAND, Key::Z);
     assert!(own_style(&h, "A", "fo:font-size").is_none());
+}
+
+#[test]
+fn move_left_shortcut() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().select(None);
+    h.run();
+    pick(&mut h, "画布结构", "组织结构图（向下）");
+    let id = id_by_title(&h, "B");
+    h.state_mut().select(Some(&id));
+    h.run();
+    press_with(&mut h, Modifiers::ALT, Key::ArrowLeft);
+    assert_eq!(children_of(&h, "中心主题"), ["B", "A"]);
+    assert_eq!(h.state().selected(), Some(id.as_str()));
+    h.state_mut().perform(Action::Undo);
+    h.run();
+    assert_eq!(children_of(&h, "中心主题"), ["A", "B"]);
 }

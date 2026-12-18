@@ -632,3 +632,79 @@ fn floating_protects_unparsed_children() {
     assert!(run(&mut s, "topic.addFloating", json!({"x":2,"y":3})).is_err());
     assert!(s.doc().content_eq(&before));
 }
+
+#[test]
+fn move_left_locked_parent_refused() {
+    let raw = r#"{
+            "id": "r",
+            "class": "topic",
+            "title": "根",
+            "structureClass": "org.xmind.ui.org-chart.down",
+            "boundaries": [{"id": "b", "range": "(0,0)"}],
+            "children": {
+                "attached": [
+                    {"id": "x", "title": "X"},
+                    {"id": "y", "title": "Y"}
+                ]
+            }
+        }"#;
+    let mut s = from_root(raw);
+    let before = tree(&mut s, 0);
+    assert_eq!(
+        run(&mut s, "topic.moveLeft", json!({"topic":"y"}))
+            .unwrap_err()
+            .code(),
+        "refused"
+    );
+    assert_eq!(tree(&mut s, 0), before);
+}
+#[test]
+fn move_left_rejects_non_horizontal_and_root() {
+    let mut s = Session::blank_seeded(11);
+    let r = root(&mut s, 0);
+    add(&mut s, &r, "a");
+    let b = add(&mut s, &r, "b");
+    let before = tree(&mut s, 0);
+    for key in [r, b] {
+        assert_eq!(
+            run(&mut s, "topic.moveLeft", json!({"topic":key}))
+                .unwrap_err()
+                .code(),
+            "bad-args"
+        );
+    }
+    assert_eq!(tree(&mut s, 0), before);
+}
+
+#[test]
+fn move_left_order() {
+    for (structure, which) in [
+        ("org-chart.down", 1usize),
+        ("timeline.horizontal.rtl", 0usize),
+    ] {
+        let mut s = Session::blank_seeded(11);
+        let r = root(&mut s, 0);
+        let ids = [
+            add(&mut s, &r, "a"),
+            add(&mut s, &r, "b"),
+            add(&mut s, &r, "c"),
+        ];
+        add(&mut s, &ids[1], "d");
+        ok(
+            &mut s,
+            "structure.set",
+            json!({"topic": r, "structure": structure}),
+        );
+        let before = tree(&mut s, 0);
+        let v = ok(&mut s, "topic.moveLeft", json!({"topic": ids[which]}));
+        assert_eq!(v["moved"], true);
+        assert_eq!(tree(&mut s, 0), "中心主题\n  b\n    d\n  a\n  c");
+        let other = if which == 1 { &ids[1] } else { &ids[2] };
+        let v2 = ok(&mut s, "topic.moveLeft", json!({"topic": other}));
+        assert_eq!(v2["moved"], false);
+        ok(&mut s, "edit.undo", json!({}));
+        assert_eq!(tree(&mut s, 0), before);
+        ok(&mut s, "edit.redo", json!({}));
+        assert_eq!(tree(&mut s, 0), "中心主题\n  b\n    d\n  a\n  c");
+    }
+}

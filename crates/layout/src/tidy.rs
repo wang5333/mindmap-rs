@@ -98,6 +98,7 @@ pub(crate) fn measure(
             depth,
             side: Side::Center,
             grow: Side::Right,
+            horizontal_order: None,
             font_size,
             pad_x,
             pad_y,

@@ -242,6 +242,52 @@ pub(super) fn move_down(session: &mut Session, args: &Args) -> Result<Value, Com
     reorder(session, args, |at, _| at + 1)
 }
 
+pub(super) fn move_left(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    move_horizontal(session, args, mm_layout::Side::Left)
+}
+
+fn move_horizontal(
+    session: &mut Session,
+    args: &Args,
+    direction: mm_layout::Side,
+) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let (parent, _) = place(session, key, "横向移动")?;
+
+    let page = session
+        .doc()
+        .sheet_of(key)
+        .ok_or(mm_model::ModelError::NoSuchTopic)?;
+    let layout = super::selection::visible_layout(session, page, None)?;
+
+    if layout.unsupported_structure.is_some() {
+        return Err(CommandError::BadArgs(
+            "画布含有未支持的结构，无法判断排列方向".into(),
+        ));
+    }
+
+    let parent_order = layout
+        .nodes
+        .iter()
+        .find(|n| n.topic == key)
+        .and_then(|n| n.parent)
+        .and_then(|i| layout.nodes.get(i))
+        .filter(|n| n.topic == parent)
+        .ok_or_else(|| CommandError::BadArgs("只能移动可见的普通子主题".into()))?
+        .horizontal_order
+        .ok_or_else(|| CommandError::BadArgs("同级主题未沿横轴排列".into()))?;
+
+    let increasing = parent_order == direction;
+
+    reorder(session, args, |current, _| {
+        if increasing {
+            current + 1
+        } else {
+            current.saturating_sub(1)
+        }
+    })
+}
+
 pub(super) fn move_to_first(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     reorder(session, args, |_, _| 0)
 }
