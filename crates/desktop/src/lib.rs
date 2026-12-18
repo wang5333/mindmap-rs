@@ -135,6 +135,7 @@ pub enum Action {
     SelectLevel,
     SelectFloating,
     SelectSummaries,
+    SelectRelationships,
     SelectImages,
     SelectCallouts,
     FitScreen,
@@ -263,6 +264,7 @@ struct TabUi {
     selected: Option<String>,
     canvas_focus: Option<TopicKey>,
     multiple: std::collections::HashSet<TopicKey>,
+    relationships: Vec<String>,
     outline_range: Option<(String, String)>,
     view: View,
     center_root: bool,
@@ -279,6 +281,7 @@ pub struct App {
     selected: Option<String>,
     canvas_focus: Option<TopicKey>,
     multiple: std::collections::HashSet<TopicKey>,
+    relationships: Vec<String>,
     // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
     outline_range: Option<(String, String)>,
     editing: Option<Editing>,
@@ -353,6 +356,7 @@ impl App {
             },
             selected: None,
             multiple: Default::default(),
+            relationships: Vec::new(),
             canvas_focus: None,
             outline_range: None,
             editing: None,
@@ -412,6 +416,7 @@ impl App {
 
     fn select_one(&mut self, id: Option<String>) {
         self.multiple.clear();
+        self.relationships.clear();
         self.canvas_focus = None;
         self.outline_range = None;
         self.toolbar_reclicked = false;
@@ -845,6 +850,7 @@ impl App {
                 "select.all"
                     | "select.floating"
                     | "select.summaries"
+                    | "select.relationships"
                     | "select.images"
                     | "select.callouts"
                     | "select.boxSelect"
@@ -878,6 +884,15 @@ impl App {
                 .filter_map(Value::as_str);
             self.select_one(None);
             self.multiple = ids.filter_map(|id| self.session.doc().find(id)).collect();
+            if id == "select.relationships" {
+                self.relationships = result["relationships"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+            }
             if self.multiple.len() == 1
                 && let Some(&key) = self.multiple.iter().next()
             {
@@ -1463,6 +1478,9 @@ impl App {
             Action::SelectFloating => {
                 self.run("select.floating", json!({}));
             }
+            Action::SelectRelationships => {
+                self.run("select.relationships", json!({}));
+            }
             Action::SelectSummaries => {
                 self.run("select.summaries", json!({}));
             }
@@ -1966,6 +1984,7 @@ impl App {
             self.beginner_bar(ui);
         }
         self.auxiliary_selection(ui);
+        self.relationship_selection(ui);
         self.highlight_bar(ui);
         self.refresh_layout(&ctx);
         egui::Panel::right("format")
@@ -2426,6 +2445,60 @@ impl App {
     }
 
     // 画布上能直接点选的自由主题在状态栏显示选区，避免插入时顶部面板把落点推开。
+    fn relationship_selection(&mut self, ui: &mut egui::Ui) {
+        if self.relationships.is_empty() {
+            return;
+        }
+        let rel_val = self.session.doc().sheets()[self.sheet]
+            .extra
+            .get("relationships")
+            .and_then(|v| v.as_array());
+        // 构建 id→title 映射，缺标题时显示 id
+        let mut map: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+        if let Some(arr) = rel_val {
+            for item in arr {
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    let title = item
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id);
+                    map.insert(id, title);
+                }
+            }
+        }
+        self.relationships
+            .retain(|id| map.contains_key(id.as_str()));
+        let n = self.relationships.len();
+        if n == 0 {
+            return;
+        }
+        let mut clear = false;
+        let mut selected_id: Option<String> = None;
+        egui::Panel::top("rel_sel").show(ui, |panel_ui| {
+            panel_ui.horizontal(|h| {
+                if h.button("取消选择").clicked() {
+                    clear = true;
+                }
+                h.label(format!("已选联系 {}", n));
+                egui::ScrollArea::horizontal().show(h, |sa| {
+                    sa.horizontal(|row| {
+                        for id in &self.relationships {
+                            let title = map.get(id.as_str()).copied().unwrap_or(id);
+                            if row.button(title).clicked() {
+                                selected_id = Some(id.clone());
+                            }
+                        }
+                    });
+                });
+            });
+        });
+        if clear {
+            self.relationships.clear();
+        } else if let Some(id) = selected_id {
+            self.relationships = vec![id];
+        }
+    }
     fn single_visible_floating(&self) -> bool {
         self.multiple.is_empty()
             && !self.session.view().outliner
@@ -3048,6 +3121,7 @@ impl App {
                 sheet: std::mem::take(&mut self.sheet),
                 selected: std::mem::take(&mut self.selected),
                 multiple: std::mem::take(&mut self.multiple),
+                relationships: std::mem::take(&mut self.relationships),
                 canvas_focus: self.canvas_focus.take(),
                 outline_range: std::mem::take(&mut self.outline_range),
                 view: std::mem::take(&mut self.view),
@@ -3173,6 +3247,7 @@ impl App {
         self.toolbar_reclicked = false;
         self.selected = page.selected;
         self.multiple = page.multiple;
+        self.relationships = page.relationships;
         self.canvas_focus = page.canvas_focus;
         self.outline_range = page.outline_range;
         self.view = page.view;

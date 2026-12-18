@@ -4556,3 +4556,18 @@ fn test_desktop_zoom() {
             .any(|c| matches!(c, egui::ViewportCommand::Maximized(false)))
     );
 }
+
+#[test]
+fn test_desktop_relationship_selection() {
+    let mut h = harness();
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/real/xmind-converter-example-v8-relationships.xmind");
+    h.state_mut().perform(Action::OpenPath(path));
+    h.run();
+    h.state_mut().perform(Action::SelectRelationships);
+    h.run();
+    h.get_by_label("已选联系 2");
+    h.get_by_label("Team Sport").click();
+    h.run();
+    h.get_by_label("已选联系 1");
+}

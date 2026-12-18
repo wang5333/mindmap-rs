@@ -2990,3 +2990,21 @@ fn test_window_zoom() {
     assert!(!s.view().maximized);
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn test_select_relationships() {
+    let mut s = Session::open(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmind-converter-example-v8-relationships.xmind"),
+    )
+    .unwrap();
+    let v = ok(&mut s, "select.relationships", json!({}));
+    assert_eq!(v["relationships"][0], "2ct1l359r4ufocq3psdn6pgrso");
+    assert_eq!(v["relationships"][1], "7ouuh4m2352alqeb0ufpmgvsht");
+    assert!(!s.is_dirty());
+    let bad = run(&mut s, "select.relationships", json!({"sheet": 99}));
+    assert!(bad.is_err());
+    let mut b = Session::blank();
+    let empty = ok(&mut b, "select.relationships", json!({}));
+    assert_eq!(empty["relationships"].as_array().unwrap().len(), 0);
+}

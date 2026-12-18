@@ -384,3 +384,32 @@ pub(super) fn images(s: &mut Session, args: &Args) -> Result<Value, CommandError
         });
     Ok(result(s, page, keys))
 }
+
+pub(super) fn relationships(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let page = sheet(s, args)?;
+    let raw = s.doc().sheets()[page].extra.get("relationships");
+    let ids: Vec<String> = match raw {
+        None => Vec::new(),
+        Some(v) => {
+            let arr = v
+                .as_array()
+                .ok_or_else(|| CommandError::BadArgs("relationships 不是数组".into()))?;
+            let mut seen = std::collections::HashSet::new();
+            arr.iter()
+                .map(|item| {
+                    let id = item["id"]
+                        .as_str()
+                        .ok_or_else(|| CommandError::BadArgs("联系缺少有效 ID".into()))?;
+                    if id.is_empty() {
+                        return Err(CommandError::BadArgs("关系 id 为空".into()));
+                    }
+                    if !seen.insert(id) {
+                        return Err(CommandError::BadArgs(format!("重复 id: {}", id)));
+                    }
+                    Ok(id.to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        }
+    };
+    Ok(json!({"sheetIndex": page, "relationships": ids}))
+}

@@ -301,6 +301,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: selection::summaries,
     },
     CommandSpec {
+        id: "select.relationships",
+        title: "选中画布内全部联系，按文件顺序返回 relationships 中的联系 ID",
+        effect: Effect::Query,
+        params: &[opt(
+            "sheet",
+            ParamKind::Sheet,
+            "画布 ID 或序号，窗口默认当前画布，无窗口默认第一张",
+        )],
+        run: selection::relationships,
+    },
+    CommandSpec {
         id: "select.callouts",
         title: "选中画布内全部标注，返回的 topics 不含其普通子主题",
         effect: Effect::Query,
