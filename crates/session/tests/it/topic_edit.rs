@@ -218,6 +218,70 @@ fn delete_single_topic_lifts_its_children_into_its_place() {
 }
 
 #[test]
+fn arrange_commands_move_a_free_topic_in_the_layer_order() {
+    let mut s = from_content(
+        r#"[{"id":"s","class":"sheet","rootTopic":{"id":"r","title":"根","children":{"attached":[],
+            "detached":[{"id":"a","title":"甲","position":{"x":1,"y":2}},
+                        {"id":"b","title":"乙","position":{"x":3,"y":4}},
+                        {"id":"c","title":"丙","position":{"x":5,"y":6}}]}},
+          "arrangeableLayerOrder":["r","a","b","c"]}]"#,
+    );
+    let order = |s: &Session| sheet_field(s, 0, "arrangeableLayerOrder").unwrap();
+    assert_eq!(order(&s), json!(["r", "a", "b", "c"]));
+
+    assert_eq!(
+        ok(&mut s, "topic.arrangeFront", json!({"topic": "a"}))["index"],
+        3
+    );
+    assert_eq!(order(&s), json!(["r", "b", "c", "a"]));
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(order(&s), json!(["r", "a", "b", "c"]));
+
+    assert_eq!(
+        ok(&mut s, "topic.arrangeBack", json!({"topic": "c"}))["index"],
+        0
+    );
+    assert_eq!(order(&s), json!(["c", "r", "a", "b"]));
+    assert_eq!(
+        ok(&mut s, "topic.arrangeForward", json!({"topic": "c"}))["index"],
+        1
+    );
+    assert_eq!(order(&s), json!(["r", "c", "a", "b"]));
+    assert_eq!(
+        ok(&mut s, "topic.arrangeBackward", json!({"topic": "a"}))["index"],
+        1
+    );
+    assert_eq!(order(&s), json!(["r", "a", "c", "b"]));
+
+    // 已在顶端再「置于顶层」不产生修改。
+    let before = s.doc().clone();
+    let noop = ok(&mut s, "topic.arrangeFront", json!({"topic": "b"}));
+    assert_eq!(noop["moved"], false);
+    assert!(s.doc().content_eq(&before));
+}
+
+#[test]
+fn arrange_commands_refuse_non_free_topics() {
+    let mut s = launch_plan();
+    let root_id = root(&mut s, 0);
+    let before = s.doc().clone();
+    for id in [
+        "topic.arrangeFront",
+        "topic.arrangeBack",
+        "topic.arrangeForward",
+        "topic.arrangeBackward",
+    ] {
+        assert_eq!(
+            run(&mut s, id, json!({"topic": root_id}))
+                .unwrap_err()
+                .code(),
+            "bad-args"
+        );
+    }
+    assert!(s.doc().content_eq(&before));
+}
+
+#[test]
 fn delete_single_topic_is_refused_when_the_topic_is_referenced() {
     let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
     let before = tree(&mut s, 0);
