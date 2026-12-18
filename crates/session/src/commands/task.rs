@@ -907,7 +907,10 @@ fn schedule_context(session: &Session, sheet_idx: usize) -> (bool, super::task_c
 /// 规则：拓扑序处理；FS/SS 约束开始时间，FF/SF 约束截止时间；保持时长不变平移。
 /// 带环的存量数据（检测引入前写入）跳过排期，不报错。全部修改在当前事务内落成 Op。
 /// 返回被重排的任务数。
-fn reschedule_sheet(session: &mut Session, sheet_idx: usize) -> Result<usize, CommandError> {
+pub(crate) fn reschedule_sheet(
+    session: &mut Session,
+    sheet_idx: usize,
+) -> Result<usize, CommandError> {
     use super::task_calc::{DAY_MS, align_or};
     let graph = scan_dependencies(session, sheet_idx);
     if graph.is_empty() {

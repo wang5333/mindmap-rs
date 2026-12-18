@@ -145,6 +145,10 @@ pub(super) fn task_global_settings(
             hide.then(|| Value::String("hidden".into())),
         )?;
     }
+    // 跳过非工作日的开关变化真实生效：沿依赖关系立即重排画布任务。
+    if (changed_ext || changed_field) && skip.is_some() {
+        super::task::reschedule_sheet(session, sheet_idx)?;
+    }
     Ok(json!({
         "sheetIndex": sheet_idx,
         "changed": changed_ext || changed_field,
@@ -246,6 +250,18 @@ pub(super) fn task_working_days(session: &mut Session, args: &Args) -> Result<Va
                 if let Some(interval) = ev.interval {
                     obj.insert("interval".into(), Value::from(interval));
                 }
+                if let Some(count) = ev.count {
+                    obj.insert("count".into(), Value::from(count));
+                }
+                if let Some(until) = ev.until {
+                    obj.insert("until".into(), Value::String(until));
+                }
+                if !ev.exdates.is_empty() {
+                    obj.insert(
+                        "excludeDates".into(),
+                        Value::Array(ev.exdates.into_iter().map(Value::String).collect()),
+                    );
+                }
                 existing.push(Value::Object(obj));
             }
         }
@@ -253,6 +269,10 @@ pub(super) fn task_working_days(session: &mut Session, args: &Args) -> Result<Va
     }
 
     let changed = commit_ext(session, owner, CALENDAR_PROVIDER, &prev, next.clone())?;
+    // 日历变化真实生效：沿依赖关系立即重排画布任务（同一事务，原子可撤销）。
+    if changed {
+        super::task::reschedule_sheet(session, sheet_idx)?;
+    }
 
     // ICS 导出：把当前（提交后的）非工作日例外写成 .ics。
     if let Some(path) = text(args, "exportIcs") {
@@ -313,12 +333,44 @@ fn parse_exceptions(arr: &[Value]) -> Result<Vec<Value>, CommandError> {
                 entry.insert("interval".into(), Value::from(interval));
             }
         }
-        for key in ["rangeStart", "rangeEnd"] {
+        for key in ["rangeStart", "rangeEnd", "until"] {
             if let Some(d) = obj.get(key).and_then(Value::as_str) {
                 if parse_date(d).is_none() {
                     return Err(CommandError::BadArgs(format!("{key} 日期 {d} 不合法")));
                 }
                 entry.insert(key.into(), Value::String(d.to_string()));
+            }
+        }
+        if let Some(count) = obj.get("count") {
+            let c = count
+                .as_u64()
+                .filter(|c| (1..=10_000).contains(c))
+                .ok_or_else(|| {
+                    CommandError::BadArgs("count 必须是 1 到 10000 之间的整数".into())
+                })?;
+            entry.insert("count".into(), Value::from(c));
+        }
+        if let Some(excluded) = obj.get("excludeDates") {
+            let arr = excluded
+                .as_array()
+                .ok_or_else(|| CommandError::BadArgs("excludeDates 必须是日期数组".into()))?;
+            let mut dates = Vec::with_capacity(arr.len());
+            for d in arr {
+                let text = d
+                    .as_str()
+                    .and_then(|t| parse_date(t).map(|_| t.to_string()))
+                    .ok_or_else(|| {
+                        CommandError::BadArgs("excludeDates 每一项必须是合法的 YYYY-MM-DD".into())
+                    })?;
+                if !dates.contains(&text) {
+                    dates.push(text);
+                }
+            }
+            if !dates.is_empty() {
+                entry.insert(
+                    "excludeDates".into(),
+                    Value::Array(dates.into_iter().map(Value::String).collect()),
+                );
             }
         }
         out.push(Value::Object(entry));
@@ -332,6 +384,9 @@ struct IcsEvent {
     date: String,
     repeat: String,
     interval: Option<u64>,
+    count: Option<u64>,
+    until: Option<String>,
+    exdates: Vec<String>,
 }
 
 /// 解析 .ics 文件的 VEVENT 子集：DTSTART;VALUE=DATE 或 DTSTART:yyyymmdd，
@@ -364,17 +419,37 @@ fn parse_ics_file(path: &str) -> Result<Vec<IcsEvent>, CommandError> {
             "这不是合法的 ICS 日历（缺少 BEGIN:VCALENDAR）".into(),
         ));
     }
+    // yyyymmdd（可带时间后缀）→ ISO YYYY-MM-DD；非法日历日返回 None。
+    fn compact_to_iso(value: &str) -> Option<String> {
+        let digits: String = value
+            .chars()
+            .take(8)
+            .filter(|c| c.is_ascii_digit())
+            .collect();
+        if digits.len() != 8 {
+            return None;
+        }
+        let text = format!("{}-{}-{}", &digits[0..4], &digits[4..6], &digits[6..8]);
+        parse_date(&text).map(|_| text)
+    }
+
     let mut events = Vec::new();
     let mut in_event = false;
     let mut date: Option<String> = None;
     let mut freq: Option<String> = None;
     let mut interval: Option<u64> = None;
+    let mut count: Option<u64> = None;
+    let mut until: Option<String> = None;
+    let mut exdates: Vec<String> = Vec::new();
     for line in &lines {
         if line == "BEGIN:VEVENT" {
             in_event = true;
             date = None;
             freq = None;
             interval = None;
+            count = None;
+            until = None;
+            exdates = Vec::new();
             continue;
         }
         if line == "END:VEVENT" {
@@ -386,6 +461,9 @@ fn parse_ics_file(path: &str) -> Result<Vec<IcsEvent>, CommandError> {
                         .map(|f| f.to_ascii_lowercase())
                         .unwrap_or_else(|| "none".into()),
                     interval,
+                    count,
+                    until: until.clone(),
+                    exdates: exdates.clone(),
                 });
                 if events.len() > ICS_MAX_EVENTS {
                     return Err(CommandError::BadArgs(format!(
@@ -404,18 +482,19 @@ fn parse_ics_file(path: &str) -> Result<Vec<IcsEvent>, CommandError> {
             let Some((_, value)) = rest.split_once(':') else {
                 continue;
             };
-            let digits: String = value
-                .chars()
-                .take(8)
-                .filter(|c| c.is_ascii_digit())
-                .collect();
-            if digits.len() == 8 {
-                let y = &digits[0..4];
-                let m = &digits[4..6];
-                let d = &digits[6..8];
-                let text = format!("{y}-{m}-{d}");
-                if parse_date(&text).is_some() {
-                    date = Some(text);
+            if let Some(iso) = compact_to_iso(value) {
+                date = Some(iso);
+            }
+        } else if let Some(rest) = line.strip_prefix("EXDATE") {
+            // 形态：EXDATE;VALUE=DATE:20260508 或逗号分隔多值
+            let Some((_, value)) = rest.split_once(':') else {
+                continue;
+            };
+            for part in value.split(',') {
+                if let Some(iso) = compact_to_iso(part)
+                    && !exdates.contains(&iso)
+                {
+                    exdates.push(iso);
                 }
             }
         } else if let Some(rest) = line.strip_prefix("RRULE:") {
@@ -424,6 +503,10 @@ fn parse_ics_file(path: &str) -> Result<Vec<IcsEvent>, CommandError> {
                     freq = Some(f.to_string());
                 } else if let Some(n) = part.strip_prefix("INTERVAL=") {
                     interval = n.parse::<u64>().ok().filter(|v| (1..=100).contains(v));
+                } else if let Some(n) = part.strip_prefix("COUNT=") {
+                    count = n.parse::<u64>().ok().filter(|v| (1..=10_000).contains(v));
+                } else if let Some(u) = part.strip_prefix("UNTIL=") {
+                    until = compact_to_iso(u);
                 }
             }
         }
@@ -440,6 +523,12 @@ fn parse_ics_file(path: &str) -> Result<Vec<IcsEvent>, CommandError> {
             if !REPEATS.contains(&ev.repeat.as_str()) {
                 ev.repeat = "none".into();
                 ev.interval = None;
+            }
+            // 不重复的事件没有序列可言，丢弃高级参数避免误导排期。
+            if ev.repeat == "none" {
+                ev.interval = None;
+                ev.count = None;
+                ev.until = None;
             }
             ev
         })
@@ -461,9 +550,9 @@ fn export_ics_file(path: &str, calendar: &Map<String, Value>) -> Result<usize, C
         let Some(date) = exc.get("date").and_then(Value::as_str) else {
             continue;
         };
-        let Some(day) = parse_date(date) else {
+        if parse_date(date).is_none() {
             continue;
-        };
+        }
         let compact = date.replace('-', "");
         let mut lines = vec![
             "BEGIN:VEVENT".to_string(),
@@ -482,12 +571,29 @@ fn export_ics_file(path: &str, calendar: &Map<String, Value>) -> Result<usize, C
             };
             if !freq.is_empty() {
                 let interval = exc.get("interval").and_then(Value::as_u64).unwrap_or(1);
-                lines.push(format!("RRULE:FREQ={freq};INTERVAL={interval}"));
+                let mut rrule = format!("RRULE:FREQ={freq};INTERVAL={interval}");
+                if let Some(count) = exc.get("count").and_then(Value::as_u64) {
+                    rrule.push_str(&format!(";COUNT={count}"));
+                }
+                if let Some(until) = exc.get("until").and_then(Value::as_str) {
+                    rrule.push_str(&format!(";UNTIL={}", until.replace('-', "")));
+                }
+                lines.push(rrule);
+            }
+        }
+        // EXDATE 是独立属性行（不属于 RRULE），逗号合并多值。
+        if let Some(excluded) = exc.get("excludeDates").and_then(Value::as_array) {
+            let dates: Vec<String> = excluded
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|d| d.replace('-', ""))
+                .collect();
+            if !dates.is_empty() {
+                lines.push(format!("EXDATE;VALUE=DATE:{}", dates.join(",")));
             }
         }
         lines.push("END:VEVENT".to_string());
         events.push(lines.join("\r\n"));
-        let _ = day;
     }
     let mut out = String::from(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//mindmap-rs//working-days//CN\r\n",

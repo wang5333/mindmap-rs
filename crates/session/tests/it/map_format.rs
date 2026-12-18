@@ -585,3 +585,312 @@ fn p1_task_highlight_writes_marker_and_exports() {
         .unwrap();
     assert_eq!(hl2["topics"], json!([a]), "撤销后高亮集合还原为 done");
 }
+
+#[test]
+fn p1_ics_rrule_count_until_exdate_hit_logic() {
+    // 日期参考：day4=1970-01-05周一，day7=周四，day8=周五，day15=01-16周五，
+    // day18=01-19周一，day22=01-23周五，day25=01-26周一，day29=01-30周五，day32=02-02周一。
+    let dir = TempDir::new("p1-ics-advanced");
+    let mut s = Session::blank_seeded(8307);
+    let r = root(&mut s, 0);
+
+    let task_start_day = |s: &Session, topic: &str| -> u64 {
+        let arr = field(s, topic, "extensions").unwrap();
+        arr.as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task"))
+            .unwrap()
+            .get("content")
+            .cloned()
+            .unwrap()["start"]
+            .as_u64()
+            .unwrap()
+            / 86_400_000
+    };
+    let calendar_ext = |s: &Session| -> Value {
+        let arr = sheet_field(s, 0, "extensions").unwrap();
+        arr.as_array()
+            .unwrap()
+            .iter()
+            .find(|e| {
+                e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task.calendar")
+            })
+            .unwrap()
+            .get("content")
+            .cloned()
+            .unwrap()
+    };
+
+    // ---- COUNT=3：锚定 day4 周一，daily 前三次(day4/5/6)是假期，day7 周四恢复工作日 ----
+    let ics_count = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+        BEGIN:VEVENT\r\nUID:count-test\r\nDTSTART;VALUE=DATE:19700105\r\n\
+        RRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let count_path = dir.path("count.ics");
+    std::fs::write(&count_path, ics_count).unwrap();
+    ok(
+        &mut s,
+        "task.workingDays",
+        json!({ "workingDays": [1, 2, 3, 4, 5], "importIcs": count_path }),
+    );
+    let pred = add(&mut s, &r, "前置COUNT");
+    let succ = add(&mut s, &r, "后续COUNT");
+    let sun_end = 3u64 * 86_400_000 + 86_400_000 - 1;
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": pred, "start": 3u64 * 86_400_000, "due": sun_end }),
+    );
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": succ, "start": 3u64 * 86_400_000, "due": sun_end }),
+    );
+    ok(
+        &mut s,
+        "task.globalSettings",
+        json!({ "skipNonWorkingDays": true }),
+    );
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": succ, "target": pred }),
+    );
+    assert_eq!(
+        task_start_day(&s, &succ),
+        7,
+        "COUNT=3：day4/5/6 假期占用，day7 恢复工作日（周一到周五工作周）"
+    );
+
+    // ---- UNTIL=19700126：weekly 周一假期到 day25 为止 ----
+    let ics_until = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+        BEGIN:VEVENT\r\nUID:until-test\r\nDTSTART;VALUE=DATE:19700105\r\n\
+        RRULE:FREQ=WEEKLY;UNTIL=19700126\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let until_path = dir.path("until.ics");
+    std::fs::write(&until_path, ics_until).unwrap();
+    ok(&mut s, "task.workingDays", json!({ "exceptions": [] }));
+    ok(
+        &mut s,
+        "task.workingDays",
+        json!({ "importIcs": until_path }),
+    );
+    let exc = calendar_ext(&s)["exceptions"][0].clone();
+    assert_eq!(exc["date"], "1970-01-05");
+    assert_eq!(exc["repeat"], "weekly");
+    assert_eq!(exc["until"], "1970-01-26", "UNTIL 解析为 ISO 日期存储");
+
+    // 命中验证 A：前置 day22(01-23周五) 截止 → 周末非工作日 + day25 周一假期(UNTIL 内)
+    //   → 后续落在 day26 周二
+    let pred_a = add(&mut s, &r, "前置A");
+    let succ_a = add(&mut s, &r, "后续A");
+    let fri_a_end = 22u64 * 86_400_000 + 86_400_000 - 1;
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": pred_a, "start": 22u64 * 86_400_000, "due": fri_a_end }),
+    );
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": succ_a, "start": 22u64 * 86_400_000, "due": fri_a_end }),
+    );
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": succ_a, "target": pred_a }),
+    );
+    assert_eq!(
+        task_start_day(&s, &succ_a),
+        26,
+        "UNTIL 内：day25 周一仍是假期，后续落周二 day26"
+    );
+
+    // 命中验证 B：前置 day29(01-30周五) 截止 → UNTIL 已过，day32 周一不再是假期
+    let pred_b = add(&mut s, &r, "前置B");
+    let succ_b = add(&mut s, &r, "后续B");
+    let fri_b_end = 29u64 * 86_400_000 + 86_400_000 - 1;
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": pred_b, "start": 29u64 * 86_400_000, "due": fri_b_end }),
+    );
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": succ_b, "start": 29u64 * 86_400_000, "due": fri_b_end }),
+    );
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": succ_b, "target": pred_b }),
+    );
+    assert_eq!(
+        task_start_day(&s, &succ_b),
+        32,
+        "UNTIL 过期后：day32 周一恢复工作日"
+    );
+
+    // ---- EXDATE=19700119：weekly 周一假期但 day18(01-19周一) 被排除 → 当天恢复工作 ----
+    // 对照组：无 EXDATE 的同频率规则，day18 是假期 → 落 day19。
+    let ics_exdate = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+        BEGIN:VEVENT\r\nUID:exdate-test\r\nDTSTART;VALUE=DATE:19700105\r\n\
+        RRULE:FREQ=WEEKLY\r\nEXDATE;VALUE=DATE:19700119\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let exdate_path = dir.path("exdate.ics");
+    std::fs::write(&exdate_path, ics_exdate).unwrap();
+    ok(&mut s, "task.workingDays", json!({ "exceptions": [] }));
+    ok(
+        &mut s,
+        "task.workingDays",
+        json!({ "importIcs": exdate_path }),
+    );
+    assert_eq!(
+        calendar_ext(&s)["exceptions"][0]["excludeDates"],
+        json!(["1970-01-19"]),
+        "EXDATE 解析为排除日期存储"
+    );
+    let pred_c = add(&mut s, &r, "前置C");
+    let succ_c = add(&mut s, &r, "后续C");
+    let fri_c_end = 15u64 * 86_400_000 + 86_400_000 - 1;
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": pred_c, "start": 15u64 * 86_400_000, "due": fri_c_end }),
+    );
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": succ_c, "start": 15u64 * 86_400_000, "due": fri_c_end }),
+    );
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": succ_c, "target": pred_c }),
+    );
+    assert_eq!(
+        task_start_day(&s, &succ_c),
+        18,
+        "EXDATE 排除 day18 周一假期：后续落周一 day18（该次假期被豁免）"
+    );
+
+    // 对照组：无 EXDATE 的同频率 weekly 规则 → day18 周一假期生效，落 day19 周二
+    let ics_no_exdate = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+        BEGIN:VEVENT\r\nUID:noex-test\r\nDTSTART;VALUE=DATE:19700105\r\n\
+        RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let noex_path = dir.path("noex.ics");
+    std::fs::write(&noex_path, ics_no_exdate).unwrap();
+    ok(&mut s, "task.workingDays", json!({ "exceptions": [] }));
+    ok(
+        &mut s,
+        "task.workingDays",
+        json!({ "importIcs": noex_path }),
+    );
+    let pred_d = add(&mut s, &r, "前置D");
+    let succ_d = add(&mut s, &r, "后续D");
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": pred_d, "start": 15u64 * 86_400_000, "due": fri_c_end }),
+    );
+    ok(
+        &mut s,
+        "insert.task",
+        json!({ "topic": succ_d, "start": 15u64 * 86_400_000, "due": fri_c_end }),
+    );
+    ok(
+        &mut s,
+        "task.dependency",
+        json!({ "topic": succ_d, "target": pred_d }),
+    );
+    assert_eq!(
+        task_start_day(&s, &succ_d),
+        19,
+        "对照组（无 EXDATE）：day18 周一假期生效，后续落周二 day19"
+    );
+
+    // ---- 手工例外参数的 count/until/excludeDates 校验 ----
+    assert!(
+        run(
+            &mut s,
+            "task.workingDays",
+            json!({ "exceptions": [{ "date": "2026-01-01", "working": false, "until": "不是日期" }] })
+        )
+        .is_err(),
+        "非法 until 必须拒绝"
+    );
+    assert!(
+        run(
+            &mut s,
+            "task.workingDays",
+            json!({ "exceptions": [{ "date": "2026-01-01", "working": false, "excludeDates": ["2026-13-45"] }] })
+        )
+        .is_err(),
+        "非法 excludeDates 必须拒绝"
+    );
+    assert!(
+        run(
+            &mut s,
+            "task.workingDays",
+            json!({ "exceptions": [{ "date": "2026-01-01", "working": false, "count": 0 }] })
+        )
+        .is_err(),
+        "count 为 0 必须拒绝"
+    );
+}
+
+#[test]
+fn p1_ics_export_serializes_count_until_exdate_roundtrip() {
+    let dir = TempDir::new("p1-ics-roundtrip");
+    let mut s = Session::blank_seeded(8308);
+    ok(
+        &mut s,
+        "task.workingDays",
+        json!({
+            "workingDays": [1, 2, 3, 4, 5],
+            "exceptions": [{
+                "date": "2026-05-01", "working": false, "repeat": "weekly",
+                "count": 8, "until": "2026-12-31", "excludeDates": ["2026-05-08"]
+            }]
+        }),
+    );
+    let export_path = dir.path("full.ics");
+    ok(
+        &mut s,
+        "task.workingDays",
+        json!({ "exportIcs": export_path }),
+    );
+    let written = std::fs::read_to_string(&export_path).unwrap();
+    assert!(written.contains("COUNT=8"), "导出含 COUNT：{written}");
+    assert!(
+        written.contains("UNTIL=20261231"),
+        "导出含 UNTIL：{written}"
+    );
+    assert!(written.contains("EXDATE"), "导出含 EXDATE 行：{written}");
+    assert!(written.contains("20260508"), "导出含排除日期：{written}");
+
+    // 完整往返：导入刚导出的文件，命中语义保持一致
+    let mut s2 = Session::blank_seeded(8309);
+    ok(
+        &mut s2,
+        "task.workingDays",
+        json!({ "workingDays": [1, 2, 3, 4, 5], "importIcs": export_path }),
+    );
+    let arr = sheet_field(&s2, 0, "extensions").unwrap();
+    let cal = arr
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.task.calendar"))
+        .unwrap()
+        .get("content")
+        .cloned()
+        .unwrap();
+    let exc = &cal["exceptions"][0];
+    assert_eq!(exc["repeat"], "weekly", "往返保留频率");
+    assert_eq!(exc["count"], 8, "往返保留 COUNT");
+    assert_eq!(exc["until"], "2026-12-31", "往返保留 UNTIL");
+    assert_eq!(
+        exc["excludeDates"],
+        json!(["2026-05-08"]),
+        "往返保留 EXDATE"
+    );
+}
