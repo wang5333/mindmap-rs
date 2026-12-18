@@ -1524,6 +1524,20 @@ static REGISTRY: &[CommandSpec] = &[
         run: pdf::background,
     },
     CommandSpec {
+        id: "export.pdf.scope",
+        title: "设置 PDF 导出的画布范围（current 当前画布 / all 全部画布）和尺寸倍数（1 或 2）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "scope",
+                ParamKind::Text,
+                "current 只导当前画布（默认），all 导当前文件全部画布",
+            ),
+            opt("scale", ParamKind::Index, "页面倍数：1（默认）或 2"),
+        ],
+        run: pdf::scope,
+    },
+    CommandSpec {
         id: "export.word",
         title: "导出为 Word（.docx）：普通子主题按深度缩进，纯文本备注另起一段",
         effect: Effect::File,

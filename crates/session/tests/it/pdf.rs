@@ -126,3 +126,58 @@ fn export_pdf_background_toggles_canvas_background() {
     assert_ne!(bytes_bg, bytes_white, "关闭背景色后渲染出的 PDF 应不同");
     assert!(run(&mut s, "export.pdf.background", json!({})).is_err());
 }
+
+fn first_media_box(bytes: &[u8]) -> (u32, u32) {
+    let text = String::from_utf8_lossy(bytes);
+    let marker = "/MediaBox [0 0 ";
+    let start = text.find(marker).expect("包含 MediaBox") + marker.len();
+    let end = start + text[start..].find(']').expect("MediaBox 结束");
+    let mut parts = text[start..end].split_whitespace();
+    let w: u32 = parts.next().expect("w").parse().expect("u32 w");
+    let h: u32 = parts.next().expect("h").parse().expect("u32 h");
+    (w, h)
+}
+
+#[test]
+fn export_pdf_scope_controls_sheet_range_and_scale() {
+    let dir = TempDir::new("pdf-scope");
+    let mut s = launch_plan();
+    ok(&mut s, "sheet.add", json!({"title": "第二画布"}));
+
+    let path_1x = dir.path("one-1x.pdf");
+    let v1 = ok(&mut s, "export.pdf", json!({"path": path_1x}));
+    assert_eq!(v1["pages"], 1);
+    let (w1, h1) = first_media_box(&std::fs::read(&path_1x).unwrap());
+
+    let total_sheets = s.doc().sheets().len();
+    assert!(total_sheets >= 2);
+    let set_all = ok(&mut s, "export.pdf.scope", json!({"scope": "all"}));
+    assert_eq!(set_all["scope"], "all");
+    assert_eq!(set_all["scale"], 1);
+    let path_all = dir.path("all.pdf");
+    let v_all = ok(&mut s, "export.pdf", json!({"path": path_all}));
+    assert_eq!(v_all["pages"], total_sheets);
+    assert_pdf(&std::fs::read(&path_all).unwrap(), total_sheets);
+
+    let set_2x = ok(
+        &mut s,
+        "export.pdf.scope",
+        json!({"scope": "current", "scale": 2}),
+    );
+    assert_eq!(set_2x["scope"], "current");
+    assert_eq!(set_2x["scale"], 2);
+    let path_2x = dir.path("one-2x.pdf");
+    let v2 = ok(&mut s, "export.pdf", json!({"path": path_2x}));
+    assert_eq!(v2["pages"], 1);
+    let (w2, h2) = first_media_box(&std::fs::read(&path_2x).unwrap());
+    assert!(
+        w2 >= w1 * 2 - 2 && h2 >= h1 * 2 - 2,
+        "2 倍尺寸应约为原尺寸两倍"
+    );
+
+    // 非法参数拒绝且不改变状态
+    assert!(run(&mut s, "export.pdf.scope", json!({})).is_err());
+    assert!(run(&mut s, "export.pdf.scope", json!({"scope": "branch"})).is_err());
+    assert!(run(&mut s, "export.pdf.scope", json!({"scale": 0})).is_err());
+    assert!(run(&mut s, "export.pdf.scope", json!({"scale": 3})).is_err());
+}

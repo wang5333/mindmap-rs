@@ -19,6 +19,40 @@ pub(super) fn background(session: &mut Session, args: &Args) -> Result<Value, Co
     Ok(json!({ "enabled": enabled }))
 }
 
+pub(super) fn scope(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let scope_arg = text(args, "scope");
+    let scale_arg = index(args, "scale");
+    if scope_arg.is_none() && scale_arg.is_none() {
+        return Err(CommandError::BadArgs("scope 和 scale 至少提供一个".into()));
+    }
+    let next_scope = match scope_arg {
+        None => session.view.pdf.scope,
+        Some("current") => "current",
+        Some("all") => "all",
+        Some(other) => {
+            return Err(CommandError::BadArgs(format!(
+                "scope 仅支持 current 或 all，收到 {other}"
+            )));
+        }
+    };
+    let next_scale = match scale_arg {
+        None => session.view.pdf.scale,
+        Some(1) => 1,
+        Some(2) => 2,
+        Some(other) => {
+            return Err(CommandError::BadArgs(format!(
+                "scale 仅支持 1 或 2，收到 {other}"
+            )));
+        }
+    };
+    session.view.pdf.scope = next_scope;
+    session.view.pdf.scale = next_scale;
+    Ok(json!({
+        "scope": next_scope,
+        "scale": next_scale,
+    }))
+}
+
 fn export_pdf_with(
     session: &mut Session,
     args: &Args,
