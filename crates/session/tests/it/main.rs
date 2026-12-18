@@ -2811,3 +2811,24 @@ fn test_pref_guideline() {
     assert!(!s2.always_guideline());
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
 }
+
+#[test]
+fn select_images() {
+    let mut s = Session::open(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-zen-attachment-callout.xmind"),
+    )
+    .unwrap();
+    let v = ok(&mut s, "select.images", json!({"sheet": 0}));
+    let topics = v["topics"].as_array().unwrap();
+    assert_eq!(topics.len(), 3);
+    assert!(
+        topics
+            .iter()
+            .any(|t| t == "a5ffd21b-2fda-4dd4-8a64-6490a9aaa46d")
+    );
+    let v1 = ok(&mut s, "select.images", json!({"sheet": 1}));
+    assert!(v1["topics"].as_array().unwrap().is_empty());
+    assert!(run(&mut s, "select.images", json!({"sheet": 99})).is_err());
+    assert!(!s.is_dirty());
+}

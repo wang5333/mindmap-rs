@@ -4379,3 +4379,13 @@ fn preview_image_no_selection() {
     app.perform(Action::PreviewImage);
     assert!(app.preview_size().is_none());
 }
+
+#[test]
+fn desktop_select_images() {
+    let mut app = App::new(attachment_sample(), Box::new(FakeDialogs::default()));
+    app.perform(Action::SelectImages);
+    assert_eq!(app.selection_count(), 3);
+    app.perform(Action::SwitchSheet(1));
+    app.perform(Action::SelectImages);
+    assert_eq!(app.selection_count(), 0);
+}

@@ -130,6 +130,7 @@ pub enum Action {
     SelectLevel,
     SelectFloating,
     SelectSummaries,
+    SelectImages,
     SelectCallouts,
     FitScreen,
     ToggleOutline,
@@ -767,6 +768,7 @@ impl App {
                 "select.all"
                     | "select.floating"
                     | "select.summaries"
+                    | "select.images"
                     | "select.callouts"
                     | "select.boxSelect"
             ) {
@@ -1369,6 +1371,9 @@ impl App {
             }
             Action::SelectSummaries => {
                 self.run("select.summaries", json!({}));
+            }
+            Action::SelectImages => {
+                self.run("select.images", json!({}));
             }
             Action::SelectCallouts => {
                 self.run("select.callouts", json!({}));

@@ -197,3 +197,13 @@ fn preview_external_link_only() {
     assert!(!s.is_dirty());
     assert!(!s.can_undo());
 }
+
+#[test]
+fn image_selection_skips_formula_and_does_not_fetch_links() {
+    let mut s=Session::from_bytes(resource_package(&json!([{"id":"s","rootTopic":{"id":"r","image":{"src":"xap:resources/data.bin","isMathJaxImage":true},"children":{"attached":[{"id":"a","image":{"src":"https://example.org/a.png"}},{"id":"b","image":{"src":" "}}]}}}]).to_string())).unwrap();
+    assert_eq!(
+        ok(&mut s, "select.images", json!({}))["topics"],
+        json!(["a"])
+    );
+    assert!(!s.can_undo());
+}

@@ -312,6 +312,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: selection::callouts,
     },
     CommandSpec {
+        id: "select.images",
+        title: "选中画布中带图片的主题，含贴纸和外链，不含公式渲染图，不读取图片",
+        effect: Effect::Query,
+        params: &[opt(
+            "sheet",
+            ParamKind::Sheet,
+            "画布 ID 或序号，窗口默认当前画布，无窗口默认第一张",
+        )],
+        run: selection::images,
+    },
+    CommandSpec {
         id: "select.sameLevel",
         title: "选择同级主题，按文档顺序返回 topics",
         effect: Effect::Query,

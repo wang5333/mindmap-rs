@@ -349,3 +349,24 @@ pub(super) fn box_select_in(
         .map(|node| node.topic);
     Ok(result(s, page, selected))
 }
+
+pub(super) fn images(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let page = sheet(s, args)?;
+    let keys = s.doc().walk(s.doc().sheets()[page].root).filter(|k| {
+        s.doc().topic(*k).is_some_and(|t| {
+            t.extra
+                .get("image")
+                .and_then(|v| v.get("src"))
+                .and_then(|v| v.as_str())
+                .is_some_and(|src| {
+                    !src.trim().is_empty()
+                        && t.extra
+                            .get("image")
+                            .and_then(|v| v.get("isMathJaxImage"))
+                            .and_then(|v| v.as_bool())
+                            != Some(true)
+                })
+        })
+    });
+    Ok(result(s, page, keys))
+}

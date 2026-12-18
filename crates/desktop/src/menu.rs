@@ -171,6 +171,7 @@ impl Action {
             Action::SelectLevel => "select.sameLevel",
             Action::SelectFloating => "select.floating",
             Action::SelectSummaries => "select.summaries",
+            Action::SelectImages => "select.images",
             Action::SelectCallouts => "select.callouts",
             Action::Find => "edit.findReplace",
             Action::Quit => "app.quit",
@@ -670,6 +671,7 @@ impl App {
                     entry("选择同级主题", Action::SelectLevel, None, selected, false),
                     entry("选择自由主题", Action::SelectFloating, None, true, true),
                     entry("选择概要", Action::SelectSummaries, None, true, true),
+                    entry("选择所有图片", Action::SelectImages, None, true, true),
                     entry("选择标注", Action::SelectCallouts, None, true, true),
                     entry(
                         "工具栏仅显示图标",
