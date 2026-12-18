@@ -13,6 +13,7 @@ mod elements;
 pub use elements::marker_groups;
 mod fields;
 mod find_replace;
+mod gantt;
 mod link_image;
 mod map_format;
 mod office;
@@ -4232,6 +4233,127 @@ static REGISTRY: &[CommandSpec] = &[
             opt("url", ParamKind::Text, "action=edit 时的新链接地址"),
         ],
         run: rich_elements::link_open,
+    },
+    CommandSpec {
+        id: "gantt.open",
+        title: "打开或关闭甘特图视图，返回当前画布的任务行与可见列",
+        effect: Effect::View,
+        params: &[SHEET, ENABLED],
+        run: gantt::open,
+    },
+    CommandSpec {
+        id: "gantt.columns",
+        title: "查询或设置甘特图可见列顺序",
+        effect: Effect::View,
+        params: &[opt(
+            "columns",
+            ParamKind::Json,
+            "可见列名数组（title/start/due/duration/progress/priority/assignees/status/dependencies）",
+        )],
+        run: gantt::columns,
+    },
+    CommandSpec {
+        id: "gantt.navigate",
+        title: "在甘特图单元格网格中移动焦点或全选任务行",
+        effect: Effect::Query,
+        params: &[
+            SHEET,
+            opt("row", ParamKind::Index, "当前行号（从 0 开始）"),
+            opt("column", ParamKind::Text, "当前列名"),
+            opt("direction", ParamKind::Text, "移动方向：up/down/left/right"),
+            opt("selectAll", ParamKind::Bool, "true 全选当前画布所有任务行"),
+        ],
+        run: gantt::navigate,
+    },
+    CommandSpec {
+        id: "gantt.edit",
+        title: "在甘特图中编辑任务（标题、起止日期、时长、进度、优先级、状态）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("title", ParamKind::Text, "新任务标题"),
+            opt("start", ParamKind::Index, "开始时间戳（毫秒）"),
+            opt("due", ParamKind::Index, "截止时间戳（毫秒）"),
+            opt("duration", ParamKind::Index, "时长（毫秒）"),
+            opt("progress", ParamKind::Number, "进度百分比 0–100"),
+            opt("priority", ParamKind::Index, "优先级 0–9"),
+            opt("status", ParamKind::Text, "todo/done/cancelled"),
+        ],
+        run: gantt::edit,
+    },
+    CommandSpec {
+        id: "gantt.quickEditDuration",
+        title: "在甘特图中快速调整任务时长（支持绝对值或增减量，同步更新截止时间）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("duration", ParamKind::Index, "绝对时长（毫秒）"),
+            opt("delta", ParamKind::Number, "时长增减量（毫秒，可为负）"),
+        ],
+        run: gantt::quick_edit_duration,
+    },
+    CommandSpec {
+        id: "gantt.quickEditStart",
+        title: "在甘特图中快速调整任务开始时间（支持绝对值或平移量，同步平移截止时间）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("start", ParamKind::Index, "绝对开始时间戳（毫秒）"),
+            opt("delta", ParamKind::Number, "平移量（毫秒，可为负）"),
+        ],
+        run: gantt::quick_edit_start,
+    },
+    CommandSpec {
+        id: "gantt.editByPanel",
+        title: "通过右侧甘特图任务面板一次性编辑完整任务字段（含负责人与依赖）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("title", ParamKind::Text, "新任务标题"),
+            opt("start", ParamKind::Index, "开始时间戳（毫秒）"),
+            opt("due", ParamKind::Index, "截止时间戳（毫秒）"),
+            opt("duration", ParamKind::Index, "时长（毫秒）"),
+            opt("progress", ParamKind::Number, "进度百分比 0–100"),
+            opt("priority", ParamKind::Index, "优先级 0–9"),
+            opt("status", ParamKind::Text, "todo/done/cancelled"),
+            opt("assignees", ParamKind::Json, "负责人字符串数组"),
+            opt(
+                "dependencies",
+                ParamKind::Json,
+                "依赖对象数组 [{id, type?}]",
+            ),
+        ],
+        run: gantt::edit_by_panel,
+    },
+    CommandSpec {
+        id: "gantt.linkTasks",
+        title: "在甘特图中串联或解除两个任务的依赖关系（FS/SS/FF/SF）",
+        effect: Effect::Edit,
+        params: &[
+            req("from", ParamKind::Topic, "前置任务主题 ID"),
+            req("to", ParamKind::Topic, "后置任务主题 ID"),
+            opt("type", ParamKind::Text, "依赖类型：FS（默认）/SS/FF/SF"),
+            opt("unlink", ParamKind::Bool, "true 解除串联"),
+        ],
+        run: gantt::link_tasks,
+    },
+    CommandSpec {
+        id: "gantt.summaryTask",
+        title: "根据后代子任务汇总计算周期与进度（拒绝已有依赖的任务）",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: gantt::summary_task,
+    },
+    CommandSpec {
+        id: "gantt.exportPdf",
+        title: "将当前画布的甘特图任务排期导出为 PDF 文件",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .pdf 文件路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: gantt::export_pdf,
     },
     CommandSpec {
         id: "style.rel.shape",

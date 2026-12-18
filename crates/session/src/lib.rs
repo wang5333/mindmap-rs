@@ -52,6 +52,8 @@ pub struct ViewState {
     pub overview: bool,
     pub smart_guideline: bool,
     pub sheet_bar: bool,
+    pub gantt_open: bool,
+    pub gantt_columns: Vec<&'static str>,
 }
 impl ViewState {
     pub fn focus_seconds(&self) -> u64 {
@@ -84,6 +86,8 @@ impl Default for ViewState {
             overview: false,
             smart_guideline: true,
             sheet_bar: true,
+            gantt_open: false,
+            gantt_columns: vec!["title", "start", "due", "duration", "progress", "assignees"],
         }
     }
 }

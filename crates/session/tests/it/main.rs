@@ -11,6 +11,7 @@ mod clipboard;
 mod element_style;
 mod elements;
 mod find_replace;
+mod gantt;
 mod link_image;
 mod map_format;
 mod relationship;
