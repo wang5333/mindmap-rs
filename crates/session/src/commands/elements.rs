@@ -411,14 +411,14 @@ fn write_note(session: &mut Session, key: TopicKey, args: &Args) -> Result<(), C
 }
 
 /// 插入笔记（纯文本）。
-pub(super) fn insert_note(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+pub fn insert_note(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     write_note(session, key, args)?;
     Ok(Value::Null)
 }
 
 /// 编辑笔记、删除笔记、设置这条笔记在画布上的显示方式。
-pub(super) fn edit_note(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+pub fn edit_note(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;
     let owner = Owner::Topic(key);
     let remove = flag(args, "remove") == Some(true);

@@ -275,6 +275,12 @@ pub struct Placed {
     /// 标记，按文件里的顺序。排在前面的画在上层。
     pub markers: Vec<PlacedMarker>,
     pub image: Option<PlacedImage>,
+    /// 「块」模式显示的笔记卡片（主题盒子下方），没有或不显示时为 `None`。
+    pub note: Option<PlacedNote>,
+    /// 主题内显示的任务信息行，未开启或无任务时为 `None`。
+    pub task: Option<PlacedTask>,
+    /// 本主题被 task.highlight 命令列入突出集合（渲染端画高亮底色）。
+    pub highlighted: bool,
 }
 
 /// 主题上的一个标记。位置相对主题盒子的左上角。
@@ -300,6 +306,36 @@ impl PlacedImage {
     pub fn entry(&self) -> Option<&str> {
         self.src.strip_prefix("xap:")
     }
+}
+
+/// 主题笔记的「块」显示。笔记是一张贴在主题盒子下方的小卡片，
+/// 坐标相对主题盒子左上角；它不参与盒子自身尺寸的推导。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedNote {
+    /// 卡片矩形（相对主题盒子左上角，y 从盒子底边下方开始）。
+    pub rect: Rect,
+    /// 折行后的文本行（已经按卡片宽度截断/折行）。
+    pub lines: Vec<String>,
+    /// 一行的高度。
+    pub line_height: f32,
+    /// 文本起笔位置（相对主题盒子左上角）。
+    pub text_x: f32,
+    pub text_y: f32,
+}
+
+/// 主题内显示的任务信息行（`task.displayInTopic`）。坐标相对主题盒子左上角，
+/// 这一行计入盒子高度。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedTask {
+    /// 整行文本，例如 `12-01 → 12-05 · 40% · 负责人A`。
+    pub text: String,
+    /// 行文本位置（相对主题盒子左上角）。
+    pub rect: Rect,
+    /// 任务状态：todo / done / cancelled（按文件原样记录，未核实值见 session 层说明）。
+    pub status: Option<String>,
+    /// 归一化进度 0.0–1.0。
+    pub progress: Option<f32>,
+    pub priority: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

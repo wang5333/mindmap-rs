@@ -216,6 +216,64 @@ fn tag(color: Color) -> Vec<Prim> {
 
 /// 按标记 ID 给出画法。不认识的 ID 画一个空心圆圈，并标明是占位。
 pub fn marker_art(id: &str) -> MarkerArt {
+    // 本软件自创的内部标记：笔记图标与已取消任务（不属于原版标记体系）。
+    if id == "mm-note" {
+        let ink = Color::rgb(0x5b, 0x8d, 0xd9);
+        return MarkerArt {
+            prims: vec![
+                Prim::Polygon {
+                    points: vec![(0.22, 0.16), (0.78, 0.16), (0.78, 0.84), (0.22, 0.84)],
+                    fill: Color::rgb(0xff, 0xf6, 0xd6),
+                },
+                Prim::Line {
+                    from: (0.22, 0.16),
+                    to: (0.78, 0.16),
+                    color: ink,
+                    width: 0.06,
+                },
+                Prim::Line {
+                    from: (0.3, 0.38),
+                    to: (0.7, 0.38),
+                    color: ink,
+                    width: 0.06,
+                },
+                Prim::Line {
+                    from: (0.3, 0.56),
+                    to: (0.7, 0.56),
+                    color: ink,
+                    width: 0.06,
+                },
+                Prim::Line {
+                    from: (0.3, 0.74),
+                    to: (0.58, 0.74),
+                    color: ink,
+                    width: 0.06,
+                },
+            ],
+            placeholder: false,
+        };
+    }
+    if id == "mm-task-cancelled" {
+        let gray = Color::rgb(0x8a, 0x8f, 0x98);
+        return MarkerArt {
+            prims: vec![
+                disc(gray),
+                Prim::Line {
+                    from: (0.34, 0.34),
+                    to: (0.66, 0.66),
+                    color: WHITE,
+                    width: 0.09,
+                },
+                Prim::Line {
+                    from: (0.66, 0.34),
+                    to: (0.34, 0.66),
+                    color: WHITE,
+                    width: 0.09,
+                },
+            ],
+            placeholder: false,
+        };
+    }
     let known = match id.split_once('-') {
         Some(("priority", level)) => level.parse::<u8>().ok().map(priority),
         Some(("task", step)) => match step {

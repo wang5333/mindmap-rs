@@ -12,6 +12,10 @@ pub(crate) mod clipboard;
 mod element_style;
 mod elements;
 pub use elements::marker_groups;
+// insert.note/note.edit/note.displayAll 已由 notes_ext 模块的富文本与批量实现接管注册；
+// elements/sheet_fields 中的原实现保留导出作为迁移期的兼容引用，避免误删。
+pub use elements::{edit_note as legacy_edit_note, insert_note as legacy_insert_note};
+pub use sheet_fields::notes_display_all as legacy_notes_display_all;
 mod export_edit_ext;
 mod fields;
 pub(crate) mod file_ops;
@@ -41,6 +45,7 @@ mod ai_ops_ext;
 mod cloud_ai_ext;
 mod cloud_ext;
 mod media_elements;
+mod notes_ext;
 mod prefs_ext;
 mod print_ext;
 mod share_ext;
@@ -2649,10 +2654,19 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::Edit,
         params: &[
             TOPIC,
-            req("text", ParamKind::Text, "笔记内容（纯文本，可含换行）"),
+            opt(
+                "text",
+                ParamKind::Text,
+                "笔记内容（纯文本，可含换行）；与 html 二选一",
+            ),
+            opt(
+                "html",
+                ParamKind::Text,
+                "富文本笔记 HTML；白名单净化后写入 realHTML 并同步抽取纯文本",
+            ),
             DISCARD_FORMAT,
         ],
-        run: elements::insert_note,
+        run: notes_ext::insert_note,
     },
     CommandSpec {
         id: "note.edit",
@@ -2661,6 +2675,11 @@ static REGISTRY: &[CommandSpec] = &[
         params: &[
             TOPIC,
             opt("text", ParamKind::Text, "新的笔记内容（纯文本）"),
+            opt(
+                "html",
+                ParamKind::Text,
+                "新的富文本笔记 HTML；白名单净化后写入 realHTML 并同步抽取纯文本",
+            ),
             opt("remove", ParamKind::Bool, "删除笔记"),
             opt(
                 "display",
@@ -2669,7 +2688,7 @@ static REGISTRY: &[CommandSpec] = &[
             ),
             DISCARD_FORMAT,
         ],
-        run: elements::edit_note,
+        run: notes_ext::edit_note,
     },
     CommandSpec {
         id: "edit.removeNote",
@@ -6135,7 +6154,7 @@ static REGISTRY: &[CommandSpec] = &[
         title: "显示画布上所有笔记",
         effect: Effect::Edit,
         params: &[SHEET, ENABLED],
-        run: sheet_fields::notes_display_all,
+        run: notes_ext::notes_display_all,
     },
     CommandSpec {
         id: "doc.stats",
