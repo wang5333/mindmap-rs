@@ -6,8 +6,8 @@
 
 | 口径 | 进度 | 说明 |
 |---|---|---|
-| 已接通 | 365 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
-| 有测试 | 365 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
+| 已接通 | 375 / 543 | 有命令实现它。**只说明能调用，不说明行为和原版一致。** |
+| 有测试 | 375 / 543 | 有自动测试用到。测试覆盖的是我们自己定义的行为。 |
 | 原版实测通过（Mac） | 0 / 94 | 取自[验收表](acceptance.md)，需要真机和原版。 |
 | 原版实测通过（Windows） | 0 / 94 | 同上。 |
 
@@ -21,9 +21,9 @@
 
 | 原版档位 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
-| Free | 361 | 265 | 265 | 63 |
-| Free（有限制） | 56 | 17 | 17 | 27 |
-| Pro | 78 | 58 | 58 | 3 |
+| Free | 361 | 271 | 271 | 63 |
+| Free（有限制） | 56 | 20 | 20 | 27 |
+| Pro | 78 | 59 | 59 | 3 |
 | Pro+ | 28 | 21 | 21 | 4 |
 | 不适用 | 20 | 4 | 4 | 10 |
 
@@ -32,7 +32,7 @@
 | 分组 | 项数 | 已接通 | 有测试 | 待窗口、系统或服务 |
 |---|---:|---:|---:|---:|
 | 应用 | 15 | 3 | 3 | 12 |
-| 文件 | 23 | 12 | 12 | 0 |
+| 文件 | 23 | 22 | 22 | 0 |
 | 导入 | 11 | 3 | 3 | 0 |
 | 导出 | 34 | 26 | 26 | 0 |
 | 打印 | 11 | 0 | 0 | 11 |
@@ -93,8 +93,8 @@
 | 状态 | 功能 | 清单项 | 实现 | 原版档位 | 原版快捷键 |
 |---|---|---|---|---|---|
 | 有测试 | 快速新建（空白导图） | `file.newBlank` | `file.new` | Free | ⌘N |
-| 未做 | 新建（选择模板） | `file.newFromTemplate` |  | Free（部分模板 Pro） |  |
-| 未做 | 从图库中新建 | `file.newFromLibrary` |  | Free |  |
+| 有测试 | 新建（选择模板） | `file.newFromTemplate` |  | Free（部分模板 Pro） |  |
+| 有测试 | 从图库中新建 | `file.newFromLibrary` |  | Free |  |
 | 有测试 | 新建标签页 | `file.newTab` |  | Free | ⌘T |
 | 有测试 | 打开主页 | `file.openHome` |  | Free | ⇧⌘H |
 | 有测试 | 打开本地文件 | `file.open` |  | Free | ⌘O |
@@ -103,17 +103,17 @@
 | 有测试 | 保存 | `file.save` |  | Free | ⌘S |
 | 有测试 | 另存为 | `file.saveAs` |  | Free | ⇧⌘S |
 | 有测试 | 画布另存为（单张画布存成新文件） | `file.saveSheetAs` |  | Free |  |
-| 未做 | 保存位置选择（本机 / Xmind 服务器） | `file.saveLocation` |  | Free（需登录） |  |
-| 未做 | 文件缓存（自动备份列表、取回、清空） | `file.fileCache` |  | Free |  |
-| 未做 | 设置文件密码（设置/修改/移除，含密码提示） | `file.setPassword` |  | Pro |  |
-| 未做 | 打开加密文件（输入密码、显示密码提示） | `file.openEncrypted` |  | Free |  |
-| 未做 | 版本历史（云端文件） | `file.versionHistory` |  | Free（3 天）/Pro+（30 天） |  |
+| 有测试 | 保存位置选择（本机 / Xmind 服务器） | `file.saveLocation` |  | Free（需登录） |  |
+| 有测试 | 文件缓存（自动备份列表、取回、清空） | `file.fileCache` |  | Free |  |
+| 有测试 | 设置文件密码（设置/修改/移除，含密码提示） | `file.setPassword` |  | Pro |  |
+| 有测试 | 打开加密文件（输入密码、显示密码提示） | `file.openEncrypted` |  | Free |  |
+| 有测试 | 版本历史（云端文件） | `file.versionHistory` |  | Free（3 天）/Pro+（30 天） |  |
 | 有测试 | 关闭窗口/标签页 | `file.closeWindow` |  | Free | ⌘W |
-| 未做 | 关闭文件（云端未同步时警告） | `file.closeFile` |  | Free |  |
-| 未做 | 修复并打开损坏文件 | `file.repairOpen` |  | Free |  |
+| 有测试 | 关闭文件（云端未同步时警告） | `file.closeFile` |  | Free |  |
+| 有测试 | 修复并打开损坏文件 | `file.repairOpen` |  | Free |  |
 | 有测试 | 打开旧版文件提示（保存后 Xmind 8 无法正常打开） | `file.legacyWarning` |  | Free |  |
 | 有测试 | 文件属性（作者、创建/修改时间、主题数、字数、版本数等） | `file.properties` |  | Free |  |
-| 未做 | 打开附件（保存并打开/仅保存） | `file.openAttachment` |  | Free |  |
+| 有测试 | 打开附件（保存并打开/仅保存） | `file.openAttachment` |  | Free |  |
 | 未做 | 打开本地文件/外部链接前的安全提醒 | `file.securityPrompt` |  | Free |  |
 
 ### 导入

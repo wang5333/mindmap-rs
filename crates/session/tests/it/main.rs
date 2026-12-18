@@ -10,6 +10,7 @@ mod boundary;
 mod clipboard;
 mod element_style;
 mod elements;
+mod file_ops;
 mod find_replace;
 mod gantt;
 mod link_image;

@@ -68,6 +68,10 @@ impl Session {
             .unwrap_or(true)
     }
 
+    pub(crate) fn preference(&self, key: &str) -> Option<&Value> {
+        self.prefs.data.get(key)
+    }
+
     /// 设置单个偏好键值。
     /// 绑定路径时先重新读取文件合并其它键再插入新键，
     /// 序列化后检查长度限制，创建父目录并原子写入，

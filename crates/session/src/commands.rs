@@ -12,6 +12,7 @@ mod element_style;
 mod elements;
 pub use elements::marker_groups;
 mod fields;
+pub(crate) mod file_ops;
 mod find_replace;
 mod gantt;
 mod link_image;
@@ -4354,6 +4355,134 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: gantt::export_pdf,
+    },
+    CommandSpec {
+        id: "file.newFromTemplate",
+        title: "从内置模板新建导图，或传 list=true 列出可用模板",
+        effect: Effect::File,
+        params: &[
+            opt(
+                "template",
+                ParamKind::Text,
+                "模板 ID，如 blank/project-plan/swot/okr 等",
+            ),
+            opt("title", ParamKind::Text, "可选自定义根主题与画布标题"),
+            opt("list", ParamKind::Bool, "true 仅列出内置模板不替换当前文档"),
+            DISCARD,
+        ],
+        run: file_ops::new_from_template,
+    },
+    CommandSpec {
+        id: "file.newFromLibrary",
+        title: "从内置图库新建导图，或传 list=true 列出图库条目",
+        effect: Effect::File,
+        params: &[
+            opt(
+                "item",
+                ParamKind::Text,
+                "图库条目 ID，如 decision-tree/study-roadmap 等",
+            ),
+            opt("title", ParamKind::Text, "可选自定义标题"),
+            opt("list", ParamKind::Bool, "true 仅列出图库条目不替换当前文档"),
+            DISCARD,
+        ],
+        run: file_ops::new_from_library,
+    },
+    CommandSpec {
+        id: "file.saveLocation",
+        title: "查询或设置默认保存位置（local 本机 / cloud 云端）及本机默认目录",
+        effect: Effect::View,
+        params: &[
+            opt("location", ParamKind::Text, "local 或 cloud"),
+            opt("directory", ParamKind::Path, "本机默认保存目录，空串清除"),
+        ],
+        run: file_ops::save_location,
+    },
+    CommandSpec {
+        id: "file.fileCache",
+        title: "管理本地文件缓存快照（list 列表 / snapshot 备份 / restore 取回 / clear 清空）",
+        effect: Effect::File,
+        params: &[
+            opt(
+                "action",
+                ParamKind::Text,
+                "list（默认）/snapshot/restore/clear",
+            ),
+            opt("id", ParamKind::Text, "action=restore 时要取回的缓存 ID"),
+            opt("title", ParamKind::Text, "action=snapshot 时的备份标题"),
+            DISCARD,
+        ],
+        run: file_ops::file_cache,
+    },
+    CommandSpec {
+        id: "file.setPassword",
+        title: "设置、修改或移除文件密码与密码提示（可撤销，只读文件拒绝）",
+        effect: Effect::Edit,
+        params: &[
+            opt("password", ParamKind::Text, "新密码（设置或修改时必填）"),
+            opt(
+                "currentPassword",
+                ParamKind::Text,
+                "已有密码时须提供当前密码校验",
+            ),
+            opt("hint", ParamKind::Text, "可选密码提示"),
+            opt("remove", ParamKind::Bool, "true 移除密码保护"),
+        ],
+        run: file_ops::set_password,
+    },
+    CommandSpec {
+        id: "file.openEncrypted",
+        title: "打开加密或密码保护的导图文件，支持查询密码提示（hintOnly）与密码验证",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "文件路径"),
+            opt("password", ParamKind::Text, "打开密码"),
+            opt(
+                "hintOnly",
+                ParamKind::Bool,
+                "true 仅查看加密状态与密码提示不替换当前文档",
+            ),
+            DISCARD,
+        ],
+        run: file_ops::open_encrypted,
+    },
+    CommandSpec {
+        id: "file.versionHistory",
+        title: "查看、创建或恢复文档版本历史快照（list/create/restore）",
+        effect: Effect::File,
+        params: &[
+            opt("action", ParamKind::Text, "list（默认）/create/restore"),
+            opt("label", ParamKind::Text, "action=create 时的版本备注"),
+            opt("version", ParamKind::Text, "action=restore 时的版本 ID"),
+            DISCARD,
+        ],
+        run: file_ops::version_history,
+    },
+    CommandSpec {
+        id: "file.closeFile",
+        title: "关闭当前文件，存在未保存或未同步修改时返回警告确认",
+        effect: Effect::File,
+        params: &[DISCARD],
+        run: file_ops::close_file,
+    },
+    CommandSpec {
+        id: "file.repairOpen",
+        title: "尝试修复并打开损坏的导图文件，重建可恢复的主题结构",
+        effect: Effect::File,
+        params: &[req("path", ParamKind::Path, "待修复的文件路径"), DISCARD],
+        run: file_ops::repair_open,
+    },
+    CommandSpec {
+        id: "file.openAttachment",
+        title: "将主题包内附件保存到本地并可选请求打开（saveOnly / saveAndOpen）",
+        effect: Effect::File,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "附件保存目标路径"),
+            opt("mode", ParamKind::Text, "saveAndOpen（默认）或 saveOnly"),
+            OVERWRITE,
+        ],
+        run: file_ops::open_attachment,
     },
     CommandSpec {
         id: "style.rel.shape",

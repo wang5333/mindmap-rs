@@ -131,6 +131,8 @@ pub struct Session {
     saved_state: u64,
     ids: IdSource,
     txn: Option<Txn>,
+    pub(crate) file_cache: Vec<commands::file_ops::CacheEntry>,
+    pub(crate) version_history: Vec<commands::file_ops::VersionEntry>,
 }
 
 impl Session {
@@ -173,6 +175,8 @@ impl Session {
             topic_clipboard: None,
             marker_clipboard: None,
             style_clipboard: None,
+            file_cache: Vec::new(),
+            version_history: Vec::new(),
         }
     }
 
@@ -221,6 +225,8 @@ impl Session {
             topic_clipboard: None,
             marker_clipboard: None,
             style_clipboard: None,
+            file_cache: Vec::new(),
+            version_history: Vec::new(),
         })
     }
 
@@ -561,6 +567,7 @@ impl Session {
         next.marker_clipboard = self.marker_clipboard.take();
         next.style_clipboard = self.style_clipboard.take();
         next.toolbar_text = self.toolbar_text;
+        next.file_cache = std::mem::take(&mut self.file_cache);
         next
     }
 
