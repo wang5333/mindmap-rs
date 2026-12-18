@@ -42,6 +42,7 @@ mod theme_ext;
 mod tools_ext;
 mod topic_edit;
 mod transfer;
+mod view_select_ext;
 mod zone;
 
 use crate::{CommandError, Session, store};
@@ -5249,6 +5250,96 @@ static REGISTRY: &[CommandSpec] = &[
             SHEET,
         ],
         run: structure_ext::structure_timeline,
+    },
+    CommandSpec {
+        id: "structure.fishbone",
+        title: "将主题结构切换为鱼骨图（leftHeaded/rightHeaded，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            opt("topic", ParamKind::Topic, "目标主题 ID，默认中心主题"),
+            opt(
+                "variant",
+                ParamKind::Text,
+                "leftHeaded（默认）或 rightHeaded",
+            ),
+            SHEET,
+        ],
+        run: view_select_ext::structure_fishbone,
+    },
+    CommandSpec {
+        id: "select.boundaries",
+        title: "选择画布内全部外框，返回外框 ID、父主题与范围",
+        effect: Effect::Query,
+        params: &[SHEET],
+        run: view_select_ext::select_boundaries,
+    },
+    CommandSpec {
+        id: "select.equations",
+        title: "选择画布内全部含数学方程的主题",
+        effect: Effect::Query,
+        params: &[SHEET],
+        run: view_select_ext::select_equations,
+    },
+    CommandSpec {
+        id: "view.filter",
+        title: "按标签、标记或任务状态过滤高亮画布主题，clear=true 清除过滤",
+        effect: Effect::View,
+        params: &[
+            SHEET,
+            opt("label", ParamKind::Text, "标签文字精确匹配"),
+            opt("marker", ParamKind::Text, "标记 ID 精确匹配"),
+            opt("taskStatus", ParamKind::Text, "todo/done/cancelled/any"),
+            opt("clear", ParamKind::Bool, "true 清除当前过滤"),
+        ],
+        run: view_select_ext::view_filter,
+    },
+    CommandSpec {
+        id: "view.formatPanel.pitch",
+        title: "显示或隐藏右侧演说格式面板",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: view_select_ext::format_panel_pitch,
+    },
+    CommandSpec {
+        id: "view.formatPanel.skeleton",
+        title: "显示或隐藏右侧骨架格式面板",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: view_select_ext::format_panel_skeleton,
+    },
+    CommandSpec {
+        id: "view.stickerPanel",
+        title: "显示或隐藏右侧贴纸面板",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: view_select_ext::sticker_panel,
+    },
+    CommandSpec {
+        id: "view.illustrationPanel",
+        title: "显示或隐藏右侧插画面板",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: view_select_ext::illustration_panel,
+    },
+    CommandSpec {
+        id: "home.templates",
+        title: "浏览或按分类/关键词筛选主页模板库",
+        effect: Effect::View,
+        params: &[
+            opt("category", ParamKind::Text, "按模板分类过滤"),
+            opt("query", ParamKind::Text, "按关键词模糊搜索"),
+        ],
+        run: view_select_ext::home_templates,
+    },
+    CommandSpec {
+        id: "home.library",
+        title: "浏览或按分类/关键词筛选主页图库",
+        effect: Effect::View,
+        params: &[
+            opt("category", ParamKind::Text, "按图库分类过滤"),
+            opt("query", ParamKind::Text, "按关键词模糊搜索"),
+        ],
+        run: view_select_ext::home_library,
     },
     CommandSpec {
         id: "style.rel.shape",
