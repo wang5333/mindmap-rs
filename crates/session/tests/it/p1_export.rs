@@ -989,8 +989,16 @@ fn p1_callout_collision_avoidance() {
     let svg_path = dir.path("c.svg");
     let v = ok(&mut s, "file.export.svg", json!({ "path": svg_path }));
     let svg = std::fs::read_to_string(&svg_path).unwrap();
-    assert!(svg.contains("标注一"), "标注一缺失");
-    assert!(svg.contains("标注二"), "标注二缺失（防重叠后也应渲染）");
+    // 每个标注只能画一遍（布局层排布的 aux 节点若再被附加物层重复计算，
+    // 同一段文字会在 SVG 里出现两次且坐标不一致——集成回归的真实教训）。
+    for needle in ["标注一", "标注二"] {
+        assert!(svg.contains(needle), "{needle} 缺失");
+        assert_eq!(
+            svg.matches(needle).count(),
+            1,
+            "{needle} 必须只渲染一次（布局层与附加物层不得双画）"
+        );
+    }
     assert_eq!(v["skippedCallouts"], 0);
     // 两个标注的文本 y 坐标必须不同（被推开）。
     let mut ys: Vec<f32> = Vec::new();

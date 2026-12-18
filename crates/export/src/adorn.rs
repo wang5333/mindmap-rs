@@ -724,6 +724,11 @@ fn summaries_for(
             out.skipped_summaries += 1;
             continue;
         };
+        // 布局层已排布概要主题节点（含括号连线进 links）时由布局几何渲染，
+        // 附加物层不再重复计算，避免同一条概要在 SVG 里画两遍。
+        if at.contains_key(&summary_key) {
+            continue;
+        }
         // 朝向：第一个被概要的子主题相对父主题的方向。
         let facing = topic
             .children()
@@ -872,6 +877,7 @@ fn brace_rect_node(node: &Placed) -> Rect {
 
 fn callouts_for(cx: &AuxCtx, parent_key: TopicKey, parent_index: usize, out: &mut Adornments) {
     let (doc, layout, measurer, style_of) = (cx.doc, cx.layout, cx.measurer, cx.style_of);
+    let at = cx.at;
     let Some(parent_topic) = doc.topic(parent_key) else {
         return;
     };
@@ -901,6 +907,11 @@ fn callouts_for(cx: &AuxCtx, parent_key: TopicKey, parent_index: usize, out: &mu
             out.skipped_callouts += 1;
             continue;
         };
+        // 布局层已排布该标注节点（含引线进 links、多标注互撞推开）时由布局几何
+        // 渲染，附加物层跳过，避免同一条标注画两遍且坐标不一致。
+        if at.contains_key(&key) {
+            continue;
+        }
         let mut node = aux_placed(
             key,
             callout,
