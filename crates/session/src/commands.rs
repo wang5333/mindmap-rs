@@ -43,6 +43,7 @@ mod tools_ext;
 mod topic_edit;
 mod transfer;
 mod view_select_ext;
+mod window_pref_ext;
 mod zone;
 
 use crate::{CommandError, Session, store};
@@ -5340,6 +5341,99 @@ static REGISTRY: &[CommandSpec] = &[
             opt("query", ParamKind::Text, "按关键词模糊搜索"),
         ],
         run: view_select_ext::home_library,
+    },
+    CommandSpec {
+        id: "window.tile",
+        title: "设置系统窗口填充/居中/平铺布局模式",
+        effect: Effect::View,
+        params: &[opt(
+            "mode",
+            ParamKind::Text,
+            "fill（默认）/center/left/right/top/bottom/topLeft/topRight/bottomLeft/bottomRight/fullScreenLeft/fullScreenRight/reset",
+        )],
+        run: window_pref_ext::window_tile,
+    },
+    CommandSpec {
+        id: "window.mergeAll",
+        title: "合并所有窗口为标签页并显示标签页栏",
+        effect: Effect::View,
+        params: &[],
+        run: window_pref_ext::window_merge_all,
+    },
+    CommandSpec {
+        id: "window.switch",
+        title: "按序号或方向（next/prev）切换窗口/标签页",
+        effect: Effect::View,
+        params: &[
+            opt("index", ParamKind::Index, "目标窗口/标签序号"),
+            opt("direction", ParamKind::Text, "next（默认）或 prev"),
+        ],
+        run: window_pref_ext::window_switch,
+    },
+    CommandSpec {
+        id: "window.tabMenu",
+        title: "执行标签页菜单操作：close（关闭）、closeOthers（关闭其他）或 moveToNewWindow（移到新窗口）",
+        effect: Effect::View,
+        params: &[
+            req(
+                "action",
+                ParamKind::Text,
+                "close/closeOthers/moveToNewWindow",
+            ),
+            opt("index", ParamKind::Index, "可选目标标签页序号"),
+            DISCARD,
+        ],
+        run: window_pref_ext::window_tab_menu,
+    },
+    CommandSpec {
+        id: "app.openQuickEntry",
+        title: "打开或关闭全局快捷输入小窗状态，可选携带初始草稿",
+        effect: Effect::View,
+        params: &[ENABLED, opt("draft", ParamKind::Text, "初始草稿文本")],
+        run: window_pref_ext::app_open_quick_entry,
+    },
+    CommandSpec {
+        id: "pref.toolbarEffect",
+        title: "设置工具栏按钮效果（glass 玻璃 / blur 模糊）",
+        effect: Effect::View,
+        params: &[req("effect", ParamKind::Text, "glass 或 blur")],
+        run: window_pref_ext::pref_toolbar_effect,
+    },
+    CommandSpec {
+        id: "pref.language",
+        title: "设置应用界面语言（支持 15 种语言及 auto）",
+        effect: Effect::View,
+        params: &[req(
+            "language",
+            ParamKind::Text,
+            "auto/zh-CN/zh-TW/en/ja/ko/de/fr/es/pt/ru/it/nl/th/vi/id",
+        )],
+        run: window_pref_ext::pref_language,
+    },
+    CommandSpec {
+        id: "pref.weekStart",
+        title: "设置一周开始于（system/sunday..saturday）",
+        effect: Effect::View,
+        params: &[req(
+            "day",
+            ParamKind::Text,
+            "system/sunday/monday/tuesday/wednesday/thursday/friday/saturday",
+        )],
+        run: window_pref_ext::pref_week_start,
+    },
+    CommandSpec {
+        id: "pref.autoOpenAgent",
+        title: "设置打开文件时是否自动显示智能体面板",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: window_pref_ext::pref_auto_open_agent,
+    },
+    CommandSpec {
+        id: "pref.spellCheck",
+        title: "设置键入时是否检查拼写",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: window_pref_ext::pref_spell_check,
     },
     CommandSpec {
         id: "style.rel.shape",

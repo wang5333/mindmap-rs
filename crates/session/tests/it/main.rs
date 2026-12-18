@@ -31,6 +31,7 @@ mod tools_ext;
 mod topic_edit;
 mod transfer;
 mod view_select_ext;
+mod window_pref_ext;
 mod zone;
 
 fn run(session: &mut Session, id: &str, args: Value) -> Result<Value, CommandError> {
