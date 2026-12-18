@@ -1,4 +1,4 @@
-//! 将文档导出为 PNG 位图。
+//! 将文档导出为 PNG 或 JPEG 位图。
 
 use resvg::{tiny_skia, usvg};
 use std::sync::OnceLock;
@@ -8,12 +8,55 @@ use super::{Document, SheetLayout, svg_with_images};
 /// 系统字体缓存，全局只初始化一次。
 static FONT_DB: OnceLock<usvg::FontdbResolver> = OnceLock::new();
 
-/// 把文档渲染为 PNG 字节流，同时返回像素宽高。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RasterFormat {
+    Png,
+    Jpeg,
+}
+
+impl RasterFormat {
+    pub fn accepts(self, path: &std::path::Path) -> bool {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        match self {
+            RasterFormat::Png => ext == "png",
+            RasterFormat::Jpeg => ext == "jpeg" || ext == "jpg",
+        }
+    }
+
+    fn encode(self, pixmap: &tiny_skia::Pixmap) -> Result<Vec<u8>, String> {
+        match self {
+            RasterFormat::Png => pixmap.encode_png().map_err(|e| e.to_string()),
+            RasterFormat::Jpeg => {
+                let mut buf = Vec::new();
+                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 92);
+                let rgb: Vec<u8> = pixmap
+                    .data()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|px| [px[0], px[1], px[2]])
+                    .collect();
+                let w = pixmap.width();
+                let h = pixmap.height();
+                enc.encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
+                    .map_err(|e| e.to_string())?;
+                Ok(buf)
+            }
+        }
+    }
+}
+
+/// 把文档渲染为图片字节流，同时返回像素宽高。
 ///
 /// * `doc`    — 文档模型。
 /// * `layout` — 已计算好的画布布局。
 /// * `image`  — 按路径查找嵌入图片的回调。
-pub fn png(
+pub fn rasterize(
+    format: RasterFormat,
     doc: &Document,
     layout: &SheetLayout,
     image: &dyn Fn(&str) -> Option<Vec<u8>>,
@@ -85,15 +128,17 @@ pub fn png(
     let mut pixmap =
         tiny_skia::Pixmap::new(w, h).ok_or_else(|| format!("画布创建失败: {w}x{h}"))?;
 
+    // JPEG 不存透明度。先铺白色以免预乘像素的边缘变暗。
+    if format == RasterFormat::Jpeg {
+        pixmap.fill(tiny_skia::Color::WHITE);
+    }
     resvg::render(
         &tree,
         tiny_skia::Transform::identity(),
         &mut pixmap.as_mut(),
     );
 
-    let bytes = pixmap
-        .encode_png()
-        .map_err(|e| format!("PNG 编码失败 {e}"))?;
+    let bytes = format.encode(&pixmap)?;
 
     Ok((bytes, w, h, skipped))
 }

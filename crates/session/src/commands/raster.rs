@@ -1,18 +1,19 @@
 use super::*;
-/// 执行 `export.png` 命令：将当前画布导出为 PNG 文件。
+use mm_export::RasterFormat;
 pub(super) fn export_png(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    export(session, args, RasterFormat::Png)
+}
+pub(super) fn export_jpeg(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    export(session, args, RasterFormat::Jpeg)
+}
+fn export(session: &mut Session, args: &Args, format: RasterFormat) -> Result<Value, CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
     let path = Path::new(path_str);
 
-    // 后缀必须为 .png
-    if !path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-    {
-        return Err(CommandError::BadArgs("后缀必须为 .png".into()));
+    if !format.accepts(path) {
+        return Err(CommandError::BadArgs("图片扩展名与导出格式不符".into()));
     }
-
     // 若文件已存在且未指定 overwrite，则拒绝
     if path.try_exists()? && flag(args, "overwrite") != Some(true) {
         return Err(CommandError::BadArgs(
@@ -34,7 +35,8 @@ pub(super) fn export_png(session: &mut Session, args: &Args) -> Result<Value, Co
         |name: &str| -> Option<Vec<u8>> { session.package().entry_bytes(name).ok().flatten() };
 
     let (bytes, width, height, skipped) =
-        mm_export::png(session.doc(), &layout, &image).map_err(CommandError::BadArgs)?;
+        mm_export::rasterize(format, session.doc(), &layout, &image)
+            .map_err(CommandError::BadArgs)?;
 
     store::write_atomic(path, &bytes)?;
 

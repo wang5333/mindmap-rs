@@ -1390,6 +1390,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: raster::export_png,
     },
     CommandSpec {
+        id: "export.jpeg",
+        title: "导出当前画布为 JPEG",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .jpeg 图片路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: raster::export_jpeg,
+    },
+    CommandSpec {
         id: "file.export.svg",
         title: "导出 SVG",
         effect: Effect::File,

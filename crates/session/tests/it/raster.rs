@@ -97,3 +97,32 @@ fn test_same_file_export_protected() {
     let after = std::fs::read(&path).unwrap();
     assert_eq!(original, after);
 }
+
+#[test]
+fn jpeg_export_second_canvas() {
+    let dir = TempDir::new("jpeg_export_second_canvas");
+    let path = dir.path("a.JPG");
+    let mut s = launch_plan();
+    let v = ok(&mut s, "export.jpeg", json!({"path":path,"sheet":1}));
+    assert_eq!(v["topics"], 4);
+    let raw = std::fs::read(&path).unwrap();
+    assert_eq!(&raw[0..2], &[0xFF, 0xD8]);
+    let img = image::open(&path).unwrap().to_rgba8();
+    assert_eq!(v["width"], img.width());
+    assert_eq!(v["height"], img.height());
+    let unique: std::collections::HashSet<_> = img.pixels().collect();
+    assert!(unique.len() > 1, "非纯色");
+}
+
+#[test]
+fn jpeg_export_wrong_ext_and_overwrite() {
+    let dir = TempDir::new("jpeg_export_wrong_ext_and_overwrite");
+    let path = dir.path("a.png");
+    let mut s = launch_plan();
+    let r = run(&mut s, "export.jpeg", json!({"path":path,"sheet":0}));
+    assert!(r.is_err(), "错后缀应拒绝");
+    let path = dir.path("b.jpeg");
+    ok(&mut s, "export.jpeg", json!({"path":path,"sheet":0}));
+    let r2 = run(&mut s, "export.jpeg", json!({"path":path,"sheet":0}));
+    assert!(r2.is_err(), "拒绝覆盖");
+}

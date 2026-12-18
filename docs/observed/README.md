@@ -201,3 +201,5 @@
 - 演说设置写回暂缓。corpus/real 中可读的 content.json 未发现 pitch、presentation 或 animation 命名的字段，盘点 05 对逐主题保存也仅有推断。需补原版逐项改动前后的样本，暂不写入扩展。演说者视图的下一页和备注仅为推断，窗口探针与 D 档冲突，需独立复测。
 
 - 图片导出对照待复测。命令行为中 workbench.exportPng1 只有 C 档记录。按盘点 06 §3.1 实现 export.png，当前画布沿用 SVG 布局和系统字体，内嵌资源限 PNG/JPEG，其他来源显示框并报告数量。默认边距 32 像素，未核对原版像素和字体，不计一致。
+
+- export.jpeg 沿用画布布局，支持 .jpg 和 .jpeg，编码质量取 92。workbench.exportJpeg 只见 C 档，质量、色差和尺寸待复测，不计一致。
