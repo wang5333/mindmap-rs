@@ -18,6 +18,11 @@ const SHEET_RESERVED: [&str; 4] = ["id", "title", "rootTopic", "relationships"];
 /// 原子操作。每个操作成功后都返回能把文档恢复原状的逆操作。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+    SetSummaryRange {
+        topic: TopicKey,
+        start: usize,
+        end: usize,
+    },
     SetRelationshipText {
         sheet: usize,
         id: String,
@@ -104,9 +109,88 @@ pub enum Op {
 }
 
 impl Document {
+    pub fn summary_range(
+        &self,
+        topic: TopicKey,
+    ) -> Result<(TopicKey, usize, usize, usize), ModelError> {
+        let t = self.require_live(topic)?;
+        match t.slot() {
+            crate::Slot::Aux(k) if k == "summary" => {}
+            _ => return Err(ModelError::ReservedField("summaries".into())),
+        }
+        let parent = match t.parent() {
+            Some(p) => p,
+            None => return Err(ModelError::ReservedField("summaries".into())),
+        };
+        let p = self.require_live(parent)?;
+        if !p.order_locked {
+            return Err(ModelError::ReservedField("summaries".into()));
+        }
+        let arr = p
+            .extra
+            .get("summaries")
+            .and_then(Value::as_array)
+            .ok_or_else(|| ModelError::ReservedField("summaries".into()))?;
+        let mut matches = arr
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.get("topicId").and_then(Value::as_str) == Some(t.id.as_str()));
+        let (idx, obj) = matches
+            .next()
+            .ok_or_else(|| ModelError::ReservedField("summaries".into()))?;
+        let range_str = obj
+            .get("range")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ModelError::ReservedField("summaries".into()))?;
+        let (start, end) = range_str
+            .split_once(',')
+            .and_then(|(s, e)| {
+                let s = s.trim_start_matches('(').trim();
+                let e = e.trim_end_matches(')').trim();
+                Some((s.parse::<usize>().ok()?, e.parse::<usize>().ok()?))
+            })
+            .ok_or_else(|| ModelError::ReservedField("summaries".into()))?;
+        let len = p.children().len();
+        if matches.next().is_some()
+            || range_str != format!("({start},{end})")
+            || start > end
+            || end >= len
+        {
+            return Err(ModelError::ReservedField("summaries".into()));
+        }
+        Ok((parent, idx, start, end))
+    }
+}
+impl Document {
     /// 应用一个操作并返回逆操作。失败时文档不变。
     pub fn apply(&mut self, op: Op) -> Result<Op, ModelError> {
         let inverse = match op {
+            Op::SetSummaryRange { topic, start, end } => {
+                let (parent, idx, old_s, old_e) = self.summary_range(topic)?;
+                let p = self.require_live(parent)?;
+                let len = p.children().len();
+                if start > end || end >= len {
+                    return Err(ModelError::ReservedField("summaries".into()));
+                }
+                let arr = self
+                    .topic_mut(parent)?
+                    .extra
+                    .get_mut("summaries")
+                    .and_then(Value::as_array_mut)
+                    .ok_or_else(|| ModelError::ReservedField("summaries".into()))?;
+                let obj = arr
+                    .get_mut(idx)
+                    .ok_or_else(|| ModelError::ReservedField("summaries".into()))?;
+                let new_range = format!("({},{})", start, end);
+                obj.as_object_mut()
+                    .ok_or_else(|| ModelError::ReservedField("summaries".into()))?
+                    .insert("range".into(), Value::String(new_range));
+                Op::SetSummaryRange {
+                    topic,
+                    start: old_s,
+                    end: old_e,
+                }
+            }
             Op::SetRelationshipText {
                 sheet,
                 id,

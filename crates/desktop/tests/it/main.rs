@@ -4590,3 +4590,33 @@ fn test_desktop_edit_relationship() {
     h.run();
     h.get_by_label("新联系");
 }
+
+#[test]
+fn summary_resize_desktop() {
+    let mut h = harness();
+    h.state_mut().perform(Action::OpenPath(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-2026-clockwise-summary.xmind"),
+    ));
+    h.run();
+    h.state_mut().perform(Action::SelectSummaries);
+    h.run();
+
+    let r = h.get_by_label("概要起点").rect();
+    drag_canvas(
+        &mut h,
+        r.left_center() + egui::vec2(6., 0.),
+        r.center(),
+        Modifiers::NONE,
+    );
+
+    let id = "e26891e0-ccfe-4fd2-a17d-f87a84302dd4";
+    let end = doc(&h).summary_range(doc(&h).find(id).unwrap()).unwrap().2;
+    assert_eq!(end, 1);
+
+    h.state_mut().perform(Action::Undo);
+    h.run();
+
+    let end = doc(&h).summary_range(doc(&h).find(id).unwrap()).unwrap().2;
+    assert_eq!(end, 0);
+}

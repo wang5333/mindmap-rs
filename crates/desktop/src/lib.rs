@@ -285,6 +285,7 @@ pub struct App {
     relationships: Vec<String>,
     // 多选时不设置单选主题，另记起点和当前行，供连续扩选。
     outline_range: Option<(String, String)>,
+    summary_drag: Option<(TopicKey, usize, usize)>,
     relationship_draft: Option<String>,
     editing: Option<Editing>,
     toolbar_reclicked: bool,
@@ -361,6 +362,7 @@ impl App {
             relationships: Vec::new(),
             canvas_focus: None,
             outline_range: None,
+            summary_drag: None,
             relationship_draft: None,
             editing: None,
             toolbar_reclicked: false,
@@ -419,6 +421,7 @@ impl App {
 
     fn select_one(&mut self, id: Option<String>) {
         self.multiple.clear();
+        self.summary_drag = None;
         self.relationship_draft = None;
         self.relationships.clear();
         self.canvas_focus = None;
@@ -2005,6 +2008,7 @@ impl App {
         }
         self.auxiliary_selection(ui);
         self.relationship_selection(ui);
+        self.summary_handles(ui);
         self.highlight_bar(ui);
         self.refresh_layout(&ctx);
         egui::Panel::right("format")
@@ -3374,5 +3378,64 @@ impl App {
             result["windowCloseRequested"] = json!(true);
         }
         Ok(result)
+    }
+}
+
+impl App {
+    fn summary_handles(&mut self, ui: &mut egui::Ui) {
+        if !matches!(self.session.access(), Access::Editable) {
+            return;
+        }
+        let topic = match self.selected_key() {
+            Some(t) => t,
+            None => return,
+        };
+        let (parent, _idx, start, end) = match self.session.doc().summary_range(topic) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let parent_topic = match self.session.doc().topic(parent) {
+            Some(t) => t,
+            None => return,
+        };
+        let len = parent_topic.children().len();
+        let id = match self.selected_id() {
+            Some(id) => id,
+            None => return,
+        };
+        let (mut cur_start, mut cur_end) = match &self.summary_drag {
+            Some((key, s, e)) if *key == topic && *e < len => (*s, *e),
+            _ => (start, end),
+        };
+        egui::Panel::top("summary_range").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Slider::new(&mut cur_start, 0..=cur_end)
+                        .text("概要起点")
+                        .show_value(false),
+                );
+                ui.label(format!("{}", cur_start + 1));
+                ui.add(
+                    egui::Slider::new(&mut cur_end, cur_start..=(len - 1))
+                        .text("概要终点")
+                        .show_value(false),
+                );
+                ui.label(format!("{}", cur_end + 1));
+            });
+        });
+        self.summary_drag = None;
+        if cur_start != start || cur_end != end {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                return;
+            }
+            if ui.input(|i| i.pointer.primary_down()) {
+                self.summary_drag = Some((topic, cur_start, cur_end));
+                return;
+            }
+            self.run(
+                "summary.resize",
+                json!({"topic": id, "start": cur_start, "end": cur_end}),
+            );
+        }
     }
 }

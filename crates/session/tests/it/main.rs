@@ -3076,3 +3076,77 @@ fn test_edit_relationship_title() {
     );
     assert!(err.is_err());
 }
+
+#[test]
+fn summary_resize_session() {
+    let mut s = Session::open(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/real/xmindparser-2026-clockwise-summary.xmind"),
+    )
+    .unwrap();
+    let id = "e26891e0-ccfe-4fd2-a17d-f87a84302dd4";
+    let p = "b802e9b4-5823-4959-aaf2-277960434259";
+    let parent = s.doc().find(p).unwrap();
+
+    // 初始范围 (0,2)
+    ok(
+        &mut s,
+        "summary.resize",
+        json!({"topic": id, "start": 1, "end": 2}),
+    );
+    let range_str = s
+        .doc()
+        .topic(parent)
+        .unwrap()
+        .extra
+        .get("summaries")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]["range"]
+        .as_str()
+        .unwrap();
+    assert_eq!(range_str, "(1,2)");
+
+    // undo 恢复 (0,2)
+    ok(&mut s, "edit.undo", json!({}));
+    let range_str = s
+        .doc()
+        .topic(parent)
+        .unwrap()
+        .extra
+        .get("summaries")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]["range"]
+        .as_str()
+        .unwrap();
+    assert_eq!(range_str, "(0,2)");
+
+    // redo 恢复 (1,2)
+    ok(&mut s, "edit.redo", json!({}));
+    let range_str = s
+        .doc()
+        .topic(parent)
+        .unwrap()
+        .extra
+        .get("summaries")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]["range"]
+        .as_str()
+        .unwrap();
+    assert_eq!(range_str, "(1,2)");
+
+    let snapshot = s.doc().clone();
+    for (topic, start, end) in [(id, 1, 3), (id, 2, 1), (p, 1, 2)] {
+        assert!(
+            run(
+                &mut s,
+                "summary.resize",
+                json!({"topic":topic,"start":start,"end":end})
+            )
+            .is_err()
+        );
+        assert!(snapshot.content_eq(s.doc()));
+    }
+}

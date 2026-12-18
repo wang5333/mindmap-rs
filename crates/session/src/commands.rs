@@ -1156,6 +1156,25 @@ static REGISTRY: &[CommandSpec] = &[
         run: topic_add_sibling,
     },
     CommandSpec {
+        id: "summary.resize",
+        title: "调整概要覆盖的普通子主题范围，起止均包含在内",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "topic",
+                ParamKind::Topic,
+                "概要主题 ID，可通过 select.summaries 获取",
+            ),
+            req("start", ParamKind::Index, "起点下标，从 0 开始"),
+            req(
+                "end",
+                ParamKind::Index,
+                "终点下标，不能小于起点或超出同级子主题范围",
+            ),
+        ],
+        run: resize_summary,
+    },
+    CommandSpec {
         id: "rel.editTitle",
         title: "修改单条联系的纯文本标题，保留端点和控制点，拒绝覆盖富文本",
         effect: Effect::Edit,
@@ -2693,6 +2712,17 @@ fn topic_add_sibling(session: &mut Session, args: &Args) -> Result<Value, Comman
     Ok(json!({ "id": id }))
 }
 
+fn resize_summary(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let topic = required_topic(s, args, "topic")?;
+    let start = index(args, "start").ok_or_else(|| CommandError::BadArgs("start".into()))?;
+    let end = index(args, "end").ok_or_else(|| CommandError::BadArgs("end".into()))?;
+    let (_, _, old_s, old_e) = s.doc().summary_range(topic)?;
+    let changed = old_s != start || old_e != end;
+    if changed {
+        s.apply(Op::SetSummaryRange { topic, start, end })?;
+    }
+    Ok(json!({"changed": changed}))
+}
 fn edit_relationship_title(s: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let sheet = sheet(s, args)?;
     let id =

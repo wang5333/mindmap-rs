@@ -592,3 +592,59 @@ fn random_relationship_text_edits_are_reversible() {
     }
     assert!(doc.content_eq(&last));
 }
+
+#[test]
+fn summary_resize_model_random() {
+    let mut doc = Document::new();
+
+    let mut p = Topic::new("p", None);
+    p.order_locked = true;
+    p.extra.insert(
+        "summaries".into(),
+        serde_json::json!([{"topicId":"s","range":"(0,2)"}]),
+    );
+    let root = doc.alloc(p).unwrap();
+
+    let s = topic(&mut doc, "s");
+    doc.link(root, Slot::Aux("summary".into()), s).unwrap();
+    for id in ["a", "b", "c"] {
+        let key = topic(&mut doc, id);
+        doc.link(root, Slot::Attached, key).unwrap();
+    }
+    doc.push_sheet(Sheet {
+        id: "sheet".into(),
+        title: None,
+        root,
+        extra: Default::default(),
+    })
+    .unwrap();
+
+    let initial = doc.clone();
+    let mut rng = Rng(452);
+    let mut ops = Vec::new();
+
+    for _ in 0..100 {
+        let start = rng.below(3);
+        let end = start + rng.below(3 - start);
+        let op = Op::SetSummaryRange {
+            topic: s,
+            start,
+            end,
+        };
+        let inverse = doc.apply(op).unwrap();
+        ops.push(inverse);
+    }
+
+    let snapshot = doc.clone();
+
+    let redo: Vec<_> = ops
+        .into_iter()
+        .rev()
+        .map(|op| doc.apply(op).unwrap())
+        .collect();
+    assert!(doc.content_eq(&initial));
+    for op in redo.into_iter().rev() {
+        doc.apply(op).unwrap();
+    }
+    assert!(doc.content_eq(&snapshot));
+}
