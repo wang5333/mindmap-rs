@@ -1166,3 +1166,55 @@ fn p1_zone_document_formats() {
         .is_err()
     );
 }
+
+/// 错误输入覆盖：缺参数/非法枚举/路径冲突的明确报错。
+#[test]
+fn p1_error_inputs_rejected_clearly() {
+    let dir = TempDir::new("p1-errors");
+    let mut s = launch_plan();
+    // export.png 缺 path。
+    assert!(run(&mut s, "export.png", json!({})).is_err());
+    // export.image.content 非法枚举。
+    assert!(
+        run(
+            &mut s,
+            "export.image.content",
+            json!({ "content": "everything" })
+        )
+        .is_err()
+    );
+    // export.branch 非法格式。
+    let r = root(&mut s, 0);
+    let b1 = id(&mut s, "内容");
+    assert!(
+        run(
+            &mut s,
+            "export.branch",
+            json!({ "topic": b1, "path": dir.path("b.png"), "format": "exe" })
+        )
+        .is_err()
+    );
+    // print.printer 非法 copies。
+    assert!(run(&mut s, "print.printer", json!({ "copies": 0 })).is_err());
+    // print.watermark 非法档位。
+    assert!(run(&mut s, "print.watermark", json!({ "size": "huge" })).is_err());
+    // export.zone 不存在的专区。
+    assert!(
+        run(
+            &mut s,
+            "export.zone",
+            json!({ "zone": "不存在", "path": dir.path("z.png") })
+        )
+        .is_err()
+    );
+    // 覆盖保护：不 overwrite 写已存在文件。
+    let path = dir.path("dup.png");
+    ok(&mut s, "export.png", json!({ "path": path }));
+    assert!(run(&mut s, "export.png", json!({ "path": path })).is_err());
+    ok(
+        &mut s,
+        "export.png",
+        json!({ "path": path, "overwrite": true }),
+    );
+    let _ = r;
+}

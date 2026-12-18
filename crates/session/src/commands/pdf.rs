@@ -133,11 +133,13 @@ fn map_page(
         &options,
         None,
         RasterFormat::Jpeg,
-        session.doc(),
-        &layout,
-        &image,
-        Some(&adornments),
-        &overlays,
+        &mm_export::SceneInput {
+            doc: session.doc(),
+            layout: &layout,
+            image: &image,
+            adornments: Some(&adornments),
+            overlays: &overlays,
+        },
     )
     .map_err(CommandError::BadArgs)?;
     Ok(PdfImagePage {

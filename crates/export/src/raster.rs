@@ -94,27 +94,31 @@ pub fn rasterize(
         options,
         date,
         format,
-        doc,
-        layout,
-        image,
-        None,
-        &Overlays::default(),
+        &crate::SceneInput {
+            doc,
+            layout,
+            image,
+            adornments: None,
+            overlays: &Overlays::default(),
+        },
     )
 }
 
 /// 完整版位图渲染：附加物（关系线、外框、概要、标注、编号）参与画面与画布尺寸，
 /// 叠加层（水印、署名）画在图像上。
-#[allow(clippy::too_many_arguments)]
 pub fn rasterize_full(
     options: &RasterOptions,
     date: Option<&str>,
     format: RasterFormat,
-    doc: &Document,
-    layout: &SheetLayout,
-    image: &dyn Fn(&str) -> Option<Vec<u8>>,
-    adornments: Option<&Adornments>,
-    overlays: &Overlays,
+    scene: &crate::SceneInput,
 ) -> Result<(Vec<u8>, u32, u32, usize), String> {
+    let (doc, layout, image, adornments, overlays) = (
+        scene.doc,
+        scene.layout,
+        scene.image,
+        scene.adornments,
+        scene.overlays,
+    );
     let bounds = match adornments.and_then(Adornments::bounds) {
         Some(extra) => union_rect(layout.bounds, extra),
         None => layout.bounds,
@@ -189,7 +193,20 @@ pub fn rasterize_full(
         (label, light)
     });
     let svg = render_svg(
-        doc, layout, safe_image, size, background, date, bounds, adornments, overlays, None,
+        &crate::SceneInput {
+            doc,
+            layout,
+            image: safe_image,
+            adornments,
+            overlays,
+        },
+        &crate::SvgFrame {
+            size,
+            background,
+            date: date.map(|(label, light)| (label.to_string(), light)),
+            bounds,
+            frame: None,
+        },
     );
     let skipped = layout
         .nodes
