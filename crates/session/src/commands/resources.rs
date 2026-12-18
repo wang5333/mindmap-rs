@@ -81,8 +81,21 @@ pub(super) fn save_topic_image(session: &mut Session, args: &Args) -> Result<Val
     export(session, args, topic_image_entry, "图片")
 }
 
+pub fn audio_note_entry(topic: &Topic) -> Option<&str> {
+    let exts = topic.extra.get("extensions")?.as_array()?;
+    let ext = exts
+        .iter()
+        .find(|e| e.get("provider").and_then(Value::as_str) == Some("org.xmind.ui.audionotes"))?;
+    let refs = ext.get("resourceRefs")?.as_array()?;
+    resource_entry(refs.first()?.as_str()?)
+}
+
 pub(super) fn save_equation(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     export(session, args, equation_image_entry, "方程图片")
+}
+
+pub(super) fn save_audio(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    export(session, args, audio_note_entry, "语音备注")
 }
 
 pub(super) fn preview(session: &mut Session, args: &Args) -> Result<Value, CommandError> {

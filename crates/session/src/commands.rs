@@ -1405,6 +1405,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: resources::save_equation,
     },
     CommandSpec {
+        id: "export.saveAudio",
+        title: "将指定主题的包内语音备注（org.xmind.ui.audionotes）原样另存到本地，不下载外链，不改变导图",
+        effect: Effect::File,
+        params: &[
+            TOPIC,
+            req("path", ParamKind::Path, "输出文件路径，包含文件名"),
+            OVERWRITE,
+        ],
+        run: resources::save_audio,
+    },
+    CommandSpec {
         id: "export.image.scale",
         title: "设置当前文档图片导出的缩放",
         effect: Effect::View,

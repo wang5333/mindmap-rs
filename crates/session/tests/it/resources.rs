@@ -236,6 +236,65 @@ fn save_equation_exports_mathjax_image_only_and_guards_overwrite() {
 }
 
 #[test]
+fn save_audio_exports_audionotes_resource_and_guards_overwrite() {
+    let dir = TempDir::new("save-audio");
+    let cmd = "export.saveAudio";
+    let path = dir.path("note.m4a");
+
+    // 拒绝非 audionotes 扩展、空 resourceRefs、非包内路径、路径穿越和缺失资源
+    for extensions in [
+        json!([]),
+        json!([{"provider":"org.xmind.ui.other","resourceRefs":["xap:resources/data.bin"]}]),
+        json!([{"provider":"org.xmind.ui.audionotes","resourceRefs":[]}]),
+        json!([{"provider":"org.xmind.ui.audionotes","resourceRefs":["file:///tmp/a.m4a"]}]),
+        json!([{"provider":"org.xmind.ui.audionotes","resourceRefs":["xap:resources/../content.json"]}]),
+        json!([{"provider":"org.xmind.ui.audionotes","resourceRefs":["xap:resources/missing.m4a"]}]),
+    ] {
+        let pkg = resource_package(
+            &json!([{"id":"s","rootTopic":{"id":"r","extensions":extensions}}]).to_string(),
+        );
+        let mut s = Session::from_bytes(pkg).unwrap();
+        assert!(run(&mut s, cmd, json!({"topic":"r","path":path})).is_err());
+        assert!(!PathBuf::from(&path).exists());
+    }
+
+    // 正常导出 audionotes 的 resourceRefs[0]，并验证覆盖保护和禁止覆盖当前导图
+    let src = dir.path("audio-source.xmind");
+    let original = resource_package(
+        r#"[{"id":"s","rootTopic":{"id":"r","extensions":[{"provider":"org.xmind.ui.audionotes","content":{},"resourceRefs":["xap:resources/data.bin"]}]}}]"#,
+    );
+    std::fs::write(&src, &original).unwrap();
+    let mut s = Session::open(PathBuf::from(&src).as_path()).unwrap();
+
+    let res = ok(&mut s, cmd, json!({"topic":"r","path":path}));
+    assert_eq!(res["entry"], "resources/data.bin");
+    assert_eq!(res["bytes"], 3);
+    assert_eq!(std::fs::read(&path).unwrap(), b"\0\xff\n");
+    assert!(!s.is_dirty() && !s.can_undo());
+
+    std::fs::write(&path, b"keep").unwrap();
+    assert!(run(&mut s, cmd, json!({"topic":"r","path":path})).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+
+    assert!(
+        run(
+            &mut s,
+            cmd,
+            json!({"topic":"r","path":src,"overwrite":true})
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&src).unwrap(), original);
+
+    ok(
+        &mut s,
+        cmd,
+        json!({"topic":"r","path":path,"overwrite":true}),
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"\0\xff\n");
+}
+
+#[test]
 fn preview_missing_topic() {
     let pkg = resource_package(&json!([{"id":"s","rootTopic":{"id":"r"}}]).to_string());
     let mut s = Session::from_bytes(pkg).unwrap();
