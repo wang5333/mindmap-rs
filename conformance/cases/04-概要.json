@@ -1,0 +1,21 @@
+{
+  "title": "概要",
+  "cases": [
+    {
+      "id": "topic.addSummary.default",
+      "title": "给有子主题的中心主题插入概要",
+      "original": "editor.addSummary",
+      "source": "observed/01 §1.2",
+      "trust": "B",
+      "fixture": "default5",
+      "steps": [{"run": "topic.addSummary", "args": {"topic": "#root"}}],
+      "expect": [
+        {"topics": 6},
+        {"field": "summaries", "of": "#root", "length": 1},
+        {"field": "summaries", "of": "#root", "at": "/0/topicId", "equals": "@概要"},
+        {"field": "titleUnedited", "of": "@概要", "equals": true}
+      ],
+      "note": "只核对记录里明确的：某个主题的 summaries 多一项，topicId 指向新建的概要主题，默认标题「概要」、titleUnedited 为 true。范围数值和选区变化未核对（记录前后矛盾，见 observed/01 第五节）。"
+    }
+  ]
+}

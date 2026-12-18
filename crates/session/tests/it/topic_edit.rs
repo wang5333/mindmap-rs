@@ -320,6 +320,98 @@ fn new_sheet_from_topic_copies_the_subtree_to_a_new_sheet() {
 }
 
 #[test]
+fn add_summary_creates_a_summary_topic_and_range_entry() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[
+            {"id":"a","title":"甲"},{"id":"b","title":"乙"},{"id":"c","title":"丙"}]}}"#,
+    );
+    let before = s.doc().clone();
+    let created = ok(
+        &mut s,
+        "topic.addSummary",
+        json!({"topic": "r", "start": 1, "end": 2}),
+    );
+    let sid = created["id"].as_str().unwrap().to_string();
+    let entry_id = created["summaryId"].as_str().unwrap().to_string();
+    assert_eq!(created["rangeStart"], 1);
+    assert_eq!(created["rangeEnd"], 2);
+    assert_eq!(
+        field(&s, "r", "summaries"),
+        Some(json!([{"id": entry_id, "range": "(1,2)", "topicId": sid}]))
+    );
+    let info = ok(&mut s, "topic.get", json!({"topic": sid}));
+    assert_eq!(info["title"], "概要");
+    assert_eq!(info["kind"], "summary");
+    assert_eq!(info["parent"], "r");
+    assert_eq!(field(&s, &sid, "titleUnedited"), Some(json!(true)));
+    assert_eq!(
+        ok(&mut s, "topic.get", json!({"topic": "r"}))["childOrderLocked"],
+        true
+    );
+    // 子主题顺序被锁住：不能移动，概要范围不会错位。
+    assert!(run(&mut s, "topic.moveDown", json!({"topic": "a"})).is_err());
+    // 新概要可以立刻调整范围。
+    assert_eq!(
+        ok(
+            &mut s,
+            "summary.resize",
+            json!({"topic": sid, "start": 0, "end": 1})
+        )["changed"],
+        true
+    );
+    assert_eq!(
+        field(&s, "r", "summaries").unwrap()[0]["range"],
+        json!("(0,1)")
+    );
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(
+        field(&s, "r", "summaries").unwrap()[0]["range"],
+        json!("(1,2)")
+    );
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    ok(&mut s, "edit.redo", json!({}));
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(
+        field(&s, "r", "summaries").unwrap()[0]["range"],
+        json!("(0,1)")
+    );
+}
+
+#[test]
+fn add_summary_defaults_to_all_children_and_refuses_bad_ranges() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[
+            {"id":"a","title":"甲"},{"id":"b","title":"乙"},{"id":"c","title":"丙"}]}}"#,
+    );
+    let created = ok(&mut s, "topic.addSummary", json!({"topic": "r"}));
+    assert_eq!(created["rangeStart"], 0);
+    assert_eq!(created["rangeEnd"], 2);
+    assert_eq!(
+        field(&s, "r", "summaries").unwrap()[0]["range"],
+        json!("(0,2)")
+    );
+    assert!(run(&mut s, "topic.addSummary", json!({"topic": "a"})).is_err());
+    assert!(
+        run(
+            &mut s,
+            "topic.addSummary",
+            json!({"topic": "r", "start": 2, "end": 1})
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "topic.addSummary",
+            json!({"topic": "r", "start": 0, "end": 3})
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn delete_single_topic_is_refused_when_the_topic_is_referenced() {
     let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
     let before = tree(&mut s, 0);

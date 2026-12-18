@@ -451,6 +451,52 @@ pub(super) fn new_sheet_from_topic(
     Ok(json!({ "id": id, "sheetIndex": index, "rootTopic": id_of(session, copy) }))
 }
 
+/// 插入概要：在 `topic`（父主题）的普通子主题上新建一个概要主题并加一条 summaries 项。
+/// 新概要主题默认标题「概要」并带 `titleUnedited: true`（docs/observed/01 §1.2）。
+/// 范围默认覆盖全部子主题；`summaries` 项的 `range` 写法按文件样本（docs/format/02 §6）。
+pub(super) fn add_summary(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let parent = required_topic(session, args, "topic")?;
+    let len = session
+        .doc()
+        .topic(parent)
+        .map_or(0, |t| t.children().len());
+    if len == 0 {
+        return Err(CommandError::BadArgs(
+            "所选主题没有子主题，不能插入概要".into(),
+        ));
+    }
+    let start = index(args, "start").unwrap_or(0);
+    let end = index(args, "end").unwrap_or(len - 1);
+    if start > end || end >= len {
+        return Err(CommandError::BadArgs(format!(
+            "概要范围要满足 start <= end 且 end < {len}"
+        )));
+    }
+    let (title, default_title) = match text(args, "title") {
+        Some(title) => (title.to_string(), false),
+        None => ("概要".to_string(), true),
+    };
+    let mut node = Topic::new("", Some(title));
+    if default_title {
+        node.extra.insert("titleUnedited".into(), Value::Bool(true));
+    }
+    let summary = session.new_detached(node)?;
+    let entry_id = session.fresh_id();
+    session.apply(Op::AttachSummary {
+        topic: summary,
+        parent,
+        entry_id: entry_id.clone(),
+        start,
+        end,
+    })?;
+    Ok(json!({
+        "id": id_of(session, summary),
+        "summaryId": entry_id,
+        "rangeStart": start,
+        "rangeEnd": end,
+    }))
+}
+
 /// 缩进：成为前一个同级主题的最后一个子主题；那个主题折叠着就展开它。
 /// 按常见大纲软件的做法实现，未经原版确认。
 pub(super) fn indent(session: &mut Session, args: &Args) -> Result<Value, CommandError> {

@@ -313,7 +313,27 @@ fn random_edits_undo_to_initial_and_redo_to_final() {
             let pick = live[rng.below(live.len())];
             let other = live[rng.below(live.len())];
             let slots = doc.topic(other).unwrap().children().len() + 1;
-            let op = match rng.below(15) {
+            let op = match rng.below(16) {
+                15 => {
+                    let fresh = doc
+                        .create(Topic::new(format!("m{seed}-{step}"), None))
+                        .unwrap();
+                    all.push(fresh);
+                    let n = doc.topic(other).unwrap().children().len();
+                    let (start, end) = if n == 0 {
+                        (0, 0)
+                    } else {
+                        let start = rng.below(n);
+                        (start, start + rng.below(n - start))
+                    };
+                    Op::AttachSummary {
+                        topic: fresh,
+                        parent: other,
+                        entry_id: format!("summary-{seed}-{step}"),
+                        start,
+                        end,
+                    }
+                }
                 13 => {
                     let t = doc
                         .create(Topic::new(format!("f{seed}-{step}"), None))
