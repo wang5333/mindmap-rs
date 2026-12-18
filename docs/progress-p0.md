@@ -144,5 +144,18 @@
 - **验证证据**：
   - 集成测试：`cloud_persistence_roundtrip_multi_sheet_trash_and_http_sync_verified`（4 画布含附件包跨会话下载校验、多画布 3+1 拆包校验、回收站损坏拦截与垃圾回收、离线入队 + 真实回环 HTTP 服务冲刷校验 + 断连失败）、`save_location_version_history_and_close_file_sync_queue_protection`、`cli_cloud_persists_real_package_across_process_restarts`（真实双进程重启 CLI 验证）。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`28c65f34`
 - **残余未完成部分**：桌面端云端文件浏览列表 UI 与后台定时自动重连线程待桌面端迭代串联。
+
+### 11. #95 `share.collaborate`、#96 `share.email`、#100 `share.publicLink`、#102 `share.publish`、#103 `share.invite`、#104 `share.manageAccess`、#105 `share.realtime`
+- **改前问题**：
+  - 7 项分享与协作命令均仅在内存偏好对象中修改布尔标记、成员数组或拼接虚拟 `xmind://` 链接，既不上传/导出真实文档，也没有跨会话邀请确认、角色鉴权、冲突检测、口令/过期验证或发布撤回。
+- **改后实现**：
+  - 新建 `crates/session/src/collab_store.rs` 依托持久化 `cloud_store` 仓库，为多用户跨会话协作提供统一的房间状态持久化、角色鉴权（`owner`/`editor`/`viewer` + `invited`/`accepted`/`declined`）、文档快照差异对比与无冲突三方合并、RFC-5322 MIME 邮件草稿封装、公开链接口令哈希与过期校验、以及静态网页托管与物理撤回。
+  - `#95 share.collaborate` 真实打包并上传完整 `.xmind` 至共享仓库并支持另一会话 `action="join"` 鉴权拉取；`#103 share.invite` 支持跨会话 `list`/`accept`/`decline` 确认；`#104 share.manageAccess` 持久化角色变更并支持 `actor` 所有者鉴权与 `action="check"`；`#105 share.realtime` 实现 `push`/`pull`/`cursor` 多端同步、并发不同分支无冲突自动三方合并、并发改同一主题冲突拦截，以及移除成员后即时吊销读写权限。
+  - `#96 share.email` 真实导出 `xmind`/`pdf`/`png`/`markdown` 附件并生成符合 RFC-5322 + MIME `multipart/mixed` 规范的 `.eml` 邮件草稿文件；`#100 share.publicLink` 持久化令牌、加盐 SHA-256 口令哈希、过期时间与下载开关并通过 `action="resolve"` 强制鉴权；`#102 share.publish` 真实生成含 SVG 的静态 `index.html` + `snapshot.xmind`，取消发布时物理删除目录并拒绝后续 `action="fetch"`。
+- **验证证据**：
+  - 集成测试：`crates/session/tests/it/share_ext.rs` 新增 `share_collaborate_invite_access_and_realtime_multi_session_conflict_sync` 与 `share_email_public_link_and_publish_produce_real_artifacts_and_enforce_revocation`，覆盖多会话邀请确认、只读成员越权拦截、并发三方合并与同节点冲突拦截、移除成员吊销访问、真实 PDF/PNG 附件与 `.eml` 校验、私密链接口令/过期/禁下载/吊销校验、静态发布网页 SVG 校验与取消发布物理删除。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：原生邮件客户端唤起集成与独立公网 HTTP/WebSocket 协作中继服务部署待后续服务端/桌面端扩展。
 

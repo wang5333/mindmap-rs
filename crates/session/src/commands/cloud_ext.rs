@@ -8,9 +8,9 @@
 use serde_json::{Map, Value, json};
 
 use super::share_ext::{is_valid_email, load_share_state, save_share_state};
-use super::{flag, text};
-use crate::cloud_store;
-use crate::{Args, CommandError, Session, store};
+use super::{flag, index, text};
+use crate::{Args, CommandError, Session, cloud_store, collab_store, store};
+use mm_format_xmind::sha256_hex;
 use std::path::Path;
 
 pub(super) const CLOUD_STATE_KEY: &str = "cloud.state";
@@ -90,13 +90,107 @@ fn default_doc_title(session: &Session) -> String {
         .to_string()
 }
 
-/// 1. `share.invite`：邀请协作者（邮箱、角色：editor/viewer）。
+fn resolve_share_cloud_id(session: &Session, state: &Map<String, Value>, args: &Args) -> String {
+    if let Some(id) = text(args, "cloudId")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return id.to_string();
+    }
+    if let Some(id) = state.get("cloudId").and_then(Value::as_str) {
+        return id.to_string();
+    }
+    let sheet_id = session
+        .doc()
+        .sheets()
+        .first()
+        .map(|s| s.id.as_str())
+        .unwrap_or("sheet");
+    let clean: String = sheet_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect();
+    format!(
+        "cloud-{}",
+        if clean.is_empty() { "mindmap" } else { &clean }
+    )
+}
+
+/// 1. `share.invite`：持久化邀请协作者，并支持接收方跨会话 `list`/`accept`/`decline` 确认。
 pub(super) fn share_invite(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let action = text(args, "action").unwrap_or("send");
     let email = text(args, "email")
         .map(str::trim)
         .filter(|s| is_valid_email(s))
         .ok_or_else(|| CommandError::BadArgs("email 必须是有效的邮箱地址".into()))?
         .to_lowercase();
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+
+    if action == "list" {
+        let invites = collab_store::list_invites_for_email(&root, &email)?;
+        return Ok(json!({
+            "action": "list",
+            "email": email,
+            "invites": invites,
+            "count": invites.len(),
+            "storeDir": root.display().to_string(),
+        }));
+    }
+
+    let mut state = load_share_state(session);
+    let cloud_id = resolve_share_cloud_id(session, &state, args);
+
+    if action == "accept" || action == "decline" {
+        let mut room = collab_store::load_room(&root, &cloud_id)?
+            .ok_or_else(|| CommandError::BadArgs(format!("未找到协作会话 {cloud_id}")))?;
+        let mut collaborators: Vec<Value> = room
+            .get("collaborators")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let next_status = if action == "accept" {
+            "accepted"
+        } else {
+            "declined"
+        };
+        let mut matched_role = None;
+        for entry in &mut collaborators {
+            if entry.get("email").and_then(Value::as_str) == Some(email.as_str()) {
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert("status".into(), json!(next_status));
+                    obj.insert("respondedAtMs".into(), json!(cloud_store::now_ms()));
+                    matched_role = obj.get("role").and_then(Value::as_str).map(str::to_string);
+                }
+                break;
+            }
+        }
+        let role = matched_role.ok_or_else(|| {
+            CommandError::BadArgs(format!("在协作会话 {cloud_id} 中未找到给 {email} 的邀请"))
+        })?;
+        room.insert("collaborators".into(), json!(collaborators));
+        collab_store::save_room(&root, &cloud_id, room)?;
+
+        state.insert("cloudId".into(), json!(cloud_id));
+        state.insert("collaborators".into(), json!(collaborators));
+        save_share_state(session, state)?;
+        return Ok(json!({
+            "action": action,
+            "cloudId": cloud_id,
+            "email": email,
+            "role": role,
+            "status": next_status,
+            "persisted": true,
+            "storeDir": root.display().to_string(),
+        }));
+    }
+
+    if action != "send" {
+        return Err(CommandError::BadArgs(format!(
+            "action 仅支持 send/list/accept/decline，收到 {action}"
+        )));
+    }
+
     let role = text(args, "role").unwrap_or("viewer");
     if !COLLAB_ROLES.contains(&role) {
         return Err(CommandError::BadArgs(format!(
@@ -106,17 +200,42 @@ pub(super) fn share_invite(session: &mut Session, args: &Args) -> Result<Value, 
     }
     let message = text(args, "message").unwrap_or("");
 
-    let mut state = load_share_state(session);
-    let mut collaborators: Vec<Value> = state
+    let mut room = collab_store::load_room(&root, &cloud_id)?.unwrap_or_default();
+    if room.get("sha256").is_none() {
+        let pkg_bytes = cloud_store::serialize_session_package(session)?;
+        let (sha, blob_path) = cloud_store::put_blob_verified(&root, &pkg_bytes)?;
+        room.insert("cloudId".into(), json!(cloud_id));
+        room.entry("owner".to_string())
+            .or_insert_with(|| json!("owner@local.mindmap"));
+        room.insert("collaborating".into(), json!(true));
+        room.insert("sha256".into(), json!(sha));
+        room.insert("byteSize".into(), json!(pkg_bytes.len()));
+        room.insert("blobPath".into(), json!(blob_path.display().to_string()));
+        room.insert("revision".into(), json!(1));
+        room.insert("revisionBlobs".into(), json!({ "1": sha }));
+    }
+
+    let mut collaborators: Vec<Value> = room
         .get("collaborators")
         .and_then(Value::as_array)
         .cloned()
+        .or_else(|| {
+            state
+                .get("collaborators")
+                .and_then(Value::as_array)
+                .cloned()
+        })
         .unwrap_or_default();
 
+    let invite_id = format!(
+        "inv-{}",
+        &sha256_hex(format!("{cloud_id}:{email}").as_bytes())[..12]
+    );
     let mut updated = false;
     for entry in &mut collaborators {
         if entry.get("email").and_then(Value::as_str) == Some(email.as_str()) {
             if let Some(obj) = entry.as_object_mut() {
+                obj.insert("inviteId".into(), json!(invite_id));
                 obj.insert("role".into(), json!(role));
                 obj.insert("status".into(), json!("invited"));
                 if !message.is_empty() {
@@ -129,6 +248,7 @@ pub(super) fn share_invite(session: &mut Session, args: &Args) -> Result<Value, 
     }
     if !updated {
         collaborators.push(json!({
+            "inviteId": invite_id,
             "email": email,
             "role": role,
             "status": "invited",
@@ -137,35 +257,95 @@ pub(super) fn share_invite(session: &mut Session, args: &Args) -> Result<Value, 
     }
 
     let count = collaborators.len();
+    room.insert("collaborators".into(), json!(collaborators));
+    collab_store::save_room(&root, &cloud_id, room)?;
+
+    state.insert("cloudId".into(), json!(cloud_id));
     state.insert("collaborators".into(), json!(collaborators));
     save_share_state(session, state)?;
 
     Ok(json!({
+        "inviteId": invite_id,
+        "cloudId": cloud_id,
         "email": email,
         "role": role,
+        "status": "invited",
         "updated": updated,
         "collaboratorCount": count,
+        "persisted": true,
+        "storeDir": root.display().to_string(),
     }))
 }
 
-/// 2. `share.manageAccess`：管理访问权限（list/setRole/remove/transferOwner）。
+/// 2. `share.manageAccess`：持久化跨会话访问权限管理（list/setRole/remove/transferOwner/check，支持 actor 鉴权）。
 pub(super) fn share_manage_access(
     session: &mut Session,
     args: &Args,
 ) -> Result<Value, CommandError> {
     let action = text(args, "action").unwrap_or("list");
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
     let mut state = load_share_state(session);
-    let mut collaborators: Vec<Value> = state
+    let cloud_id = resolve_share_cloud_id(session, &state, args);
+    let mut room = collab_store::load_room(&root, &cloud_id)?.unwrap_or_default();
+
+    let mut collaborators: Vec<Value> = room
         .get("collaborators")
         .and_then(Value::as_array)
         .cloned()
+        .or_else(|| {
+            state
+                .get("collaborators")
+                .and_then(Value::as_array)
+                .cloned()
+        })
         .unwrap_or_default();
+
+    if action == "check" {
+        let email = text(args, "email")
+            .map(str::trim)
+            .filter(|s| is_valid_email(s))
+            .ok_or_else(|| CommandError::BadArgs("check 需要有效的 email 参数".into()))?
+            .to_lowercase();
+        let perm = text(args, "permission").unwrap_or("read");
+        if !matches!(perm, "read" | "write" | "admin") {
+            return Err(CommandError::BadArgs(format!(
+                "permission 仅支持 read/write/admin，收到 {perm}"
+            )));
+        }
+        room.insert("collaborators".into(), json!(collaborators));
+        let (allowed, role, status) = collab_store::check_permission(&room, &email, perm);
+        return Ok(json!({
+            "action": "check",
+            "cloudId": cloud_id,
+            "email": email,
+            "permission": perm,
+            "allowed": allowed,
+            "role": role,
+            "status": status,
+        }));
+    }
+
+    if matches!(action, "setRole" | "remove" | "transferOwner")
+        && let Some(actor) = text(args, "actor").map(str::trim).filter(|s| !s.is_empty())
+    {
+        let mut check_room = room.clone();
+        check_room.insert("collaborators".into(), json!(collaborators));
+        let (allowed, _, _) = collab_store::check_permission(&check_room, actor, "admin");
+        if !allowed {
+            return Err(CommandError::BadArgs(format!(
+                "权限拒绝：仅所有者（owner）可执行 {action}，当前操作人 {actor} 无管理权限"
+            )));
+        }
+    }
 
     match action {
         "list" => Ok(json!({
             "action": "list",
+            "cloudId": cloud_id,
+            "owner": room.get("owner").cloned().unwrap_or(Value::Null),
             "collaborators": collaborators,
             "count": collaborators.len(),
+            "storeDir": root.display().to_string(),
         })),
         "setRole" => {
             let email = text(args, "email")
@@ -194,10 +374,15 @@ pub(super) fn share_manage_access(
             if !found {
                 return Err(CommandError::BadArgs(format!("未找到协作者 {email}")));
             }
+            room.insert("cloudId".into(), json!(cloud_id));
+            room.insert("collaborators".into(), json!(collaborators));
+            collab_store::save_room(&root, &cloud_id, room)?;
+            state.insert("cloudId".into(), json!(cloud_id));
             state.insert("collaborators".into(), json!(collaborators));
             save_share_state(session, state)?;
             Ok(json!({
                 "action": "setRole",
+                "cloudId": cloud_id,
                 "email": email,
                 "role": role,
                 "count": collaborators.len(),
@@ -226,10 +411,15 @@ pub(super) fn share_manage_access(
             if collaborators.len() == before {
                 return Err(CommandError::BadArgs(format!("未找到协作者 {email}")));
             }
+            room.insert("cloudId".into(), json!(cloud_id));
+            room.insert("collaborators".into(), json!(collaborators));
+            collab_store::save_room(&root, &cloud_id, room)?;
+            state.insert("cloudId".into(), json!(cloud_id));
             state.insert("collaborators".into(), json!(collaborators));
             save_share_state(session, state)?;
             Ok(json!({
                 "action": "remove",
+                "cloudId": cloud_id,
                 "email": email,
                 "removed": true,
                 "count": collaborators.len(),
@@ -247,45 +437,301 @@ pub(super) fn share_manage_access(
             if !exists {
                 return Err(CommandError::BadArgs(format!("未找到协作者 {email}")));
             }
+            let prev_owner = room
+                .get("owner")
+                .and_then(Value::as_str)
+                .map(str::to_lowercase);
+            let mut prev_owner_listed = false;
             for entry in &mut collaborators {
                 if let Some(obj) = entry.as_object_mut() {
                     if obj.get("email").and_then(Value::as_str) == Some(email.as_str()) {
                         obj.insert("role".into(), json!("owner"));
+                        obj.insert("status".into(), json!("accepted"));
                     } else if obj.get("role").and_then(Value::as_str) == Some("owner") {
                         obj.insert("role".into(), json!("editor"));
                     }
+                    if prev_owner.as_deref() == obj.get("email").and_then(Value::as_str) {
+                        prev_owner_listed = true;
+                    }
                 }
             }
+            if let Some(old) = prev_owner
+                && old != email
+                && old != "owner@local.mindmap"
+                && !prev_owner_listed
+            {
+                collaborators.push(json!({
+                    "email": old,
+                    "role": "editor",
+                    "status": "accepted",
+                }));
+            }
+            room.insert("cloudId".into(), json!(cloud_id));
+            room.insert("owner".into(), json!(email));
+            room.insert("collaborators".into(), json!(collaborators));
+            collab_store::save_room(&root, &cloud_id, room)?;
+            state.insert("cloudId".into(), json!(cloud_id));
             state.insert("collaborators".into(), json!(collaborators));
             save_share_state(session, state)?;
             Ok(json!({
                 "action": "transferOwner",
+                "cloudId": cloud_id,
                 "owner": email,
                 "count": collaborators.len(),
             }))
         }
         other => Err(CommandError::BadArgs(format!(
-            "action 仅支持 list/setRole/remove/transferOwner，收到 {other}"
+            "action 仅支持 list/setRole/remove/transferOwner/check，收到 {other}"
         ))),
     }
 }
 
-/// 3. `share.realtime`：实时协作开关与光标/在线状态配置。
+/// 3. `share.realtime`：实时协作开关、跨会话多端 push/pull 同步、冲突检测与无冲突合并及光标心跳。
 pub(super) fn share_realtime(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let action = text(args, "action").unwrap_or("toggle");
+    let root = cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
     let mut state = load_share_state(session);
-    let cur_enabled = state
+    let cloud_id = resolve_share_cloud_id(session, &state, args);
+
+    if action == "push" {
+        let actor = text(args, "actor")
+            .map(str::trim)
+            .filter(|s| is_valid_email(s))
+            .ok_or_else(|| CommandError::BadArgs("push 需要有效的 actor 邮箱".into()))?
+            .to_lowercase();
+        let mut room = collab_store::load_room(&root, &cloud_id)?
+            .ok_or_else(|| CommandError::BadArgs(format!("未找到协作会话 {cloud_id}")))?;
+        let (allowed, role, status) = collab_store::check_permission(&room, &actor, "write");
+        if !allowed {
+            return Err(CommandError::BadArgs(format!(
+                "权限拒绝：{actor}（角色 {:?}，状态 {:?}）无权向 {cloud_id} 推送修改",
+                role, status
+            )));
+        }
+
+        let server_rev = room.get("revision").and_then(Value::as_u64).unwrap_or(1);
+        let base_rev = index(args, "baseRevision")
+            .map(|v| v as u64)
+            .unwrap_or(server_rev);
+        if base_rev > server_rev {
+            return Err(CommandError::BadArgs(format!(
+                "baseRevision ({base_rev}) 不能大于服务端版本 ({server_rev})"
+            )));
+        }
+
+        let final_bytes = if base_rev == server_rev {
+            cloud_store::serialize_session_package(session)?
+        } else {
+            let rev_blobs = room
+                .get("revisionBlobs")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let base_sha = rev_blobs
+                .get(&base_rev.to_string())
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    CommandError::BadArgs(format!("找不到基线版本 {base_rev} 的快照用于合并"))
+                })?;
+            let server_sha = room
+                .get("sha256")
+                .and_then(Value::as_str)
+                .ok_or_else(|| CommandError::BadArgs("协作会话缺少最新快照校验摘要".into()))?;
+            let base_session =
+                Session::from_bytes(cloud_store::get_blob_verified(&root, base_sha)?)?;
+            let mut server_session =
+                Session::from_bytes(cloud_store::get_blob_verified(&root, server_sha)?)?;
+
+            let (remote_mod, _) =
+                collab_store::diff_changed_topics(base_session.doc(), server_session.doc());
+            let (local_mod, _local_add) =
+                collab_store::diff_changed_topics(base_session.doc(), session.doc());
+            let conflicts: Vec<String> = remote_mod.intersection(&local_mod).cloned().collect();
+            if !conflicts.is_empty() {
+                return Ok(json!({
+                    "action": "push",
+                    "pushed": false,
+                    "conflict": true,
+                    "cloudId": cloud_id,
+                    "actor": actor,
+                    "baseRevision": base_rev,
+                    "serverRevision": server_rev,
+                    "conflictingTopics": conflicts,
+                }));
+            }
+
+            let _merged_ops = collab_store::merge_non_conflicting(
+                server_session.doc_mut_for_merge(),
+                base_session.doc(),
+                session.doc(),
+            )?;
+            let merged_bytes = cloud_store::serialize_session_package(&server_session)?;
+            let reopened_merged = Session::from_bytes(merged_bytes.clone())?;
+            session.replace_with(reopened_merged);
+            merged_bytes
+        };
+
+        let (sha, blob_path) = cloud_store::put_blob_verified(&root, &final_bytes)?;
+        let next_rev = server_rev + 1;
+        let mut rev_blobs = room
+            .get("revisionBlobs")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        rev_blobs.insert(next_rev.to_string(), json!(sha));
+        let mut ops = room
+            .get("ops")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        ops.push(json!({
+            "revision": next_rev,
+            "actor": actor,
+            "sha256": sha,
+            "merged": base_rev < server_rev,
+            "timestampMs": cloud_store::now_ms(),
+        }));
+        room.insert("revision".into(), json!(next_rev));
+        room.insert("sha256".into(), json!(sha));
+        room.insert("byteSize".into(), json!(final_bytes.len()));
+        room.insert("blobPath".into(), json!(blob_path.display().to_string()));
+        room.insert("revisionBlobs".into(), Value::Object(rev_blobs));
+        room.insert("ops".into(), json!(ops));
+        collab_store::save_room(&root, &cloud_id, room)?;
+
+        return Ok(json!({
+            "action": "push",
+            "pushed": true,
+            "conflict": false,
+            "merged": base_rev < server_rev,
+            "cloudId": cloud_id,
+            "actor": actor,
+            "revision": next_rev,
+            "sha256": sha,
+            "byteSize": final_bytes.len(),
+            "verified": true,
+        }));
+    }
+
+    if action == "pull" {
+        let actor = text(args, "actor")
+            .map(str::trim)
+            .filter(|s| is_valid_email(s))
+            .ok_or_else(|| CommandError::BadArgs("pull 需要有效的 actor 邮箱".into()))?
+            .to_lowercase();
+        let room = collab_store::load_room(&root, &cloud_id)?
+            .ok_or_else(|| CommandError::BadArgs(format!("未找到协作会话 {cloud_id}")))?;
+        let (allowed, role, _) = collab_store::check_permission(&room, &actor, "read");
+        if !allowed {
+            return Err(CommandError::BadArgs(format!(
+                "权限拒绝：{actor} 无权拉取协作会话 {cloud_id}"
+            )));
+        }
+        if session.is_dirty() && flag(args, "discardChanges") != Some(true) {
+            return Err(CommandError::Unsaved);
+        }
+        let sha = room
+            .get("sha256")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CommandError::BadArgs("协作会话缺少文档实体校验摘要".into()))?;
+        let bytes = cloud_store::get_blob_verified(&root, sha)?;
+        let reopened = Session::from_bytes(bytes.clone())?;
+        session.replace_with(reopened);
+
+        let rev = room.get("revision").and_then(Value::as_u64).unwrap_or(1);
+        let cursors = room.get("cursors").cloned().unwrap_or_else(|| json!({}));
+        let ops_count = room
+            .get("ops")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        return Ok(json!({
+            "action": "pull",
+            "pulled": true,
+            "cloudId": cloud_id,
+            "actor": actor,
+            "role": role,
+            "revision": rev,
+            "sha256": sha,
+            "byteSize": bytes.len(),
+            "sheets": session.doc().sheets().len(),
+            "topics": session.doc().live_count(),
+            "opsCount": ops_count,
+            "cursors": cursors,
+            "verified": true,
+        }));
+    }
+
+    if action == "cursor" {
+        let actor = text(args, "actor")
+            .map(str::trim)
+            .filter(|s| is_valid_email(s))
+            .ok_or_else(|| CommandError::BadArgs("cursor 需要有效的 actor 邮箱".into()))?
+            .to_lowercase();
+        let topic_id = text(args, "topic")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CommandError::BadArgs("cursor 需要 topic 主题 ID".into()))?;
+        let mut room = collab_store::load_room(&root, &cloud_id)?
+            .ok_or_else(|| CommandError::BadArgs(format!("未找到协作会话 {cloud_id}")))?;
+        let (allowed, _, _) = collab_store::check_permission(&room, &actor, "read");
+        if !allowed {
+            return Err(CommandError::BadArgs(format!(
+                "权限拒绝：{actor} 无权更新 {cloud_id} 光标状态"
+            )));
+        }
+        let mut cursors = room
+            .get("cursors")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        cursors.insert(
+            actor.clone(),
+            json!({ "topic": topic_id, "updatedAtMs": cloud_store::now_ms() }),
+        );
+        let online_count = cursors.len();
+        room.insert("cursors".into(), Value::Object(cursors.clone()));
+        collab_store::save_room(&root, &cloud_id, room)?;
+        return Ok(json!({
+            "action": "cursor",
+            "cloudId": cloud_id,
+            "actor": actor,
+            "topic": topic_id,
+            "onlineCount": online_count,
+            "cursors": cursors,
+        }));
+    }
+
+    if action != "toggle" && action != "status" {
+        return Err(CommandError::BadArgs(format!(
+            "action 仅支持 toggle/status/push/pull/cursor，收到 {action}"
+        )));
+    }
+
+    let mut room = collab_store::load_room(&root, &cloud_id)?.unwrap_or_default();
+    let cur_enabled = room
         .get("realtime")
         .and_then(|v| v.get("enabled"))
         .and_then(Value::as_bool)
+        .or_else(|| {
+            state
+                .get("realtime")
+                .and_then(|v| v.get("enabled"))
+                .and_then(Value::as_bool)
+        })
         .unwrap_or(false);
-    let enabled = flag(args, "enabled").unwrap_or(!cur_enabled);
+    let enabled = if action == "status" {
+        cur_enabled
+    } else {
+        flag(args, "enabled").unwrap_or(!cur_enabled)
+    };
     let show_cursors = flag(args, "showCursors").unwrap_or(true);
     let presence = flag(args, "presence").unwrap_or(true);
 
     let online_count = if enabled {
-        state
-            .get("collaborators")
+        room.get("collaborators")
             .and_then(Value::as_array)
+            .or_else(|| state.get("collaborators").and_then(Value::as_array))
             .map(Vec::len)
             .unwrap_or(0)
             + 1
@@ -298,7 +744,14 @@ pub(super) fn share_realtime(session: &mut Session, args: &Args) -> Result<Value
         "showCursors": show_cursors,
         "presence": presence,
         "onlineCount": online_count,
+        "cloudId": cloud_id,
+        "revision": room.get("revision").and_then(Value::as_u64).unwrap_or(0),
+        "cursors": room.get("cursors").cloned().unwrap_or_else(|| json!({})),
     });
+    room.insert("cloudId".into(), json!(cloud_id));
+    room.insert("realtime".into(), rt.clone());
+    collab_store::save_room(&root, &cloud_id, room)?;
+    state.insert("cloudId".into(), json!(cloud_id));
     state.insert("realtime".into(), rt.clone());
     save_share_state(session, state)?;
     Ok(rt)
