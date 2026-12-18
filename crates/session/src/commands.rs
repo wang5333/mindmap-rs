@@ -21,7 +21,7 @@ mod palette;
 pub use palette::PALETTES;
 mod pdf;
 mod pitch;
-pub use pitch::Pitch;
+pub use pitch::{Pitch, PitchOptions};
 mod selection;
 mod sheet_fields;
 pub(super) mod structure;
@@ -481,6 +481,17 @@ static REGISTRY: &[CommandSpec] = &[
             opt("title", ParamKind::Text, "新标题，不传时自动编号"),
         ],
         run: outline_create,
+    },
+    CommandSpec {
+        id: "outline.exportPrint",
+        title: "将大纲导出为可打印的 PDF 文件",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .pdf 文件路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: pitch::outline_export_print,
     },
     CommandSpec {
         id: "view.switchMapOutliner",
@@ -960,6 +971,89 @@ static REGISTRY: &[CommandSpec] = &[
             pitch.animation = flag(args, "enabled").unwrap_or(!pitch.animation);
             Ok(json!({"enabled": pitch.animation}))
         },
+    },
+    CommandSpec {
+        id: "pitch.theme",
+        title: "设置演说模式主题风格（auto/classic/minimal/dark/light/vibrant/academic）",
+        effect: Effect::View,
+        params: &[req("theme", ParamKind::Text, "主题名称")],
+        run: pitch::theme,
+    },
+    CommandSpec {
+        id: "pitch.aspectRatio",
+        title: "设置演说模式画幅比例（auto/16:9/4:3/9:16/1:1）",
+        effect: Effect::View,
+        params: &[req("ratio", ParamKind::Text, "画幅比例")],
+        run: pitch::aspect_ratio,
+    },
+    CommandSpec {
+        id: "pitch.topicSlide",
+        title: "控制指定非中心主题是否参与演说幻灯片生成，省略 enabled 则切换",
+        effect: Effect::View,
+        params: &[TOPIC, ENABLED],
+        run: pitch::topic_slide,
+    },
+    CommandSpec {
+        id: "pitch.imagePosition",
+        title: "设置演说幻灯片图片位置（auto/left/right/top/bottom/background），省略 topic 设全局默认",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "可选主题 ID；省略时设默认图片位置",
+            ),
+            req("position", ParamKind::Text, "图片位置"),
+        ],
+        run: pitch::image_position,
+    },
+    CommandSpec {
+        id: "pitch.listSlide",
+        title: "设置演说列表页样式（auto/bullet/numbered/card/grid/timeline），省略 topic 设全局默认",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "topic",
+                ParamKind::Topic,
+                "可选主题 ID；省略时设默认列表样式",
+            ),
+            req("style", ParamKind::Text, "列表样式"),
+        ],
+        run: pitch::list_slide,
+    },
+    CommandSpec {
+        id: "pitch.delivery",
+        title: "设置演说展示节奏（allAtOnce/byBranch/byTopic）",
+        effect: Effect::View,
+        params: &[req("mode", ParamKind::Text, "展示节奏模式")],
+        run: pitch::delivery,
+    },
+    CommandSpec {
+        id: "pitch.layout",
+        title: "设置演说页面布局（auto/title/split/list/gallery/focus），省略 topic 设全局默认",
+        effect: Effect::View,
+        params: &[
+            opt("topic", ParamKind::Topic, "可选主题 ID；省略时设默认布局"),
+            req("layout", ParamKind::Text, "页面布局"),
+        ],
+        run: pitch::layout,
+    },
+    CommandSpec {
+        id: "pitch.summarySlide",
+        title: "开启或关闭演说结尾总结页，省略 enabled 则切换",
+        effect: Effect::View,
+        params: &[ENABLED],
+        run: pitch::summary_slide,
+    },
+    CommandSpec {
+        id: "pitch.branding",
+        title: "开启或关闭演说品牌标识，并可选设置自定义标识文字",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("text", ParamKind::Text, "自定义品牌文字，空字符串清除"),
+        ],
+        run: pitch::branding,
     },
     CommandSpec {
         id: "zen.toggle",
