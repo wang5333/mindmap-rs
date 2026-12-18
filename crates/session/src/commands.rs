@@ -38,7 +38,7 @@ pub use structure::auto_balance;
 mod account_help_ext;
 mod ai_account_ext;
 mod ai_ops_ext;
-mod cloud_ai_ext;
+pub(crate) mod cloud_ai_ext;
 mod cloud_ext;
 mod media_elements;
 mod prefs_ext;
@@ -6433,11 +6433,32 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.agent",
-        title: "Xmind 智能体对话面板（可读写导图）",
+        title: "智能体对话面板：真实模型流式对话与受控命令提案（提案-确认-事务执行，写操作可撤销；未配置 provider 明确报错）",
         effect: Effect::View,
         params: &[
             ENABLED,
             opt("prompt", ParamKind::Text, "发送给智能体的对话内容"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：confirmProposals 确认并执行上一次返回的提案",
+            ),
+            opt(
+                "proposals",
+                ParamKind::Json,
+                "confirmProposals 时传入的提案数组（[{command,args}]）",
+            ),
+            opt(
+                "autoConfirm",
+                ParamKind::Bool,
+                "true 时模型提出的写操作立即经命令事务执行（省略则只返回提案不写入）",
+            ),
+            opt(
+                "sessionId",
+                ParamKind::Text,
+                "指定智能体会话 ID（默认当前会话）",
+            ),
+            opt("storeDir", ParamKind::Path, "会话持久化仓库目录"),
         ],
         run: cloud_ai_ext::ai_agent,
     },
@@ -6484,26 +6505,54 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.agent.sessions",
-        title: "管理智能体会话（每文件最多 50 个：list/create/switch/delete）",
+        title: "管理智能体会话：按文件隔离真实消息与上下文、持久化跨重启，每文件最多 50 个（list/create/switch/delete/messages）",
         effect: Effect::View,
         params: &[
-            opt("action", ParamKind::Text, "操作：list/create/switch/delete"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：list/create/switch/delete/messages",
+            ),
             opt("title", ParamKind::Text, "会话标题"),
             opt("id", ParamKind::Text, "会话 ID"),
+            opt("storeDir", ParamKind::Path, "会话持久化仓库目录"),
         ],
         run: ai_ops_ext::ai_agent_sessions,
     },
     CommandSpec {
         id: "ai.agent.connectors",
-        title: "配置智能体连接器（notion/webSearch/webRead）",
+        title: "配置并真实调用智能体连接器（notion 读写/webSearch 搜索/webRead 抓取；未授权或未配置明确报错）",
         effect: Effect::View,
         params: &[
+            opt("action", ParamKind::Text, "操作：list/configure/call"),
             opt(
                 "connector",
                 ParamKind::Text,
                 "连接器：notion/webSearch/webRead",
             ),
             ENABLED,
+            opt(
+                "endpoint",
+                ParamKind::Text,
+                "连接器服务端点（搜索服务/Notion API 或自托管兼容服务）",
+            ),
+            opt(
+                "tokenEnv",
+                ParamKind::Text,
+                "令牌环境变量名（绝不存明文令牌）",
+            ),
+            opt("url", ParamKind::Text, "webRead 抓取的 http(s) 链接"),
+            opt("query", ParamKind::Text, "webSearch 搜索词"),
+            opt("mode", ParamKind::Text, "notion 模式：read/write"),
+            opt("pageId", ParamKind::Text, "notion 页面 ID"),
+            opt("title", ParamKind::Text, "notion 写入页面标题"),
+            opt("content", ParamKind::Text, "notion 写入正文"),
+            opt("parentId", ParamKind::Text, "notion 父页面 ID"),
+            opt(
+                "maxChars",
+                ParamKind::Index,
+                "webRead 正文抽取字符上限（200-60000）",
+            ),
         ],
         run: ai_ops_ext::ai_agent_connectors,
     },
@@ -6535,7 +6584,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.createWithAI",
-        title: "一键生成导图（新建画布与结构化分支，可撤销）",
+        title: "一键生成导图：真实读取来源（文本/文件/链接/YouTube 字幕）后调用自选模型生成（未配置/抓取失败明确报错，可撤销）",
         effect: Effect::Edit,
         params: &[
             req("prompt", ParamKind::Text, "生成主题或提纲"),
@@ -6570,23 +6619,35 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.todo",
-        title: "AI 生成待办清单（带任务扩展，可撤销）",
+        title: "从真实上下文提取待办任务，预览确认后经命令事务写入（默认只预览不落笔）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
             opt("prompt", ParamKind::Text, "可选待办提示"),
             opt("count", ParamKind::Index, "待办数量 1–10"),
+            opt(
+                "confirm",
+                ParamKind::Bool,
+                "true 时确认写入（默认 false 只返回候选预览）",
+            ),
+            opt("autoConfirm", ParamKind::Bool, "同 confirm：确认后立即写入"),
         ],
         run: ai_ops_ext::ai_todo,
     },
     CommandSpec {
         id: "ai.explain",
-        title: "为主题生成解释（写入笔记或子主题，可撤销）",
+        title: "为主题生成真实模型解释：默认预览，确认后写入笔记或子主题（可撤销）",
         effect: Effect::Edit,
         params: &[
             TOPIC,
             opt("style", ParamKind::Text, "风格：concise/detailed/eli5"),
             opt("destination", ParamKind::Text, "位置：note/child"),
+            opt(
+                "confirm",
+                ParamKind::Bool,
+                "true 时确认写入（默认 false 只预览不写入）",
+            ),
+            opt("autoConfirm", ParamKind::Bool, "同 confirm：确认后立即写入"),
         ],
         run: ai_ops_ext::ai_explain,
     },
@@ -6633,6 +6694,11 @@ static REGISTRY: &[CommandSpec] = &[
                 "读取密钥的环境变量名（绝不存明文密钥）",
             ),
             opt("timeoutMs", ParamKind::Index, "请求超时毫秒（500–300000）"),
+            opt(
+                "usageEndpoint",
+                ParamKind::Text,
+                "自选服务的用量查询端点（ai.credits 如实展示；不配置则报告未知）",
+            ),
         ],
         run: crate::ai_provider::command_ai_provider,
     },
@@ -6660,28 +6726,43 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.credits",
-        title: "AI 点数查看、购买与消耗",
+        title: "AI 用量查看：如实展示自选服务真实用量或明确未知（本软件不绑定计费点数，purchase/consume 一律拒绝）",
         effect: Effect::View,
         params: &[
-            opt("action", ParamKind::Text, "操作：status/purchase/consume"),
-            opt("amount", ParamKind::Index, "点数数量"),
+            opt("action", ParamKind::Text, "操作：status"),
+            opt(
+                "amount",
+                ParamKind::Index,
+                "兼容参数（purchase/consume 一律拒绝）",
+            ),
         ],
         run: ai_account_ext::ai_credits,
     },
     CommandSpec {
         id: "ai.mapRefine",
-        title: "导图精修（规范化标题空白，可撤销）",
+        title: "导图精修：语义修改建议默认预览、确认后经命令事务写入（whitespace 为机械规范化路径）",
         effect: Effect::Edit,
         params: &[
             opt("topic", ParamKind::Topic, "可选分支主题，默认整张画布"),
             opt("prompt", ParamKind::Text, "可选精修提示"),
+            opt(
+                "strategy",
+                ParamKind::Text,
+                "策略：semantic（默认）/whitespace",
+            ),
+            opt(
+                "confirm",
+                ParamKind::Bool,
+                "true 时确认写入（默认 false 只预览建议）",
+            ),
+            opt("autoConfirm", ParamKind::Bool, "同 confirm：确认后立即写入"),
             SHEET,
         ],
         run: ai_account_ext::ai_map_refine,
     },
     CommandSpec {
         id: "ai.reorganize",
-        title: "重新组织整图或选中主题的子主题顺序与结构（可撤销）",
+        title: "重新组织整图或选中主题的子主题顺序与结构：alphabetical/reverse/shortestFirst 或 semantic 模型排序（引用保留，可撤销）",
         effect: Effect::Edit,
         params: &[
             opt("topic", ParamKind::Topic, "可选目标主题，默认中心主题"),
@@ -6707,13 +6788,21 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "ai.thinking",
-        title: "AI 思考过程面板（切换/复制/加入主题笔记，可撤销）",
+        title: "思考过程面板：展示真实 AI 活动轨迹（模型/用量/工具记录），复制/加入笔记真实有效，无记录明确报错",
         effect: Effect::Edit,
         params: &[
-            opt("action", ParamKind::Text, "操作：toggle/copy/addToNote"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：toggle/list/copy/addToNote",
+            ),
             ENABLED,
             opt("topic", ParamKind::Topic, "addToNote 时的目标主题"),
-            opt("content", ParamKind::Text, "自定义思考过程内容"),
+            opt(
+                "content",
+                ParamKind::Text,
+                "用户提供的思考内容（可选；无内容与无记录时明确报错）",
+            ),
         ],
         run: ai_account_ext::ai_thinking,
     },
@@ -6733,8 +6822,13 @@ static REGISTRY: &[CommandSpec] = &[
         title: "管理 Xmind Skill 与 CLI 工具安装状态",
         effect: Effect::View,
         params: &[
-            opt("action", ParamKind::Text, "操作：status/install/uninstall"),
-            opt("binaryPath", ParamKind::Path, "CLI 安装路径"),
+            opt(
+                "action",
+                ParamKind::Text,
+                "操作：status/install/uninstall/skillPackage",
+            ),
+            opt("binaryPath", ParamKind::Path, "mm 可执行文件来源路径"),
+            opt("targetDir", ParamKind::Path, "安装目录或使用包输出目录"),
         ],
         run: ai_account_ext::ai_cli,
     },
