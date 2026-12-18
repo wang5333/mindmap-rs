@@ -157,5 +157,20 @@
 - **验证证据**：
   - 集成测试：`crates/session/tests/it/share_ext.rs` 新增 `share_collaborate_invite_access_and_realtime_multi_session_conflict_sync` 与 `share_email_public_link_and_publish_produce_real_artifacts_and_enforce_revocation`，覆盖多会话邀请确认、只读成员越权拦截、并发三方合并与同节点冲突拦截、移除成员吊销访问、真实 PDF/PNG 附件与 `.eml` 校验、私密链接口令/过期/禁下载/吊销校验、静态发布网页 SVG 校验与取消发布物理删除。
   - 全量门禁：`cargo xtask gate` 通过。
+- **提交号**：`437b9ffb`
 - **残余未完成部分**：原生邮件客户端唤起集成与独立公网 HTTP/WebSocket 协作中继服务部署待后续服务端/桌面端扩展。
+
+### 12. #5 `app.enterLicense`、#505 `account.signIn`、#512 `help.feedback`（35/35 项 P0 全部清零）
+- **改前问题**：
+  - `app.enterLicense` 仅检查字符集与长度即宣称激活成功；
+  - `account.signIn` 仅检查邮箱格式即写入已登录，没有密码或服务端认证；
+  - `help.feedback` 仅把反馈追加到内存列表即回报提交，既没有落盘诊断包，也没有区分草稿与真实送达。
+- **改后实现**：
+  - `#5 app.enterLicense`：接入独立可验证的 HMAC-SHA256 离线签名序列号校验（`MM-<PLAN>-<SERIAL>-<16位HMAC>`）与自托管 HTTP 验签端点（`POST /license/verify`），篡改签名或方案不匹配立即拒绝；旧格式非签名序列号诚实标注 `verified: false, verificationMode: "unverified_legacy_key", openSourceFree: true`（在 `requireVerified: true` 时直接拒绝）。
+  - `#505 account.signIn`：接入本地持久化加盐万轮迭代 SHA-256 凭据库（`accounts.json`，绝不明文存储密码）支持 `register`/`login`，以及自托管 HTTP 认证端点（`POST /auth/login`）；错密码/未注册立即拒绝；无凭据本地名片模式诚实标注 `verified: false, authMode: "local_profile_unverified"`（在 `requireVerified: true` 时直接拒绝）。
+  - `#512 help.feedback`：每次调用均生成脱敏诊断包 JSON 原子落盘至磁盘，明确区分 `draft_saved`（无端点仅保存草稿）、`awaiting_confirmation`（有端点待 `confirmSend: true` 确认）与 `delivered`（用户确认后经 HTTP POST 真实送达并拿到远端工单号）。
+- **验证证据**：
+  - 集成测试：`license_hmac_verification_and_http_endpoint_reject_forged_keys`、`account_signin_real_credential_auth_and_feedback_draft_vs_http_delivery`。
+  - 全量门禁：`cargo xtask gate` 通过。
+- **残余未完成部分**：OAuth2 浏览器回调流与桌面端反馈预览确认弹窗待桌面端 UI 迭代衔接。
 

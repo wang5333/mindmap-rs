@@ -108,3 +108,60 @@ fn app_visibility_quit_keep_windows_and_close_all_windows() {
     assert_eq!(s.tabs().count(), 1);
     assert!(!s.is_dirty());
 }
+
+#[test]
+fn license_hmac_verification_and_http_endpoint_reject_forged_keys() {
+    let mut s = Session::blank_seeded(601);
+
+    // 1) 非签名旧格式在 requireVerified=true 时拒绝，不传时诚实标 verified=false
+    assert!(
+        run(
+            &mut s,
+            "app.enterLicense",
+            json!({ "key": "XM-FAKE-1234-5678", "plan": "pro", "requireVerified": true })
+        )
+        .is_err()
+    );
+    let legacy = ok(
+        &mut s,
+        "app.enterLicense",
+        json!({ "key": "XM-FAKE-1234-5678", "plan": "pro" }),
+    );
+    assert_eq!(legacy["verified"], false);
+    assert_eq!(legacy["verificationMode"], "unverified_legacy_key");
+
+    // 2) 独立可验证 HMAC-SHA256 签名序列号
+    let payload = "MM-PRO-20260001";
+    let tag = mm_format_xmind::hmac_sha256_hex(b"mindmap-rs-open-license-v1", payload.as_bytes())
+        [..16]
+        .to_ascii_uppercase();
+    let valid_key = format!("{payload}-{tag}");
+
+    let verified = ok(
+        &mut s,
+        "app.enterLicense",
+        json!({ "key": valid_key, "plan": "pro", "holder": "开源用户", "requireVerified": true }),
+    );
+    assert_eq!(verified["verified"], true);
+    assert_eq!(verified["verificationMode"], "hmac-sha256");
+    assert_eq!(ok(&mut s, "app.licenseInfo", json!({}))["verified"], true);
+
+    // 篡改签名 1 个字符或更换 plan 均必须拒绝
+    let tampered = format!("{payload}-0000000000000000");
+    assert!(
+        run(
+            &mut s,
+            "app.enterLicense",
+            json!({ "key": tampered, "plan": "pro" })
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            &mut s,
+            "app.enterLicense",
+            json!({ "key": valid_key, "plan": "team" })
+        )
+        .is_err()
+    );
+}

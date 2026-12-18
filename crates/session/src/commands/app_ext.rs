@@ -83,7 +83,7 @@ pub(super) fn app_subscription_info(
     }))
 }
 
-/// 3. `app.licenseInfo`：查询当前授权序列号与激活状态。
+/// 3. `app.licenseInfo`：查询当前授权序列号、验签状态与开源免费声明。
 pub(super) fn app_license_info(session: &mut Session, _args: &Args) -> Result<Value, CommandError> {
     let license = current_license(session);
     let active = license
@@ -98,8 +98,17 @@ pub(super) fn app_license_info(session: &mut Session, _args: &Args) -> Result<Va
     let holder = license
         .and_then(|m| m.get("holder").and_then(Value::as_str))
         .map(str::to_string);
+    let verified = license
+        .and_then(|m| m.get("verified").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let verification_mode = license
+        .and_then(|m| m.get("verificationMode").and_then(Value::as_str))
+        .unwrap_or("none");
     Ok(json!({
         "activated": active,
+        "verified": verified,
+        "verificationMode": verification_mode,
+        "openSourceFree": true,
         "plan": plan,
         "maskedKey": masked,
         "holder": holder,
@@ -109,11 +118,60 @@ pub(super) fn app_license_info(session: &mut Session, _args: &Args) -> Result<Va
     }))
 }
 
-/// 4. `app.enterLicense`：输入或移除授权序列号。
+fn license_plan_code(plan: &str) -> Option<&'static str> {
+    match plan {
+        "pro" => Some("PRO"),
+        "proPlus" => Some("PROPLUS"),
+        "team" => Some("TEAM"),
+        _ => None,
+    }
+}
+
+/// 校验独立开源 HMAC-SHA256 签名授权码：`MM-<PLAN_CODE>-<SERIAL>-<16位大写HMAC>`。
+fn verify_signed_license_key(
+    raw_key: &str,
+    expected_plan: &str,
+    secret: &str,
+) -> Result<(), CommandError> {
+    let parts: Vec<&str> = raw_key.split('-').collect();
+    if parts.len() != 4 || parts[0] != "MM" {
+        return Err(CommandError::BadArgs(
+            "签名序列号格式必须为 MM-<PLAN>-<SERIAL>-<16位HMAC>".into(),
+        ));
+    }
+    let Some(expected_code) = license_plan_code(expected_plan) else {
+        return Err(CommandError::BadArgs(format!(
+            "不支持的授权方案：{expected_plan}"
+        )));
+    };
+    if !parts[1].eq_ignore_ascii_case(expected_code) {
+        return Err(CommandError::BadArgs(format!(
+            "序列号方案代码 ({}) 与目标方案 ({expected_plan}) 不匹配",
+            parts[1]
+        )));
+    }
+    if parts[2].len() < 4 || !parts[2].chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(CommandError::BadArgs("序列号主体编号无效".into()));
+    }
+    let payload = format!("MM-{}-{}", expected_code, parts[2].to_ascii_uppercase());
+    let full_hmac = mm_format_xmind::hmac_sha256_hex(secret.as_bytes(), payload.as_bytes());
+    let expected_tag = full_hmac[..16].to_ascii_uppercase();
+    if !parts[3].eq_ignore_ascii_case(&expected_tag) {
+        return Err(CommandError::BadArgs(
+            "授权序列号密码学签名校验失败（序列号已被篡改或密钥不匹配）".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 4. `app.enterLicense`：输入或移除授权序列号（支持独立 HMAC-SHA256 离线验签与自托管 HTTP 验签端点）。
 pub(super) fn app_enter_license(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     if flag(args, "remove") == Some(true) {
         let cleared = json!({
             "active": false,
+            "verified": false,
+            "verificationMode": "none",
+            "openSourceFree": true,
             "plan": "free",
             "maskedKey": Value::Null,
             "holder": Value::Null,
@@ -144,8 +202,52 @@ pub(super) fn app_enter_license(session: &mut Session, args: &Args) -> Result<Va
     let holder = text(args, "holder")
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let require_verified = flag(args, "requireVerified") == Some(true);
+    let endpoint = text(args, "endpoint")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (verified, verification_mode) = if let Some(ep) = endpoint {
+        if !ep.starts_with("http://") && !ep.starts_with("https://") {
+            return Err(CommandError::BadArgs(
+                "验签 endpoint 必须以 http:// 或 https:// 开头".into(),
+            ));
+        }
+        let url = format!("{}/license/verify", ep.trim_end_matches('/'));
+        let resp = crate::ai_provider::http_post_json(
+            &url,
+            &[],
+            &json!({ "key": raw_key, "plan": plan, "holder": holder }),
+            10_000,
+        )?;
+        if resp.get("valid").and_then(Value::as_bool) != Some(true) {
+            let reason = resp
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("授权服务端拒绝该序列号");
+            return Err(CommandError::BadArgs(format!(
+                "在线授权校验未通过：{reason}"
+            )));
+        }
+        (true, "self_hosted_http")
+    } else if raw_key.starts_with("MM-") || require_verified {
+        let secret = text(args, "secretEnv")
+            .and_then(|env_name| std::env::var(env_name).ok())
+            .or_else(|| std::env::var("MINDMAP_LICENSE_SECRET").ok())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "mindmap-rs-open-license-v1".to_string());
+        verify_signed_license_key(raw_key, plan, &secret)?;
+        (true, "hmac-sha256")
+    } else {
+        // 兼容非签名旧格式序列号，但诚实标注未经过密码学/服务端验签
+        (false, "unverified_legacy_key")
+    };
+
     let state = json!({
         "active": true,
+        "verified": verified,
+        "verificationMode": verification_mode,
+        "openSourceFree": true,
         "plan": plan,
         "maskedKey": mask_license(raw_key),
         "holder": holder,

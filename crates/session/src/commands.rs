@@ -5598,13 +5598,13 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "app.enterLicense",
-        title: "输入或移除授权序列号",
+        title: "输入或移除授权序列号（支持 HMAC-SHA256 离线验签与自托管 HTTP 验签）",
         effect: Effect::View,
         params: &[
             opt(
                 "key",
                 ParamKind::Text,
-                "授权序列号（至少 8 位字母数字或连字符）",
+                "授权序列号（MM-<PLAN>-<SERIAL>-<HMAC> 支持密码学验签）",
             ),
             opt(
                 "plan",
@@ -5613,6 +5613,13 @@ static REGISTRY: &[CommandSpec] = &[
             ),
             opt("holder", ParamKind::Text, "可选授权持有人"),
             opt("remove", ParamKind::Bool, "true 移除当前授权"),
+            opt(
+                "requireVerified",
+                ParamKind::Bool,
+                "true 时强制要求验签通过",
+            ),
+            opt("secretEnv", ParamKind::Text, "可选离线验签密钥环境变量名"),
+            opt("endpoint", ParamKind::Text, "可选自托管 HTTP 验签端点"),
         ],
         run: app_ext::app_enter_license,
     },
@@ -6677,9 +6684,10 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "account.signIn",
-        title: "账号登录（邮箱/手机号/账号/Google/Apple）",
+        title: "账号注册/登录（支持本地加盐哈希凭据库校验与自托管 HTTP 认证）",
         effect: Effect::View,
         params: &[
+            opt("action", ParamKind::Text, "login（默认）/register"),
             opt(
                 "method",
                 ParamKind::Text,
@@ -6687,7 +6695,19 @@ static REGISTRY: &[CommandSpec] = &[
             ),
             opt("identifier", ParamKind::Text, "账号/手机号/邮箱"),
             opt("email", ParamKind::Text, "邮箱地址"),
+            opt(
+                "password",
+                ParamKind::Text,
+                "登录或注册密码（绝不明文存储）",
+            ),
             opt("name", ParamKind::Text, "显示名称"),
+            opt("endpoint", ParamKind::Text, "可选自托管 HTTP 身份认证端点"),
+            opt(
+                "requireVerified",
+                ParamKind::Bool,
+                "true 时禁止未验证本地名片",
+            ),
+            opt("storeDir", ParamKind::Path, "可选本地凭据库目录"),
         ],
         run: ai_account_ext::account_sign_in,
     },
@@ -6741,7 +6761,7 @@ static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: "help.feedback",
-        title: "提交问题反馈（可选附带诊断数据）",
+        title: "生成脱敏诊断草稿包，并支持用户确认后向自托管端点真实送达",
         effect: Effect::View,
         params: &[
             req("message", ParamKind::Text, "反馈正文"),
@@ -6753,8 +6773,12 @@ static REGISTRY: &[CommandSpec] = &[
             opt(
                 "includeDiagnostics",
                 ParamKind::Bool,
-                "是否附带诊断数据，默认 true",
+                "是否附带脱敏诊断数据，默认 true",
             ),
+            opt("outputPath", ParamKind::Path, "可选诊断草稿 JSON 输出路径"),
+            opt("endpoint", ParamKind::Text, "可选自托管 HTTP 反馈接收端点"),
+            opt("confirmSend", ParamKind::Bool, "true 确认发送至 endpoint"),
+            opt("storeDir", ParamKind::Path, "可选持久化目录"),
         ],
         run: account_help_ext::help_feedback,
     },

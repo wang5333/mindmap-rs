@@ -479,8 +479,42 @@ pub(super) fn ai_cli(session: &mut Session, args: &Args) -> Result<Value, Comman
     }
 }
 
-/// 9. `account.signIn`：账号登录（邮箱/手机号/账号/Google/Apple）。
+fn hash_account_password(salt: &str, password: &str) -> String {
+    let mut cur = mm_format_xmind::sha256_hex(format!("{salt}:{password}").as_bytes());
+    for _ in 0..10_000 {
+        cur = mm_format_xmind::sha256_hex(format!("{salt}:{cur}").as_bytes());
+    }
+    cur
+}
+
+fn load_accounts_db(root: &std::path::Path) -> Result<Map<String, Value>, CommandError> {
+    let path = root.join("accounts.json");
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .ok_or_else(|| CommandError::Io("本地账号凭据库损坏".into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn save_accounts_db(root: &std::path::Path, db: &Map<String, Value>) -> Result<(), CommandError> {
+    std::fs::create_dir_all(root)?;
+    let bytes = serde_json::to_vec_pretty(&Value::Object(db.clone()))
+        .map_err(|e| CommandError::Internal(format!("序列化账号库失败：{e}")))?;
+    crate::store::write_atomic(&root.join("accounts.json"), &bytes)?;
+    Ok(())
+}
+
+/// 9. `account.signIn`：支持本地加盐多轮哈希账号注册/校验、自托管 HTTP 身份认证与显式区分未验签离线名片。
 pub(super) fn account_sign_in(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let action = text(args, "action").unwrap_or("login");
+    if !matches!(action, "login" | "register") {
+        return Err(CommandError::BadArgs(format!(
+            "action 仅支持 login/register，收到 {action}"
+        )));
+    }
     let method = text(args, "method").unwrap_or("email");
     if !SIGN_IN_METHODS.contains(&method) {
         return Err(CommandError::BadArgs(format!(
@@ -498,13 +532,144 @@ pub(super) fn account_sign_in(session: &mut Session, args: &Args) -> Result<Valu
             "email 登录方式要求有效的邮箱地址".into(),
         ));
     }
-    let display_name = text(args, "name")
+    let id_key = identifier.to_lowercase();
+    let password = text(args, "password");
+    let endpoint = text(args, "endpoint")
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(identifier);
+        .filter(|s| !s.is_empty());
+    let require_verified = flag(args, "requireVerified") == Some(true);
+
+    let (verified, auth_mode, display_name, session_token) = if let Some(ep) = endpoint {
+        if !ep.starts_with("http://") && !ep.starts_with("https://") {
+            return Err(CommandError::BadArgs(
+                "认证 endpoint 必须以 http:// 或 https:// 开头".into(),
+            ));
+        }
+        let pw = password.ok_or_else(|| {
+            CommandError::BadArgs("使用自托管认证端点登录时必须提供 password".into())
+        })?;
+        let url = format!("{}/auth/login", ep.trim_end_matches('/'));
+        let resp = crate::ai_provider::http_post_json(
+            &url,
+            &[],
+            &json!({ "method": method, "identifier": id_key, "password": pw }),
+            10_000,
+        )?;
+        if resp.get("authenticated").and_then(Value::as_bool) != Some(true) {
+            let reason = resp
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("用户名或密码错误");
+            return Err(CommandError::BadArgs(format!("身份验证未通过：{reason}")));
+        }
+        let remote_name = resp
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| text(args, "name").map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or(identifier)
+            .to_string();
+        let tok = resp
+            .get("token")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                format!(
+                    "tok-{}",
+                    &mm_format_xmind::sha256_hex(
+                        format!("{id_key}:{}", crate::cloud_store::now_ms()).as_bytes()
+                    )[..24]
+                )
+            });
+        (true, "self_hosted_http", remote_name, Some(tok))
+    } else if action == "register" {
+        let pw = password
+            .filter(|p| p.chars().count() >= 6)
+            .ok_or_else(|| CommandError::BadArgs("注册账号时 password 至少需要 6 个字符".into()))?;
+        let root = crate::cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+        let mut db = load_accounts_db(&root)?;
+        if db.contains_key(&id_key) {
+            return Err(CommandError::BadArgs(format!("账号 {identifier} 已存在")));
+        }
+        let name = text(args, "name")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(identifier)
+            .to_string();
+        let salt = format!(
+            "acc-{}",
+            &mm_format_xmind::sha256_hex(
+                format!("{id_key}:{}", crate::cloud_store::now_ms()).as_bytes()
+            )[..16]
+        );
+        let hash = hash_account_password(&salt, pw);
+        db.insert(
+            id_key.clone(),
+            json!({
+                "identifier": id_key,
+                "method": method,
+                "name": name,
+                "salt": salt,
+                "passwordHash": hash,
+                "createdAtMs": crate::cloud_store::now_ms(),
+            }),
+        );
+        save_accounts_db(&root, &db)?;
+        let tok = format!(
+            "tok-{}",
+            &mm_format_xmind::sha256_hex(format!("{salt}:{hash}").as_bytes())[..24]
+        );
+        (true, "local_credential", name, Some(tok))
+    } else if let Some(pw) = password {
+        let root = crate::cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+        let db = load_accounts_db(&root)?;
+        let record = db.get(&id_key).and_then(Value::as_object).ok_or_else(|| {
+            CommandError::BadArgs(format!(
+                "账号 {identifier} 尚未注册，请先使用 action=\"register\" 创建账号"
+            ))
+        })?;
+        let salt = record.get("salt").and_then(Value::as_str).unwrap_or("");
+        let expected_hash = record
+            .get("passwordHash")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let actual_hash = hash_account_password(salt, pw);
+        if actual_hash != expected_hash {
+            return Err(CommandError::BadArgs("密码错误，身份认证失败".into()));
+        }
+        let name = record
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| text(args, "name"))
+            .unwrap_or(identifier)
+            .to_string();
+        let tok = format!(
+            "tok-{}",
+            &mm_format_xmind::sha256_hex(
+                format!("{salt}:{expected_hash}:{}", crate::cloud_store::now_ms()).as_bytes()
+            )[..24]
+        );
+        (true, "local_credential", name, Some(tok))
+    } else if require_verified {
+        return Err(CommandError::BadArgs(
+            "requireVerified=true 时必须提供 password（本地凭据库）或自托管 endpoint 进行真实身份验证"
+                .into(),
+        ));
+    } else {
+        let name = text(args, "name")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(identifier)
+            .to_string();
+        // 兼容无密码本地名片模式，诚实标注未经过身份验证
+        (false, "local_profile_unverified", name, None)
+    };
 
     let mut state = load_account_state(session);
     state.insert("signedIn".into(), json!(true));
+    state.insert("verified".into(), json!(verified));
+    state.insert("authMode".into(), json!(auth_mode));
     state.insert("method".into(), json!(method));
     state.insert("identifier".into(), json!(identifier));
     state.insert("name".into(), json!(display_name));
@@ -512,13 +677,16 @@ pub(super) fn account_sign_in(session: &mut Session, args: &Args) -> Result<Valu
         "plan".into(),
         json!(state.get("plan").and_then(Value::as_str).unwrap_or("free")),
     );
-    save_account_state(session, state.clone())?;
+    save_account_state(session, state)?;
 
     Ok(json!({
         "signedIn": true,
+        "verified": verified,
+        "authMode": auth_mode,
         "method": method,
         "identifier": identifier,
         "name": display_name,
+        "sessionToken": session_token,
     }))
 }
 

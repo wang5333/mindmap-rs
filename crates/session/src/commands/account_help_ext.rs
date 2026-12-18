@@ -226,7 +226,7 @@ pub(super) fn help_user_guide(_session: &mut Session, args: &Args) -> Result<Val
     }))
 }
 
-/// 6. `help.feedback`：提交问题反馈（可选附带诊断数据）。
+/// 6. `help.feedback`：生成脱敏诊断包落盘，明确区分本地草稿保存、用户确认与自托管端点真实送达。
 pub(super) fn help_feedback(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let message = text(args, "message")
         .map(str::trim)
@@ -246,6 +246,9 @@ pub(super) fn help_feedback(session: &mut Session, args: &Args) -> Result<Value,
             "arch": std::env::consts::ARCH,
             "sheetCount": session.doc().sheets().len(),
             "topicCount": session.doc().live_count(),
+            "dirty": session.is_dirty(),
+            "pendingSyncCount": crate::cloud_store::pending_queue_count(session),
+            "sanitized": true,
         }))
     } else {
         None
@@ -258,12 +261,70 @@ pub(super) fn help_feedback(session: &mut Session, args: &Args) -> Result<Value,
         .cloned()
         .unwrap_or_default();
     let ticket_id = format!("fb-{}", list.len() + 1);
+    let endpoint = text(args, "endpoint")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let confirm_send = flag(args, "confirmSend") == Some(true);
+
+    // 始终将脱敏反馈与诊断包持久化写盘，便于用户审查或离线提交
+    let root = crate::cloud_store::resolve_store_dir(session, text(args, "storeDir"))?;
+    let fb_dir = root.join("feedback");
+    std::fs::create_dir_all(&fb_dir)?;
+    let draft_path = text(args, "outputPath")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| fb_dir.join(format!("{ticket_id}.json")));
+    if let Some(parent) = draft_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let payload = json!({
+        "ticketId": ticket_id,
+        "category": category,
+        "message": message,
+        "includeDiagnostics": include_diagnostics,
+        "diagnostics": diagnostics,
+        "createdAtMs": crate::cloud_store::now_ms(),
+    });
+    let payload_bytes = serde_json::to_vec_pretty(&payload)
+        .map_err(|e| CommandError::Internal(format!("序列化反馈诊断包失败：{e}")))?;
+    crate::store::write_atomic(&draft_path, &payload_bytes)?;
+
+    let (delivery_status, delivered, needs_confirmation, remote_ticket_id) =
+        match (endpoint, confirm_send) {
+            (Some(ep), true) => {
+                if !ep.starts_with("http://") && !ep.starts_with("https://") {
+                    return Err(CommandError::BadArgs(
+                        "反馈 endpoint 必须以 http:// 或 https:// 开头".into(),
+                    ));
+                }
+                let url = format!("{}/feedback", ep.trim_end_matches('/'));
+                let resp = crate::ai_provider::http_post_json(&url, &[], &payload, 10_000)?;
+                if resp.get("accepted").and_then(Value::as_bool) == Some(false) {
+                    return Err(CommandError::BadArgs("远端反馈服务拒绝了本次提交".into()));
+                }
+                let remote_id = resp
+                    .get("ticketId")
+                    .or_else(|| resp.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                ("delivered", true, false, remote_id)
+            }
+            (Some(_), false) => ("awaiting_confirmation", false, true, None),
+            (None, _) => ("draft_saved", false, false, None),
+        };
+
     let entry = json!({
         "ticketId": ticket_id,
         "category": category,
         "message": message,
         "includeDiagnostics": include_diagnostics,
         "diagnostics": diagnostics,
+        "deliveryStatus": delivery_status,
+        "delivered": delivered,
+        "draftPath": draft_path.display().to_string(),
+        "remoteTicketId": remote_ticket_id,
     });
     list.push(entry.clone());
     state.insert("feedbacks".into(), json!(list));
@@ -274,6 +335,11 @@ pub(super) fn help_feedback(session: &mut Session, args: &Args) -> Result<Value,
         "category": category,
         "includeDiagnostics": include_diagnostics,
         "diagnostics": diagnostics,
+        "deliveryStatus": delivery_status,
+        "delivered": delivered,
+        "needsConfirmation": needs_confirmation,
+        "draftPath": draft_path.display().to_string(),
+        "remoteTicketId": remote_ticket_id,
         "totalSubmitted": list.len(),
     }))
 }
