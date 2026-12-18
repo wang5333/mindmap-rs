@@ -202,7 +202,7 @@ fn insert_embed_link_and_link_open_actions() {
     let v = ok(
         &mut s,
         "insert.embedLink",
-        json!({ "topic": r, "url": "https://example.com/video", "width": 640, "height": 360 }),
+        json!({ "topic": r, "url": "https://example.com/video", "width": 640, "height": 360, "fetch": false }),
     );
     assert_eq!(v["changed"], true);
     assert_eq!(v["href"], "https://example.com/video");

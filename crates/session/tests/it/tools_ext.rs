@@ -35,7 +35,7 @@ fn image_change_web_video_and_outline_insert_elements() {
     let vid = ok(
         &mut s,
         "insert.webVideo",
-        json!({ "topic": t, "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "autoplay": true }),
+        json!({ "topic": t, "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "autoplay": true, "fetch": false }),
     );
     assert_eq!(vid["provider"], "youtube");
     assert_eq!(vid["autoplay"], true);
