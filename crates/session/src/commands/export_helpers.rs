@@ -121,11 +121,12 @@ const IMAGE_BRANDING_KEY: &str = "imageExportBranding";
 
 /// 图片导出的叠加层：画布水印（可开关）与署名标识。
 pub(crate) fn export_overlays(session: &Session, sheet_idx: usize, branding: bool) -> Overlays {
-    let strip = session
-        .preference(REMOVE_WATERMARK_KEY)
-        .and_then(|v| v.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    // 偏好形状有布尔与对象两种历史写法（export.removeWatermark 存布尔），都认。
+    let strip = match session.preference(REMOVE_WATERMARK_KEY) {
+        Some(Value::Bool(b)) => *b,
+        Some(v) => v.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        None => false,
+    };
     let branding_spec = if branding {
         session
             .preference(IMAGE_BRANDING_KEY)
@@ -205,11 +206,11 @@ pub(crate) fn print_watermark_overlay(
 
 /// 打印时是否关闭画布水印（print.watermark 关闭 + export.removeWatermark 都尊重）。
 pub(crate) fn print_strip_watermark(session: &Session) -> bool {
-    session
-        .preference(REMOVE_WATERMARK_KEY)
-        .and_then(|v| v.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+    match session.preference(REMOVE_WATERMARK_KEY) {
+        Some(Value::Bool(b)) => *b,
+        Some(v) => v.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        None => false,
+    }
 }
 
 /// 分支导出的 PDF：分支布局 + 附加物中落在分支范围内的部分。

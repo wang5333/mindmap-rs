@@ -7,7 +7,7 @@
 use super::fields::{Owner, extension, set_extension, unknown_shape};
 use super::{Args, flag, id_of, index, required_topic, sheet, text, write_export};
 use crate::{CommandError, Session};
-use mm_export::{pdf_from_jpegs, text_image_page};
+use mm_export::{PdfImagePage, pdf_from_jpegs, text_image_page};
 use mm_model::{Op, TopicKey};
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -740,31 +740,25 @@ pub(super) fn export_pdf(session: &mut Session, args: &Args) -> Result<Value, Co
         .title
         .clone()
         .unwrap_or_else(|| "甘特图".to_string());
-    let header = format!("{title} - 甘特图（{} 项任务）", rows.len());
-    let mut lines: Vec<(usize, String)> = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let depth = row["depth"].as_u64().unwrap_or(0) as usize;
-        let t = row["title"].as_str().unwrap_or("");
-        let status = row["status"].as_str().unwrap_or("todo");
-        let start = row["start"]
-            .as_u64()
-            .map_or_else(|| "-".into(), |n| n.to_string());
-        let due = row["due"]
-            .as_u64()
-            .map_or_else(|| "-".into(), |n| n.to_string());
-        let pct = row["progress"]
-            .as_f64()
-            .map_or(0, |p| (p * 100.0).round() as u64);
-        lines.push((depth, format!("{t} [{status}] {pct}% ({start} -> {due})")));
-    }
-    let page = text_image_page(&header, &lines).map_err(CommandError::BadArgs)?;
+    // 真实甘特图渲染：与 gantt.exportImage 同一幅时间轴图（任务条+依赖箭头+日期刻度），
+    // 栅格化成 JPEG 装进 PDF——不再是纯文字页。
+    let tasks = super::tools_ext::collect_gantt_tasks(session, sheet_idx);
+    let task_count = tasks.len();
+    let (svg, _, _) = mm_export::render_gantt_svg(&title, &tasks);
+    let (jpeg, width, height) = mm_export::svg_to_raster(&svg, mm_export::RasterFormat::Jpeg)
+        .map_err(CommandError::BadArgs)?;
+    let page = PdfImagePage {
+        jpeg,
+        width,
+        height,
+    };
     let bytes = pdf_from_jpegs(&[page])
         .ok_or_else(|| CommandError::BadArgs("生成甘特图 PDF 失败".into()))?;
     write_export(path, &bytes, overwrite)?;
     Ok(json!({
         "path": path_str,
         "sheetIndex": sheet_idx,
-        "tasks": rows.len(),
+        "tasks": task_count.max(rows.len()),
         "pages": 1,
         "bytes": bytes.len(),
     }))

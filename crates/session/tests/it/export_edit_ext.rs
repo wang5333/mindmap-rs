@@ -136,7 +136,12 @@ fn export_zone_renders_svg_and_png() {
     assert_eq!(res["format"], "svg");
     assert_eq!(res["items"], 1);
     let svg = std::fs::read_to_string(&svg_path).unwrap();
-    assert!(svg.contains("viewBox=\"10.0 20.0 300.0 180.0\""));
+    // P1 攻坚后专区导出是真正的视口裁切：viewBox 归一化到专区大小（含 8px 留白边），
+    // 画面只含专区内内容；像素级裁切证据见 p1_export.rs 的 p1_zone_export_crops_pixels。
+    assert!(
+        svg.contains("viewBox=\"0 0 316.0 196.0\"") || svg.contains("viewBox=\"0 0 316 196\""),
+        "专区视口应为 300+16 × 180+16"
+    );
 
     let png_path = dir.path("zone-export.png");
     let png_res = ok(

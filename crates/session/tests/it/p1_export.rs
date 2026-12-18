@@ -75,7 +75,10 @@ fn p1_numbering_boundary_callout_rendered() {
         "id":"r","title":"中心","children":{"attached":[
             {"id":"b1","title":"甲","boundaries":[{"id":"bd1","range":"(0,1)","title":"组合"}],
              "extensions":[{"provider":"org.xmind.ui.numbering","content":{"pattern":"numeral-arabic"}}],
-             "children":{"callout":[{"id":"c1","title":"注意"}]}},
+             "children":{
+               "callout":[{"id":"c1","title":"注意"}],
+               "attached":[{"id":"x1","title":"小一"},{"id":"x2","title":"小二"}]
+             }},
             {"id":"b2","title":"乙","extensions":[{"provider":"org.xmind.ui.numbering","content":{"pattern":"numeral-arabic"}}]},
             {"id":"b3","title":"丙","extensions":[{"provider":"org.xmind.ui.numbering","content":{"pattern":"numeral-roman","tiered":true}}]}
         ]}}}]"#;
@@ -91,7 +94,7 @@ fn p1_numbering_boundary_callout_rendered() {
     assert!(svg.contains(">I.<"), "丙的罗马编号 I. 缺失");
     // 外框：标题「组合」与圆角矩形。
     assert!(svg.contains("组合"), "外框标题缺失");
-    assert!(svg.contains("fill-opacity="0.06""), "外框默认填充缺失");
+    assert!(svg.contains("fill-opacity=\"0.06\""), "外框默认填充缺失");
     // 标注：「注意」与引线。
     assert!(svg.contains("注意"), "标注标题缺失");
     assert_eq!(v["skippedCallouts"], 0);
@@ -182,7 +185,11 @@ fn first_embedded_jpeg(bytes: &[u8]) -> Vec<u8> {
 fn p1_image_content_scope_real_output() {
     let dir = TempDir::new("p1-scope");
     let mut s = launch_plan(); // 两张画布
-    ok(&mut s, "export.image.content", json!({ "content": "allSheets" }));
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "allSheets" }),
+    );
     let path = dir.path("all.png");
     let v = ok(&mut s, "export.png", json!({ "path": path }));
     assert_eq!(v["content"], "allSheets");
@@ -196,12 +203,28 @@ fn p1_image_content_scope_real_output() {
     }
 
     // branch 模式：输出选中分支，像素画布比全图小。
-    ok(&mut s, "export.image.content", json!({ "content": "branch" }));
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "branch" }),
+    );
     let b1 = id(&mut s, "内容");
     let full_path = dir.path("full.png");
-    ok(&mut s, "export.image.content", json!({ "content": "currentSheet" }));
-    ok(&mut s, "export.png", json!({ "path": full_path, "overwrite": true }));
-    ok(&mut s, "export.image.content", json!({ "content": "branch" }));
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "currentSheet" }),
+    );
+    ok(
+        &mut s,
+        "export.png",
+        json!({ "path": full_path, "overwrite": true }),
+    );
+    ok(
+        &mut s,
+        "export.image.content",
+        json!({ "content": "branch" }),
+    );
     let br_path = dir.path("br.png");
     let bv = ok(
         &mut s,
@@ -269,7 +292,10 @@ fn p1_branding_pixel_difference_and_position() {
     let w = brand.width();
     let left = count_diff(0..w / 2);
     let right = count_diff(w / 2..w);
-    assert!(right > left, "bottomRight 署名差异必须在右侧 ({right} vs {left})");
+    assert!(
+        right > left,
+        "bottomRight 署名差异必须在右侧 ({right} vs {left})"
+    );
 }
 
 /// #74：画布水印真实平铺绘制，removeWatermark 后像素恢复。
@@ -322,7 +348,11 @@ fn p1_branch_export_pdf_office_textbundle() {
 
     // PDF：真实单页 PDF，内容是分支图。
     let pdf_path = dir.path("b.pdf");
-    let v = ok(&mut s, "export.branch", json!({ "topic": b1, "path": pdf_path }));
+    let v = ok(
+        &mut s,
+        "export.branch",
+        json!({ "topic": b1, "path": pdf_path }),
+    );
     assert_eq!(v["format"], "pdf");
     let bytes = std::fs::read(&pdf_path).unwrap();
     assert!(bytes.starts_with(b"%PDF-"));
@@ -330,30 +360,48 @@ fn p1_branch_export_pdf_office_textbundle() {
 
     // DOCX：解包断言标题进 document.xml。
     let docx_path = dir.path("b.docx");
-    ok(&mut s, "export.branch", json!({ "topic": b1, "path": docx_path }));
+    ok(
+        &mut s,
+        "export.branch",
+        json!({ "topic": b1, "path": docx_path }),
+    );
     let xml = zip_entry_text(&std::fs::read(&docx_path).unwrap(), "word/document.xml");
     assert!(xml.contains("产品规划"));
     assert!(xml.contains("需求调研"));
 
     // XLSX：sharedStrings 或行内标题。
     let xlsx_path = dir.path("b.xlsx");
-    ok(&mut s, "export.branch", json!({ "topic": b1, "path": xlsx_path }));
-    let sheet_xml = zip_entry_text(&std::fs::read(&xlsx_path).unwrap(), "xl/worksheets/sheet1.xml");
-    let shared = zip_entry_text(&std::fs::read(&xlsx_path).unwrap(), "xl/sharedStrings.xml");
+    ok(
+        &mut s,
+        "export.branch",
+        json!({ "topic": b1, "path": xlsx_path }),
+    );
+    let sheet_xml = zip_entry_text(
+        &std::fs::read(&xlsx_path).unwrap(),
+        "xl/worksheets/sheet1.xml",
+    );
     assert!(
-        sheet_xml.contains("产品规划") || shared.contains("产品规划"),
-        "XLSX 必须包含分支标题"
+        sheet_xml.contains("产品规划"),
+        "XLSX 工作表必须包含分支标题（inlineStr）"
     );
 
     // PPTX：幻灯片 XML。
     let pptx_path = dir.path("b.pptx");
-    ok(&mut s, "export.branch", json!({ "topic": b1, "path": pptx_path }));
+    ok(
+        &mut s,
+        "export.branch",
+        json!({ "topic": b1, "path": pptx_path }),
+    );
     let slide1 = zip_entry_text(&std::fs::read(&pptx_path).unwrap(), "ppt/slides/slide1.xml");
     assert!(slide1.contains("产品规划"));
 
     // TextBundle：目录里有 text.md 且只有分支内容。
     let tb_path = dir.path("b.textbundle");
-    let v = ok(&mut s, "export.branch", json!({ "topic": b1, "path": tb_path }));
+    let v = ok(
+        &mut s,
+        "export.branch",
+        json!({ "topic": b1, "path": tb_path }),
+    );
     assert_eq!(v["format"], "textbundle");
     let md = std::fs::read_to_string(std::path::Path::new(&tb_path).join("text.md")).unwrap();
     assert!(md.contains("产品规划"));
@@ -400,6 +448,36 @@ fn zip_entry_bytes(zip_bytes: &[u8], name: &str) -> Vec<u8> {
     panic!("包内缺少 {name}")
 }
 
+/// 数 zip 包里以 prefix 开头、.xml 结尾的条目数（Stored 包扫描）。
+fn count_zip_entries(zip_bytes: &[u8], prefix: &str) -> usize {
+    let mut count = 0usize;
+    let mut pos = 0usize;
+    while pos + 30 <= zip_bytes.len() {
+        if zip_bytes[pos..pos + 4] != [0x50, 0x4B, 0x03, 0x04] {
+            break;
+        }
+        let le16 = |i: usize| u16::from_le_bytes([zip_bytes[pos + i], zip_bytes[pos + i + 1]]);
+        let le32 = |i: usize| {
+            u32::from_le_bytes([
+                zip_bytes[pos + i],
+                zip_bytes[pos + i + 1],
+                zip_bytes[pos + i + 2],
+                zip_bytes[pos + i + 3],
+            ])
+        };
+        let size = le32(18) as usize;
+        let name_len = le16(26) as usize;
+        let extra_len = le16(28) as usize;
+        let entry_name =
+            String::from_utf8_lossy(&zip_bytes[pos + 30..pos + 30 + name_len]).into_owned();
+        if entry_name.starts_with(prefix) && entry_name.ends_with(".xml") {
+            count += 1;
+        }
+        pos = pos + 30 + name_len + extra_len + size;
+    }
+    count
+}
+
 /// #78：专区导出按边界裁切像素。
 #[test]
 fn p1_zone_export_crops_pixels() {
@@ -444,7 +522,7 @@ fn p1_zone_export_crops_pixels() {
         json!({ "zone": zone_id, "path": svg_path }),
     );
     let svg = std::fs::read_to_string(&svg_path).unwrap();
-    assert!(svg.contains("viewBox="0 0"), "SVG 必须有归一化视口");
+    assert!(svg.contains("viewBox=\"0 0"), "SVG 必须有归一化视口");
 }
 
 /// #83：copyAsImage 引擎层产出真实 PNG 字节，clipboard 尝试有明确成败回报。
@@ -453,7 +531,11 @@ fn p1_copy_as_image_engine_bytes_and_clipboard_report() {
     let mut s = Session::blank();
     let r = root(&mut s, 0);
     let b1 = add(&mut s, &r, "拷贝分支");
-    let v = ok(&mut s, "export.copyAsImage", json!({ "topic": b1, "clipboard": true }));
+    let v = ok(
+        &mut s,
+        "export.copyAsImage",
+        json!({ "topic": b1, "clipboard": true }),
+    );
     // dataUrl 是真实 PNG（可解码）。
     let data_url = v["dataUrl"].as_str().unwrap();
     let b64 = data_url.strip_prefix("data:image/png;base64,").unwrap();
@@ -512,15 +594,6 @@ fn p1_powerpoint_pitch_sequence() {
     );
 }
 
-fn count_zip_entries(zip_bytes: &[u8], prefix: &str) -> usize {
-    let cursor = std::io::Cursor::new(zip_bytes);
-    let mut archive = zip::ZipArchive::new(cursor).unwrap();
-    archive
-        .file_names()
-        .filter(|n| n.starts_with(prefix) && n.ends_with(".xml"))
-        .count()
-}
-
 /// #62：customTheme 字段保真往返。
 #[test]
 fn p1_custom_theme_roundtrip_fidelity() {
@@ -547,5 +620,8 @@ fn p1_custom_theme_roundtrip_fidelity() {
         applied, exported["theme"],
         "回读应用后画布 theme 必须与导出字段完全一致"
     );
-    assert!(v["fidelity"].as_bool().unwrap_or(true), "导出应报告保真信息");
+    assert!(
+        v["fidelity"].as_bool().unwrap_or(true),
+        "导出应报告保真信息"
+    );
 }

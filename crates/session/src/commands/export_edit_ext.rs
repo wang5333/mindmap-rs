@@ -3,7 +3,7 @@
 
 use super::{Args, flag, id_of, required_topic, sheet, text, topic, write_export};
 use crate::{CommandError, Session};
-use mm_export::{RasterFormat, svg_with_images};
+use mm_export::RasterFormat;
 use mm_layout::{EstimateMeasurer, Metrics, layout_branch, layout_sheet};
 use mm_model::{Op, TopicKey};
 use serde_json::{Value, json};
