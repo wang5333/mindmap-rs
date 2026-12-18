@@ -1529,6 +1529,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: office::export_excel,
     },
     CommandSpec {
+        id: "export.powerpoint",
+        title: "导出演说为 PowerPoint（.pptx）：每个普通子主题一页，标题为主题",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .pptx 文件路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: office::export_powerpoint,
+    },
+    CommandSpec {
         id: "file.export.svg",
         title: "导出 SVG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
         effect: Effect::File,
