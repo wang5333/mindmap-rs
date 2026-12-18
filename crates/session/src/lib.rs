@@ -600,6 +600,56 @@ impl Session {
         self.active = old_active;
     }
 
+    /// 保存窗口里所有「有保存位置且有修改」的标签页，返回各页的编号、路径和是否写盘。
+    ///
+    /// 供 CLI 的 `--save` 使用；`file.save` 仍然只保存当前页。有未命名（没有保存位置）
+    /// 的脏页时整次拒绝并报出是第几页：不能静默跳过它，也不能只保存一部分。
+    pub fn save_dirty_tabs(&mut self) -> Result<Vec<SavedTab>, CommandError> {
+        let mut untitled = Vec::new();
+        for (index, tab) in self.tabs().enumerate() {
+            if tab.is_dirty() && tab.path().is_none() {
+                untitled.push(index + 1);
+            }
+        }
+        if !untitled.is_empty() {
+            let pages: Vec<String> = untitled.iter().map(usize::to_string).collect();
+            return Err(CommandError::BadArgs(format!(
+                "第 {} 个标签页有未保存的修改，但没有保存位置；请先用 file.saveAs 指定路径（不会保存任何标签页）",
+                pages.join("、")
+            )));
+        }
+        let targets: Vec<(usize, PathBuf)> = self
+            .tabs()
+            .enumerate()
+            .filter(|(_, tab)| tab.is_dirty())
+            .filter_map(|(index, tab)| tab.path().map(|path| (index, path.to_path_buf())))
+            .collect();
+        let mut saved = Vec::with_capacity(targets.len());
+        for (index, path) in targets {
+            let tab = self
+                .tab_mut(index)
+                .ok_or_else(|| CommandError::Internal(format!("标签页编号 {index} 越界")))?;
+            let written = tab.save_to(&path, true)?;
+            saved.push(SavedTab {
+                index,
+                path,
+                written,
+            });
+        }
+        Ok(saved)
+    }
+
+    /// 按窗口里的标签页编号取可变引用（0 是第一个标签）。
+    fn tab_mut(&mut self, index: usize) -> Option<&mut Session> {
+        if index == self.active {
+            Some(self)
+        } else if index < self.active {
+            self.inactive.get_mut(index)
+        } else {
+            self.inactive.get_mut(index - 1)
+        }
+    }
+
     /// 保存到 `path`。返回是否真的写了磁盘。
     ///
     /// - 没有改动的文档原样写回打开时的字节。
@@ -706,6 +756,14 @@ fn new_sheet(
         root,
         extra: sheet_extra(),
     })
+}
+
+/// [`Session::save_dirty_tabs`] 保存的一个标签页。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedTab {
+    pub index: usize,
+    pub path: PathBuf,
+    pub written: bool,
 }
 
 pub struct NoteRow<'a> {

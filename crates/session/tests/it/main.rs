@@ -703,6 +703,90 @@ fn save_as_does_not_overwrite_another_file_unless_told_to() {
 }
 
 #[test]
+fn save_dirty_tabs_saves_every_dirty_page_with_a_path() {
+    let dir = TempDir::new("save-dirty-tabs");
+    let a_path = dir.path("a.xmind");
+    let b_path = dir.path("b.xmind");
+
+    let mut a = Session::blank_seeded(1);
+    let a_root = root(&mut a, 0);
+    ok(
+        &mut a,
+        "topic.setTitle",
+        json!({ "topic": a_root, "title": "甲根" }),
+    );
+    add(&mut a, &a_root, "待剪切");
+    ok(&mut a, "file.saveAs", json!({ "path": a_path }));
+    let mut b = Session::blank_seeded(2);
+    let b_root = root(&mut b, 0);
+    ok(
+        &mut b,
+        "topic.setTitle",
+        json!({ "topic": b_root, "title": "乙根" }),
+    );
+    ok(&mut b, "file.saveAs", json!({ "path": b_path }));
+
+    let mut s = Session::open(std::path::Path::new(&a_path)).unwrap();
+    let cut = id(&mut s, "待剪切");
+    ok(&mut s, "edit.cut", json!({ "topic": cut }));
+    ok(&mut s, "file.newTab", json!({}));
+    ok(&mut s, "file.open", json!({ "path": b_path }));
+    let b_root = root(&mut s, 0);
+    ok(&mut s, "edit.paste", json!({ "topic": b_root }));
+    ok(&mut s, "window.prevTab", json!({}));
+    assert_eq!(s.tabs().filter(|tab| tab.is_dirty()).count(), 2);
+
+    let saved = s.save_dirty_tabs().unwrap();
+    assert_eq!(
+        saved.iter().map(|tab| tab.index).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert!(saved.iter().all(|tab| tab.written));
+    assert!(s.tabs().all(|tab| !tab.is_dirty()), "两页都存好了");
+
+    let mut reopened = Session::open(std::path::Path::new(&b_path)).unwrap();
+    assert_eq!(tree(&mut reopened, 0), "乙根\n  待剪切");
+    let mut reopened_a = Session::open(std::path::Path::new(&a_path)).unwrap();
+    assert_eq!(tree(&mut reopened_a, 0), "甲根");
+}
+
+#[test]
+fn save_dirty_tabs_refuses_a_dirty_page_without_a_path() {
+    let dir = TempDir::new("save-dirty-untitled");
+    let a_path = dir.path("a.xmind");
+    let mut a = Session::blank_seeded(3);
+    let a_root = root(&mut a, 0);
+    add(&mut a, &a_root, "甲");
+    ok(&mut a, "file.saveAs", json!({ "path": a_path }));
+    let before = std::fs::read(&a_path).unwrap();
+
+    let mut s = Session::open(std::path::Path::new(&a_path)).unwrap();
+    let a_root = root(&mut s, 0);
+    ok(
+        &mut s,
+        "topic.setTitle",
+        json!({ "topic": a_root, "title": "甲改" }),
+    );
+    ok(&mut s, "file.newTab", json!({}));
+    let new_root = root(&mut s, 0);
+    add(&mut s, &new_root, "未命名页的改动");
+
+    let error = s.save_dirty_tabs().unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("第 2 个标签页"), "{message}");
+    assert!(message.contains("没有保存位置"), "{message}");
+    assert!(s.is_dirty(), "拒绝后修改还在");
+    assert_eq!(std::fs::read(&a_path).unwrap(), before, "没有只保存一部分");
+
+    let b_path = dir.path("b.xmind");
+    ok(&mut s, "file.saveAs", json!({ "path": b_path }));
+    add(&mut s, &new_root, "未命名页的改动 2");
+    let saved = s.save_dirty_tabs().unwrap();
+    assert_eq!(saved.len(), 2);
+    assert!(s.tabs().all(|tab| !tab.is_dirty()));
+}
+
+#[test]
 fn new_and_open_ask_before_dropping_unsaved_changes() {
     let dir = TempDir::new("unsaved");
     let mut s = launch_plan();
