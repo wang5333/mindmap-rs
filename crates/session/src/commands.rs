@@ -35,6 +35,7 @@ mod selection;
 mod sheet_fields;
 pub(super) mod structure;
 pub use structure::auto_balance;
+mod ai_ops_ext;
 mod cloud_ai_ext;
 mod cloud_ext;
 mod media_elements;
@@ -6298,6 +6299,125 @@ static REGISTRY: &[CommandSpec] = &[
         effect: Effect::View,
         params: &[opt("mode", ParamKind::Text, "模式：fast/deep，省略时切换")],
         run: cloud_ai_ext::ai_agent_depth,
+    },
+    CommandSpec {
+        id: "ai.agent.attachments",
+        title: "管理智能体附件（最多 5 个：list/add/remove/clear）",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：list/add/remove/clear"),
+            opt("name", ParamKind::Text, "附件名称"),
+            opt("path", ParamKind::Path, "附件路径"),
+            opt("kind", ParamKind::Text, "附件类型"),
+            opt("id", ParamKind::Text, "附件 ID"),
+        ],
+        run: ai_ops_ext::ai_agent_attachments,
+    },
+    CommandSpec {
+        id: "ai.agent.sessions",
+        title: "管理智能体会话（每文件最多 50 个：list/create/switch/delete）",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：list/create/switch/delete"),
+            opt("title", ParamKind::Text, "会话标题"),
+            opt("id", ParamKind::Text, "会话 ID"),
+        ],
+        run: ai_ops_ext::ai_agent_sessions,
+    },
+    CommandSpec {
+        id: "ai.agent.connectors",
+        title: "配置智能体连接器（notion/webSearch/webRead）",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "connector",
+                ParamKind::Text,
+                "连接器：notion/webSearch/webRead",
+            ),
+            ENABLED,
+        ],
+        run: ai_ops_ext::ai_agent_connectors,
+    },
+    CommandSpec {
+        id: "ai.agent.review",
+        title: "确认/撤回智能体改动并提交反馈",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "操作：accept/revert/feedback"),
+            opt("feedback", ParamKind::Text, "确认附言"),
+            opt("rating", ParamKind::Text, "评价：up/down"),
+            opt("comment", ParamKind::Text, "反馈说明"),
+        ],
+        run: ai_ops_ext::ai_agent_review,
+    },
+    CommandSpec {
+        id: "ai.createWithAI",
+        title: "一键生成导图（新建画布与结构化分支，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            req("prompt", ParamKind::Text, "生成主题或提纲"),
+            opt("source", ParamKind::Text, "来源：text/file/link/youtube"),
+            opt("structure", ParamKind::Text, "导图结构 ID"),
+            opt("language", ParamKind::Text, "输出语言"),
+            opt("title", ParamKind::Text, "新画布标题"),
+        ],
+        run: ai_ops_ext::ai_create_with_ai,
+    },
+    CommandSpec {
+        id: "ai.workBreakdown",
+        title: "AI 工作分解（在主题下生成子任务，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("prompt", ParamKind::Text, "可选分解提示"),
+            opt("count", ParamKind::Index, "子任务数量 1–10"),
+        ],
+        run: ai_ops_ext::ai_work_breakdown,
+    },
+    CommandSpec {
+        id: "ai.growIdeas",
+        title: "AI 扩展想法（在主题下生成灵感分支，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("prompt", ParamKind::Text, "可选灵感提示"),
+            opt("count", ParamKind::Index, "灵感数量 1–10"),
+        ],
+        run: ai_ops_ext::ai_grow_ideas,
+    },
+    CommandSpec {
+        id: "ai.todo",
+        title: "AI 生成待办清单（带任务扩展，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("prompt", ParamKind::Text, "可选待办提示"),
+            opt("count", ParamKind::Index, "待办数量 1–10"),
+        ],
+        run: ai_ops_ext::ai_todo,
+    },
+    CommandSpec {
+        id: "ai.explain",
+        title: "为主题生成解释（写入笔记或子主题，可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("style", ParamKind::Text, "风格：concise/detailed/eli5"),
+            opt("destination", ParamKind::Text, "位置：note/child"),
+        ],
+        run: ai_ops_ext::ai_explain,
+    },
+    CommandSpec {
+        id: "ai.generateContent",
+        title: "使用 AI 为主题生成结构化内容（可撤销）",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            req("prompt", ParamKind::Text, "生成提示"),
+            opt("mode", ParamKind::Text, "模式：children/note"),
+            opt("count", ParamKind::Index, "子主题数量 1–10"),
+        ],
+        run: ai_ops_ext::ai_generate_content,
     },
 ];
 
