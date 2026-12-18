@@ -522,6 +522,18 @@ pub(super) fn insert_web_link(session: &mut Session, args: &Args) -> Result<Valu
     Ok(Value::Null)
 }
 
+/// 移除贴纸、图片或方程（连同 org.xmind.ui.mathJax 扩展），保留包内资源与其他字段。
+pub(super) fn remove_sticker_image(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let owner = Owner::Topic(key);
+    let image_changed = set_field(session, owner, "image", None)?;
+    let math_changed = set_extension(session, owner, "org.xmind.ui.mathJax", None)?;
+    Ok(json!({ "changed": image_changed || math_changed }))
+}
+
 /// 移除链接（网页、主题、本地文件链接），连同链接预览数据。附件拒绝。
 pub(super) fn remove_link(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let key = required_topic(session, args, "topic")?;

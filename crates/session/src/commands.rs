@@ -2503,6 +2503,13 @@ static REGISTRY: &[CommandSpec] = &[
         run: elements::remove_link,
     },
     CommandSpec {
+        id: "edit.removeStickerImage",
+        title: "移除主题上的贴纸、图片或方程（连同公式扩展），保留包内共享资源与其他字段",
+        effect: Effect::Edit,
+        params: &[TOPIC],
+        run: elements::remove_sticker_image,
+    },
+    CommandSpec {
         id: "numbering.setPattern",
         title: "设置编号格式",
         effect: Effect::Edit,

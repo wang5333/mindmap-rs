@@ -295,6 +295,72 @@ fn save_audio_exports_audionotes_resource_and_guards_overwrite() {
 }
 
 #[test]
+fn remove_sticker_image_clears_image_and_equation_with_undo_redo() {
+    // 1. 普通图片/贴纸移除，保留其他字段与包内共享资源
+    let pkg = resource_package(
+        r#"[{"id":"s","rootTopic":{"id":"r","title":"根","unknown":{"k":1},"image":{"src":"xap:resources/data.bin","width":120},"children":{"attached":[{"id":"eq","title":"公式","image":{"src":"xap:resources/data.bin","isMathJaxImage":true},"extensions":[{"provider":"org.xmind.ui.mathJax","content":{"content":"E=mc^2"}},{"provider":"org.xmind.ui.keep","content":{"v":1}}]},{"id":"plain","title":"纯文本"}]}}}]"#,
+    );
+    let mut s = Session::from_bytes(pkg).unwrap();
+    let before = s.doc().clone();
+
+    // 无图片/方程时幂等，不产生撤销记录
+    assert_eq!(
+        ok(&mut s, "edit.removeStickerImage", json!({"topic":"plain"}))["changed"],
+        false
+    );
+    assert!(!s.can_undo() && !s.is_dirty());
+
+    // 移除普通图片
+    assert_eq!(
+        ok(&mut s, "edit.removeStickerImage", json!({"topic":"r"}))["changed"],
+        true
+    );
+    assert_eq!(field(&s, "r", "image"), None);
+    assert_eq!(field(&s, "r", "unknown"), Some(json!({"k":1})));
+    assert_eq!(
+        ok(&mut s, "edit.removeStickerImage", json!({"topic":"r"}))["changed"],
+        false
+    );
+
+    // 撤销恢复普通图片
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    assert!(!s.is_dirty());
+
+    // 移除方程：同时清除 isMathJaxImage 与 org.xmind.ui.mathJax，但保留其他扩展
+    assert_eq!(
+        ok(&mut s, "edit.removeStickerImage", json!({"topic":"eq"}))["changed"],
+        true
+    );
+    assert_eq!(field(&s, "eq", "image"), None);
+    assert_eq!(
+        field(&s, "eq", "extensions"),
+        Some(json!([{"provider":"org.xmind.ui.keep","content":{"v":1}}]))
+    );
+
+    // 一步撤销同时恢复方程图片与 mathJax 扩展
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(field(&s, "eq", "image"), None);
+
+    // 保存后包内共享资源仍完好
+    let dir = TempDir::new("remove-sticker-image");
+    let out = dir.path("out.xmind");
+    ok(&mut s, "file.saveAs", json!({"path": out}));
+    let saved = Session::open(PathBuf::from(out).as_path()).unwrap();
+    assert_eq!(field(&saved, "eq", "image"), None);
+    assert_eq!(
+        saved
+            .package()
+            .entry_bytes("resources/data.bin")
+            .unwrap()
+            .unwrap(),
+        b"\0\xff\n"
+    );
+}
+
+#[test]
 fn preview_missing_topic() {
     let pkg = resource_package(&json!([{"id":"s","rootTopic":{"id":"r"}}]).to_string());
     let mut s = Session::from_bytes(pkg).unwrap();
