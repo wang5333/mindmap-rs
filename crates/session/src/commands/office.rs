@@ -51,3 +51,18 @@ pub(super) fn export_word(session: &mut Session, args: &Args) -> Result<Value, C
         "unconfirmed": OFFICE_NOTE,
     }))
 }
+
+pub(super) fn export_excel(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let (path_str, path) = destination(args, "xlsx")?;
+    let index = sheet(session, args)?;
+    let root = root_of(session, index)?;
+    let (bytes, stats) = mm_export::xlsx(session.doc(), root).map_err(CommandError::BadArgs)?;
+    store::write_atomic(path, &bytes)?;
+    Ok(json!({
+        "path": path_str,
+        "topics": stats.topics,
+        "skippedTopics": stats.skipped_topics,
+        "skippedRichNotes": stats.skipped_rich_notes,
+        "unconfirmed": OFFICE_NOTE,
+    }))
+}

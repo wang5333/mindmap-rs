@@ -1518,6 +1518,17 @@ static REGISTRY: &[CommandSpec] = &[
         run: office::export_word,
     },
     CommandSpec {
+        id: "export.excel",
+        title: "导出为 Excel（.xlsx）：A 列深度、B 列标题、C 列纯文本备注",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .xlsx 文件路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: office::export_excel,
+    },
+    CommandSpec {
         id: "file.export.svg",
         title: "导出 SVG；联系线与联系标题不画，条数见 skippedRelationships 与 skippedRelationshipTitles",
         effect: Effect::File,
