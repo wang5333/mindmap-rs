@@ -24,6 +24,7 @@ mod print_ext;
 mod relationship;
 mod resources;
 mod rich_elements;
+mod share_ext;
 mod sheet_fields;
 mod structure;
 mod structure_ext;

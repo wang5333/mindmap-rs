@@ -38,6 +38,7 @@ pub use structure::auto_balance;
 mod media_elements;
 mod prefs_ext;
 mod print_ext;
+mod share_ext;
 mod structure_ext;
 mod style;
 mod task;
@@ -5728,6 +5729,127 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: print_ext::print_zone,
+    },
+    CommandSpec {
+        id: "print.gantt",
+        title: "打印当前画布甘特图（支持缩放与分页），可选输出 .pdf 文件",
+        effect: Effect::File,
+        params: &[
+            SHEET,
+            opt("path", ParamKind::Path, "可选输出 .pdf 路径"),
+            OVERWRITE,
+        ],
+        run: share_ext::print_gantt,
+    },
+    CommandSpec {
+        id: "print.watermark",
+        title: "设置打印与导出水印（大小 small/medium/large、深浅 light/dark）",
+        effect: Effect::View,
+        params: &[
+            ENABLED,
+            opt("size", ParamKind::Text, "small/medium/large"),
+            opt("tone", ParamKind::Text, "light/dark"),
+            opt("text", ParamKind::Text, "水印文字"),
+        ],
+        run: share_ext::print_watermark,
+    },
+    CommandSpec {
+        id: "share.collaborate",
+        title: "上传并开启云端协作，可选邀请初始协作者",
+        effect: Effect::View,
+        params: &[
+            opt("emails", ParamKind::Json, "协作者邮箱字符串数组"),
+            opt("role", ParamKind::Text, "editor 或 viewer（默认）"),
+        ],
+        run: share_ext::share_collaborate,
+    },
+    CommandSpec {
+        id: "share.email",
+        title: "通过 E-mail 分享当前导图",
+        effect: Effect::View,
+        params: &[
+            req("to", ParamKind::Text, "收件人邮箱"),
+            opt("subject", ParamKind::Text, "邮件主题"),
+            opt("body", ParamKind::Text, "邮件正文"),
+            opt("format", ParamKind::Text, "xmind（默认）/pdf/png/markdown"),
+        ],
+        run: share_ext::share_email,
+    },
+    CommandSpec {
+        id: "share.customizeMenu",
+        title: "自定义分享菜单显示或隐藏的分享项",
+        effect: Effect::View,
+        params: &[
+            opt("items", ParamKind::Json, "完整启用的分享项数组"),
+            opt("toggle", ParamKind::Text, "切换单个分享项"),
+            opt("reset", ParamKind::Bool, "true 恢复默认菜单"),
+        ],
+        run: share_ext::share_customize_menu,
+    },
+    CommandSpec {
+        id: "share.gallery",
+        title: "投稿当前导图至图库、查询状态或撤回投稿",
+        effect: Effect::View,
+        params: &[
+            opt("action", ParamKind::Text, "submit（默认）/withdraw/status"),
+            opt("title", ParamKind::Text, "投稿标题"),
+            opt("category", ParamKind::Text, "投稿分类"),
+            opt("description", ParamKind::Text, "投稿简介"),
+        ],
+        run: share_ext::share_gallery,
+    },
+    CommandSpec {
+        id: "share.social",
+        title: "分享到社交平台（facebook/x/pinterest/evernote/biggerplate/blog）",
+        effect: Effect::View,
+        params: &[
+            req(
+                "platform",
+                ParamKind::Text,
+                "facebook/x/pinterest/evernote/biggerplate/blog",
+            ),
+            opt("message", ParamKind::Text, "附言内容"),
+        ],
+        run: share_ext::share_social,
+    },
+    CommandSpec {
+        id: "share.publicLink",
+        title: "生成或切换公开/私密分享链接及下载/密码/有效期选项",
+        effect: Effect::View,
+        params: &[
+            opt("visibility", ParamKind::Text, "public（默认）/private/off"),
+            opt("allowDownload", ParamKind::Bool, "是否允许下载"),
+            opt("password", ParamKind::Text, "访问密码"),
+            opt("expiresInDays", ParamKind::Index, "有效天数"),
+        ],
+        run: share_ext::share_public_link,
+    },
+    CommandSpec {
+        id: "share.embedLink",
+        title: "生成可嵌入网页的 iframe 分享代码",
+        effect: Effect::View,
+        params: &[
+            opt("width", ParamKind::Index, "宽度 200–3840，默认 800"),
+            opt("height", ParamKind::Index, "高度 200–2160，默认 600"),
+            opt("interactive", ParamKind::Bool, "是否允许交互，默认 true"),
+        ],
+        run: share_ext::share_embed_link,
+    },
+    CommandSpec {
+        id: "share.publish",
+        title: "发布导图到网络、取消发布或控制允许编辑与评论",
+        effect: Effect::View,
+        params: &[
+            opt(
+                "published",
+                ParamKind::Bool,
+                "true 发布，false 取消发布，省略切换",
+            ),
+            opt("allowEdit", ParamKind::Bool, "是否允许网络编辑"),
+            opt("allowComment", ParamKind::Bool, "是否允许评论"),
+            opt("slug", ParamKind::Text, "自定义访问短名"),
+        ],
+        run: share_ext::share_publish,
     },
     CommandSpec {
         id: "style.rel.shape",
