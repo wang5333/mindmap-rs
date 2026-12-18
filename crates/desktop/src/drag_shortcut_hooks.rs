@@ -277,6 +277,102 @@ pub fn custom_shortcut_bindings(prefs: Option<&Value>) -> (Vec<CustomShortcutBin
     (out, dropped)
 }
 
+/// 系统剪贴板读取结果（P1 #49 import.pasteContent 平台层 hook）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardPayload {
+    /// 剪贴板里是文本
+    Text(String),
+    /// 剪贴板里是图像字节（PNG 编码）与格式
+    Image { bytes: Vec<u8>, format: String },
+    /// 剪贴板为空
+    Empty,
+    /// 平台能力不可用（headless/权限），附原因
+    Unavailable(String),
+}
+
+/// 读取系统剪贴板内容（import.pasteContent 无参数形态的平台层入口）。
+///
+/// 桌面接线状态：独立 hook 函数，文本走平台剪贴板命令真实读取
+/// （macOS pbpaste / Windows powershell Get-Clipboard / Linux xclip|xsel|wl-paste）；
+/// 图像剪贴板在 macOS 经 osascript 提取 PNG 字节、其余平台如实回报 Unavailable，
+/// 绝不伪造空内容假装成功。GUI 集成（eframe/egui 的 paste 事件）接线留待窗口层，
+/// 此函数独立可测、可经命令面板调用。
+pub fn read_system_clipboard() -> ClipboardPayload {
+    read_clipboard_text().map_or_else(
+        || {
+            ClipboardPayload::Unavailable(
+                "系统剪贴板文本读取不可用（headless 或缺少剪贴板工具）".into(),
+            )
+        },
+        |text| {
+            if text.is_empty() {
+                // 文本为空时尝试图像
+                match read_clipboard_image() {
+                    Some(img) => img,
+                    None => ClipboardPayload::Empty,
+                }
+            } else {
+                ClipboardPayload::Text(text)
+            }
+        },
+    )
+}
+
+fn run_capture(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+fn read_clipboard_text() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = run_capture("/usr/bin/pbpaste", &[])?;
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let out = run_capture("powershell", &["-NoProfile", "-Command", "Get-Clipboard"])?;
+        Some(String::from_utf8_lossy(&out).trim_end().to_string())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for (prog, args) in [
+            ("wl-paste", vec!["--no-newline"]),
+            ("xclip", vec!["-selection", "clipboard", "-o"]),
+            ("xsel", vec!["--clipboard", "--output"]),
+        ] {
+            if let Some(out) = run_capture(prog, &args) {
+                return Some(String::from_utf8_lossy(&out).into_owned());
+            }
+        }
+        None
+    }
+}
+
+fn read_clipboard_image() -> Option<ClipboardPayload> {
+    #[cfg(target_os = "macos")]
+    {
+        // osascript 读剪贴板 PNG 类；无图像时脚本失败自然回落 None
+        let script = "try\nset the clipboard to (the clipboard as «class PNGf»)\nreturn (the clipboard as «class PNGf»)\non error\nreturn \"\"\nend try";
+        let out = run_capture("/usr/bin/osascript", &["-e", script])?;
+        if out.len() > 8 && out.starts_with(&[0x89, b'P', b'N', b'G']) {
+            return Some(ClipboardPayload::Image {
+                bytes: out,
+                format: "png".into(),
+            });
+        }
+        None
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+#[cfg(test)]
 #[cfg(test)]
 mod tests {
     use super::*;

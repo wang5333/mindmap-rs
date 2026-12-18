@@ -1436,3 +1436,380 @@ fn p1_39_unknown_structure_explicitly_refused_not_flattened() {
         "错误必须说明原因：{msg}"
     );
 }
+
+// ---------- #45 import.customTheme xtheme zip 解包与字段保真 ----------
+
+#[test]
+fn p1_45_custom_theme_xtheme_zip_unpacks_resources_and_preserves_fields() {
+    // 原版 .xtheme 是 zip 包：theme.json + 资源条目（背景/标记图）。
+    // corpus 无原版样本（已核对 corpus/real 与 corpus/synthetic 均不含 .xtheme），
+    // 结构按公开格式知识构造合成样本验证，字段保真未经原版确认如实标注。
+    let theme_json = r##"{
+        "id": "theme-custom-1",
+        "title": "暮光",
+        "theme": {
+            "map": {"properties": {"svg:fill": "#1a1a2e"}},
+            "centralTopic": {
+                "properties": {"svg:fill": "#16213e", "fo:color": "#eaeaea"},
+                "background": {"type": "bitmap", "xap:resources": "resources/bg.png"}
+            },
+            "customVendorField": {"nested": {"keep": [1, 2, 3]}}
+        }
+    }"##;
+    let xtheme_zip = stored_zip(&[
+        ("theme.json", theme_json.as_bytes()),
+        ("resources/bg.png", b"png-bytes-bg"),
+    ]);
+    let dir = TempDir::new("p1-45-theme");
+    let path = dir.path("dusk.xtheme");
+    std::fs::write(&path, &xtheme_zip).unwrap();
+
+    let mut s = Session::blank();
+    let v = ok(
+        &mut s,
+        "import.customTheme",
+        json!({"path": path, "apply": true}),
+    );
+    assert_eq!(v["applied"], true);
+    // zip 内的资源字节必须真实迁入当前文档包（按重写后的引用逐字节验证）
+    assert!(
+        v["resourcesMigrated"].as_u64().unwrap() >= 1,
+        "资源迁移计数"
+    );
+    // 未知字段（customVendorField）必须原样保留
+    let sheet0 = &s.doc().sheets()[0];
+    let theme = sheet0.extra.get("theme").expect("theme 必须应用到画布");
+    assert_eq!(
+        theme.pointer("/customVendorField/nested/keep"),
+        Some(&json!([1, 2, 3])),
+        "未知字段必须保真"
+    );
+    assert_eq!(
+        theme.pointer("/map/properties/svg:fill"),
+        Some(&json!("#1a1a2e")),
+        "样式字段必须保真"
+    );
+    // 资源引用必须重写为新包内 URI，且解出的字节与源文件逐字节一致
+    let bg_ref = theme
+        .pointer("/centralTopic/background/xap:resources")
+        .and_then(Value::as_str);
+    let r = bg_ref.expect("背景资源引用必须保留");
+    assert!(
+        r.starts_with("xap:resources/"),
+        "资源引用必须重写为包内 URI：{r}"
+    );
+    let entry_name = r.strip_prefix("xap:").unwrap();
+    assert_eq!(
+        s.package().entry_bytes(entry_name).unwrap().as_deref(),
+        Some(b"png-bytes-bg".as_slice()),
+        "迁入资源的字节必须与源逐字节一致"
+    );
+    // 导出往返保真：导出后主题字段无丢失
+    let out_path = dir.path("roundtrip.xtheme");
+    ok(
+        &mut s,
+        "export.customTheme",
+        json!({"path": out_path, "overwrite": true}),
+    );
+    let roundtrip_bytes = std::fs::read(&out_path).unwrap();
+    let roundtrip_text = if roundtrip_bytes.starts_with(b"PK\x03\x04") {
+        let salvaged = mm_format_xmind::salvage_zip_entries(&roundtrip_bytes).unwrap();
+        salvaged
+            .entries
+            .get("theme.json")
+            .map(|b| String::from_utf8_lossy(b).to_string())
+            .unwrap_or_default()
+    } else {
+        String::from_utf8_lossy(&roundtrip_bytes).to_string()
+    };
+    let rt: Value = serde_json::from_str(&roundtrip_text).unwrap();
+    assert_eq!(
+        rt.pointer("/theme/customVendorField/nested/keep")
+            .or_else(|| rt.pointer("/customVendorField/nested/keep")),
+        Some(&json!([1, 2, 3])),
+        "往返保真：未知字段不能丢"
+    );
+}
+
+#[test]
+fn p1_45_custom_theme_plain_json_still_works() {
+    let json_text = r##"{"title":"纯色","theme":{"map":{"properties":{"svg:fill":"#ffffff"}}}}"##;
+    let mut s = Session::blank();
+    let v = ok(&mut s, "import.customTheme", json!({"text": json_text}));
+    assert_eq!(v["name"], "纯色");
+    let theme = s.doc().sheets()[0].extra.get("theme").unwrap();
+    assert_eq!(
+        theme.pointer("/map/properties/svg:fill"),
+        Some(&json!("#ffffff"))
+    );
+}
+
+// ---------- #46 import.template 附件/扩展资源引用重写核对 ----------
+
+#[test]
+fn p1_46_template_rewrites_attachment_and_extension_resource_refs() {
+    // 模板含包内附件（attachment-meta 扩展带 resource/entry 引用）与图片：
+    // 导入后所有 xap: 引用都必须重写到新包内 URI 且字节真实存在。
+    let dir = TempDir::new("p1-46-tmpl");
+    let template_path = dir.path("tpl.xmind");
+    // 先造一个带附件和图片的模板文档
+    let mut maker = Session::blank();
+    let mr = root(&mut maker, 0);
+    let att = add(&mut maker, &mr, "附件主题");
+    let doc_file = dir.path("docs.txt");
+    std::fs::write(
+        &doc_file,
+        b"\xe9\x99\x84\xe4\xbb\xb6\xe5\xad\x97\xe8\x8a\x82\xe5\x86\x85\xe5\xae\xb9",
+    )
+    .unwrap();
+    ok(
+        &mut maker,
+        "import.dragFile",
+        json!({"parent": att, "path": doc_file, "mode": "attachment"}),
+    );
+    let pic = add(&mut maker, &mr, "图片主题");
+    let png_file = dir.path("pic.png");
+    std::fs::write(&png_file, b"image-bytes").unwrap();
+    ok(
+        &mut maker,
+        "insert.localImage",
+        json!({"topic": pic, "path": png_file}),
+    );
+    ok(&mut maker, "file.saveAs", json!({"path": template_path}));
+
+    let mut s = Session::blank();
+    let v = ok(&mut s, "import.template", json!({"path": template_path}));
+    assert!(
+        v["importedResources"].as_u64().unwrap() >= 2,
+        "模板资源必须迁移"
+    );
+    // 导入的画布中，所有 xap: 引用都必须在当前包内可解出真实字节
+    let sheet_idx = s.doc().sheets().len() - 1;
+    let sheet = &s.doc().sheets()[sheet_idx];
+    let mut refs: Vec<String> = Vec::new();
+    for key in s.doc().walk(sheet.root) {
+        if let Some(t) = s.doc().topic(key) {
+            collect_xap_refs_map(&t.extra, &mut refs);
+        }
+    }
+    assert!(!refs.is_empty(), "模板导入后必须存在资源引用");
+    for r in &refs {
+        let entry = r.strip_prefix("xap:").unwrap_or(r);
+        assert!(
+            s.package().entry_bytes(entry).ok().flatten().is_some(),
+            "引用 {r} 必须在包内解出真实字节（悬空引用禁止）"
+        );
+    }
+}
+
+fn collect_xap_refs_map(obj: &serde_json::Map<String, Value>, out: &mut Vec<String>) {
+    for x in obj.values() {
+        collect_xap_refs(x, out);
+    }
+}
+
+fn collect_xap_refs(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if s.starts_with("xap:") => out.push(s.clone()),
+        Value::Array(arr) => arr.iter().for_each(|x| collect_xap_refs(x, out)),
+        Value::Object(obj) => obj.values().for_each(|x| collect_xap_refs(x, out)),
+        _ => {}
+    }
+}
+
+// ---------- #43 import.textBundle 嵌套资源与引用重写核对 ----------
+
+#[test]
+fn p1_43_textbundle_nested_assets_and_reference_rewrite() {
+    // 嵌套 assets 子目录引用必须正确映射（不是只按文件名拍平）
+    let dir = TempDir::new("p1-43-tb");
+    let bundle = dir.path("doc.textbundle");
+    std::fs::create_dir_all(format!("{bundle}/assets/diagrams")).unwrap();
+    std::fs::write(
+        format!("{bundle}/text.md"),
+        "# 规格\n\n- 概览 ![架构](assets/diagrams/arch.png)\n- 详情见附件\n",
+    )
+    .unwrap();
+    std::fs::write(
+        format!("{bundle}/assets/diagrams/arch.png"),
+        b"arch-png-bytes",
+    )
+    .unwrap();
+    std::fs::write(format!("{bundle}/assets/spec.pdf"), b"pdf-bytes").unwrap();
+
+    let mut s = Session::blank();
+    let v = ok(&mut s, "import.textBundle", json!({"path": bundle}));
+    assert_eq!(v["importedAssets"], 2, "嵌套资源也必须迁入");
+    // 引用了嵌套路径 assets/diagrams/arch.png 的主题必须绑定包内图片且字节可解
+    let sheet = &s.doc().sheets()[1];
+    let mut image_ok = false;
+    for key in s.doc().walk(sheet.root) {
+        if let Some(t) = s.doc().topic(key)
+            && t.title_str().contains("概览")
+        {
+            let src = t
+                .extra
+                .get("image")
+                .and_then(|i| i.get("src"))
+                .and_then(Value::as_str);
+            if let Some(src) = src {
+                let entry = src.strip_prefix("xap:").unwrap();
+                assert_eq!(
+                    s.package().entry_bytes(entry).unwrap().as_deref(),
+                    Some(b"arch-png-bytes".as_slice()),
+                    "嵌套资源引用必须解出真实字节"
+                );
+                image_ok = true;
+            }
+        }
+    }
+    assert!(image_ok, "嵌套 assets 引用必须绑定为包内图片");
+}
+
+// ---------- #49 import.pasteContent 图像真实打包 ----------
+
+#[test]
+fn p1_49_paste_content_packages_image_bytes_not_just_reference() {
+    let mut s = Session::blank();
+    let r = root(&mut s, 0);
+    // data URI 形式的剪贴板图像必须解包为包内资源字节，而不是把 data: 串塞进 src
+    let png_data_uri = "data:image/png;base64,aW1hZ2UtYnl0ZXM=";
+    let v = ok(
+        &mut s,
+        "import.pasteContent",
+        json!({"parent": r, "image": png_data_uri}),
+    );
+    assert_eq!(v["count"], 1);
+    let created = v["created"][0].as_str().unwrap().to_string();
+    let key = s.doc().find(&created).unwrap();
+    let src = s
+        .doc()
+        .topic(key)
+        .unwrap()
+        .extra
+        .get("image")
+        .and_then(|i| i.get("src"))
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    assert!(
+        src.starts_with("xap:resources/"),
+        "data URI 必须打包为包内资源而不是裸引用：{src}"
+    );
+    let entry = src.strip_prefix("xap:").unwrap();
+    assert_eq!(
+        s.package().entry_bytes(entry).unwrap().as_deref(),
+        Some(b"image-bytes".as_slice()),
+        "打包字节必须与剪贴板图像逐字节一致"
+    );
+    // 本地文件路径图像同样打包
+    let dir = TempDir::new("p1-49-clip");
+    let img_path = dir.path("shot.png");
+    std::fs::write(&img_path, b"shot-bytes").unwrap();
+    let v2 = ok(
+        &mut s,
+        "import.pasteContent",
+        json!({"parent": r, "image": img_path}),
+    );
+    let created2 = v2["created"][0].as_str().unwrap().to_string();
+    let key2 = s.doc().find(&created2).unwrap();
+    let src2 = s
+        .doc()
+        .topic(key2)
+        .unwrap()
+        .extra
+        .get("image")
+        .and_then(|i| i.get("src"))
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    assert!(
+        src2.starts_with("xap:resources/"),
+        "本地文件图像必须打包：{src2}"
+    );
+    // http(s) 远程图保持引用不打包（引擎不联网）
+    let v3 = ok(
+        &mut s,
+        "import.pasteContent",
+        json!({"parent": r, "image": "https://example.com/pic.png"}),
+    );
+    let created3 = v3["created"][0].as_str().unwrap().to_string();
+    let key3 = s.doc().find(&created3).unwrap();
+    let src3 = s
+        .doc()
+        .topic(key3)
+        .unwrap()
+        .extra
+        .get("image")
+        .and_then(|i| i.get("src"))
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    assert_eq!(src3, "https://example.com/pic.png", "远程图保持引用");
+}
+
+// ---------- #44 import.word 复杂文档层级映射核对 ----------
+
+#[test]
+fn p1_44_word_complex_document_hierarchy_mapping() {
+    // 复杂文档：多级标题混排 + 列表 + 表格——验证层级映射规则并如实记录未覆盖项
+    let dir = TempDir::new("p1-44-docx");
+    let document_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>年度报告</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章 概述</w:t></w:r></w:p>
+<w:p><w:r><w:t>本章介绍背景。</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>1.1 目标</w:t></w:r></w:p>
+<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>列表项甲</w:t></w:r></w:p>
+<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>子项甲一</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第二章 数据</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>表头A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>表头B</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:p><w:r><w:t>甲1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>甲2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:body></w:document>"#;
+    let docx = stored_zip(&[
+        ("word/document.xml", document_xml.as_bytes()),
+        ("[Content_Types].xml", br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#),
+    ]);
+    let path = dir.path("report.docx");
+    std::fs::write(&path, &docx).unwrap();
+    let mut s = Session::blank();
+    let v = ok(&mut s, "import.word", json!({"path": path}));
+    let sheet = &s.doc().sheets()[1];
+    let mut titles: Vec<(String, usize)> = Vec::new();
+    fn walk_depth(
+        s: &Session,
+        key: mm_model::TopicKey,
+        depth: usize,
+        out: &mut Vec<(String, usize)>,
+    ) {
+        if let Some(t) = s.doc().topic(key) {
+            out.push((t.title_str().to_string(), depth));
+            for c in t.children() {
+                walk_depth(s, *c, depth + 1, out);
+            }
+        }
+    }
+    walk_depth(&s, sheet.root, 0, &mut titles);
+    let find_depth = |needle: &str| -> Option<usize> {
+        titles
+            .iter()
+            .find(|(t, _)| t.contains(needle))
+            .map(|(_, d)| *d)
+    };
+    // 标题层级：第一章深度 1，1.1 深度 2（根为 Title 或文件名）
+    assert_eq!(find_depth("第一章"), Some(1), "Heading1 深度：{titles:?}");
+    assert_eq!(find_depth("1.1 目标"), Some(2), "Heading2 深度：{titles:?}");
+    // 列表嵌套：子项在列表项之下
+    let ia = find_depth("列表项甲");
+    let sub = find_depth("子项甲一");
+    assert!(ia.is_some() && sub.is_some(), "列表项必须导入：{titles:?}");
+    assert!(
+        sub.unwrap() > ia.unwrap(),
+        "ilvl 嵌套必须体现在层级：{titles:?}"
+    );
+    // 表格单元格必须有明确映射策略：成为主题且如实汇报表格处理
+    assert!(
+        v["tableCells"].as_u64().unwrap_or(0) >= 4 || v["tables"].as_u64().unwrap_or(0) >= 1,
+        "表格必须如实统计处理情况：{v}"
+    );
+}

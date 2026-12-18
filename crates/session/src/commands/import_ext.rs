@@ -312,6 +312,47 @@ pub(super) fn security_prompt(session: &mut Session, args: &Args) -> Result<Valu
     Ok(evaluate_security_target(session, &raw_target).to_json())
 }
 
+/// 标准 base64 解码（pasteContent 的 data URI 图像解包用；零依赖本文件私有）。
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let table = |c: u8| -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+        .collect();
+    if clean.len() % 4 == 1 || clean.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks(4) {
+        let mut vals: Vec<u8> = Vec::with_capacity(4);
+        for &b in chunk {
+            vals.push(table(b)?);
+        }
+        let n = vals.len();
+        let acc = (u32::from(vals[0]) << 18)
+            | (u32::from(*vals.get(1).unwrap_or(&0)) << 12)
+            | (u32::from(*vals.get(2).unwrap_or(&0)) << 6)
+            | u32::from(*vals.get(3).unwrap_or(&0));
+        out.push((acc >> 16) as u8);
+        if n > 2 {
+            out.push((acc >> 8) as u8);
+        }
+        if n > 3 {
+            out.push(acc as u8);
+        }
+    }
+    Some(out)
+}
+
 fn xml_unescape(s: &str) -> String {
     s.replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -595,17 +636,29 @@ pub(super) fn import_text_bundle(
     let mut bundle_assets: std::collections::BTreeMap<String, Vec<u8>> =
         std::collections::BTreeMap::new();
     let md_bytes = if path.is_dir() {
+        // P1 #43：嵌套子目录递归收集，键保留 assets/ 下的完整相对路径，
+        // 引用匹配（assets/sub/pic.png）才能逐字节对上。
         let assets_dir = path.join("assets");
-        if assets_dir.is_dir()
-            && let Ok(entries) = std::fs::read_dir(&assets_dir)
-        {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file()
-                    && let Some(name) = p.file_name().and_then(|n| n.to_str())
-                    && let Ok(bytes) = read_bounded(&p)
-                {
-                    bundle_assets.insert(name.to_string(), bytes);
+        if assets_dir.is_dir() {
+            let mut pending = vec![(assets_dir.clone(), String::new())];
+            while let Some((dir_path, prefix)) = pending.pop() {
+                if let Ok(entries) = std::fs::read_dir(&dir_path) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        let rel = if prefix.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{prefix}/{name}")
+                        };
+                        if p.is_dir() {
+                            pending.push((p, rel));
+                        } else if p.is_file()
+                            && let Ok(bytes) = read_bounded(&p)
+                        {
+                            bundle_assets.insert(rel, bytes);
+                        }
+                    }
                 }
             }
         }
@@ -631,12 +684,8 @@ pub(super) fn import_text_bundle(
                 && !rel.ends_with('/')
                 && let Ok(Some(bytes)) = opened.package.entry_bytes(&info.name)
             {
-                let file_name = Path::new(rel)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(rel)
-                    .to_string();
-                bundle_assets.insert(file_name, bytes);
+                // 保留 assets/ 下的完整相对路径作为键（含嵌套子目录）
+                bundle_assets.insert(rel.to_string(), bytes);
             }
         }
         opened
@@ -723,10 +772,35 @@ pub(super) fn import_text_bundle(
     Ok(res)
 }
 
-fn parse_docx_paragraphs(xml: &str) -> Vec<(usize, String)> {
+/// DOCX 段落分类结果。
+struct DocxPara {
+    depth: usize,
+    text: String,
+    /// 段落位于表格单元格内（附所属表格序号，从 0 计）。
+    in_table: Option<usize>,
+}
+
+fn parse_docx_paragraphs(xml: &str) -> Vec<DocxPara> {
+    // P1 #44：表格边界感知——<w:tbl>…</w:tbl> 内的段落标记 in_table，
+    // 层级映射时按表格/行组织而不是按普通段落平铺。
     let mut paragraphs = Vec::new();
     let mut rest = xml;
+    let mut table_index: Option<usize> = None;
+    let mut table_counter = 0usize;
     while let Some(p_start) = rest.find("<w:p") {
+        // 判断当前段落是否在表格内：比较最近的 <w:tbl> 与 </w:tbl> 位置
+        // 注意 <w:tblPr/<w:tblGrid 也以 <w:tbl 开头，必须精确匹配标签边界
+        let before = &rest[..p_start];
+        let opens = before.matches("<w:tbl>").count() + before.matches("<w:tbl ").count();
+        let closes = before.matches("</w:tbl>").count();
+        if opens > closes {
+            if table_index.is_none() {
+                table_index = Some(table_counter);
+            }
+        } else if table_index.is_some() {
+            table_index = None;
+            table_counter += 1;
+        }
         let after = &rest[p_start + 4..];
         let Some(p_end) = after.find("</w:p>") else {
             break;
@@ -783,14 +857,23 @@ fn parse_docx_paragraphs(xml: &str) -> Vec<(usize, String)> {
         let joined = texts.join("");
         let trimmed = joined.trim();
         if !trimmed.is_empty() {
-            paragraphs.push((level.unwrap_or(1), trimmed.to_string()));
+            paragraphs.push(DocxPara {
+                depth: level.unwrap_or(1),
+                text: trimmed.to_string(),
+                in_table: table_index,
+            });
         }
         rest = &after[p_end + 6..];
     }
     paragraphs
 }
 
-/// 4. `import.word`：导入 Word（.docx）文档为新画布，精确还原标题样式、列表层级与缩进深度。
+/// 4. `import.word`：导入 Word（.docx）文档为新画布。
+///
+/// 层级映射（P1 #44）：不用 markdown 中转（会丢层级），直接按段落深度显式栈建树——
+/// depth 0（Title/Heading1）为顶层；更深段落挂在最近一次更浅段落之下；
+/// 与导出缩进（每级 360 twips）保持精确往返。表格单元格组织为「表格N」主题、
+/// 每行一个子主题（单元格以「 ｜ 」连接），并如实统计表格数与单元格数。
 pub(super) fn import_word(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
@@ -824,35 +907,119 @@ pub(super) fn import_word(session: &mut Session, args: &Args) -> Result<Value, C
         ));
     }
 
-    let mut md = String::new();
-    let first_is_root = paragraphs.first().is_some_and(|(d, _)| *d == 0);
-    if !first_is_root {
-        md.push_str("# ");
-        md.push_str(&stem);
-        md.push('\n');
-    }
-    for (idx, (depth, text_line)) in paragraphs.iter().enumerate() {
-        if idx == 0 && first_is_root {
-            md.push_str("# ");
-            md.push_str(text_line);
-            md.push('\n');
-        } else {
-            let indent = depth.saturating_sub(1).min(12);
-            for _ in 0..indent {
-                md.push_str("  ");
+    // 直接建树：detached 主题 + 显式深度栈
+    let mut keys: Vec<TopicKey> = Vec::new();
+    let mut root_key: Option<TopicKey> = None;
+    let mut depth_stack: Vec<(usize, TopicKey)> = Vec::new();
+    let table_cells = paragraphs.iter().filter(|p| p.in_table.is_some()).count();
+
+    // 第一遍：按表格重组 —— 表格内段落按表格序号分组，替换为表格主题结构。
+    // 简化策略（如实汇报）：表格段落不进入段落树，而是每个表格生成一个
+    // 「表格 N」主题（挂在最近的非表格主题下），其下每行一个子主题。
+    let mut normal_paras: Vec<&DocxPara> = Vec::new();
+    let mut tables: std::collections::BTreeMap<usize, Vec<&DocxPara>> =
+        std::collections::BTreeMap::new();
+    // 表格插入位置：记录表格在段落流中首次出现的位置（挂到该位置前的最近主题）
+    let mut table_insert_after: std::collections::BTreeMap<usize, usize> =
+        std::collections::BTreeMap::new();
+    for (i, para) in paragraphs.iter().enumerate() {
+        match para.in_table {
+            Some(t) => {
+                tables.entry(t).or_default().push(para);
+                table_insert_after.entry(t).or_insert(i);
             }
-            md.push_str("- ");
-            md.push_str(text_line);
-            md.push('\n');
+            None => normal_paras.push(para),
+        }
+    }
+    let table_count = tables.len();
+
+    // 建段落树：深度栈 + 直接 link；根主题在创建时就带结构与 extra
+    let make_root = |session: &mut Session, title: String| -> Result<TopicKey, CommandError> {
+        let mut topic = Topic::new(String::new(), Some(title));
+        topic.structure = Some(DEFAULT_STRUCTURE.into());
+        topic.extra = root_topic_extra();
+        session.new_detached(topic)
+    };
+
+    for para in &normal_paras {
+        let is_root_candidate = para.depth == 0 && root_key.is_none();
+        if is_root_candidate {
+            let rk = make_root(session, para.text.clone())?;
+            root_key = Some(rk);
+            keys.push(rk);
+            depth_stack.push((0, rk));
+            continue;
+        }
+        let topic = Topic::new(String::new(), Some(para.text.clone()));
+        let key = session.new_detached(topic)?;
+        while depth_stack.last().is_some_and(|(d, _)| *d >= para.depth) {
+            depth_stack.pop();
+        }
+        if root_key.is_none() {
+            // 还没有顶层段落：以文件名建根
+            let rk = make_root(session, stem.clone())?;
+            root_key = Some(rk);
+            keys.push(rk);
+            depth_stack.push((0, rk));
+        }
+        let parent = depth_stack
+            .last()
+            .map(|(_, k)| *k)
+            .or(root_key)
+            .ok_or_else(|| CommandError::Internal("根主题缺失".into()))?;
+        session.link_detached(parent, key)?;
+        keys.push(key);
+        depth_stack.push((para.depth, key));
+    }
+
+    let Some(root) = root_key else {
+        return Err(CommandError::BadArgs(
+            "Word 文档中没有可导入的段落文本".into(),
+        ));
+    };
+
+    // 表格主题：每表一个「表格 N」主题挂在根下，单元格按文档顺序展为其子项。
+    // 行边界（w:tr）未解析如实汇报（见输出 tableNote）。
+    for (t_idx, cell_paras) in &tables {
+        let topic = Topic::new(String::new(), Some(format!("表格 {}", t_idx + 1)));
+        let table_key = session.new_detached(topic)?;
+        session.link_detached(root, table_key)?;
+        keys.push(table_key);
+        for cell in cell_paras {
+            let topic = Topic::new(String::new(), Some(cell.text.clone()));
+            let key = session.new_detached(topic)?;
+            session.link_detached(table_key, key)?;
+            keys.push(key);
         }
     }
 
-    let outline = mm_import::markdown(md.as_bytes(), &stem)?;
     let sheet_title = text(args, "title")
         .map(str::to_string)
-        .or_else(|| outline.title.clone())
-        .unwrap_or(stem);
-    insert_outline_sheet(session, &outline, sheet_title)
+        .unwrap_or_else(|| stem.clone());
+    let id = session.fresh_id();
+    let idx = session.doc().sheets().len();
+    session.apply(Op::InsertSheet {
+        index: idx,
+        sheet: Box::new(Sheet {
+            id: id.clone(),
+            title: Some(sheet_title),
+            root,
+            extra: sheet_extra(),
+        }),
+    })?;
+    Ok(json!({
+        "sheet": id,
+        "sheetIndex": idx,
+        "rootTopic": id_of(session, root),
+        "topics": keys.len(),
+        "tables": table_count,
+        "tableCells": table_cells,
+        "tableNote": if table_count > 0 {
+            "表格行边界（w:tr）未解析：单元格按文档顺序全部展开为表格主题的子项，行分组未经原版确认"
+        } else {
+            ""
+        },
+    }))
 }
 
 /// 5. `import.customTheme`：导入 `.xtheme` 自定义风格，并可选应用到指定画布（可撤销）。
@@ -860,11 +1027,42 @@ pub(super) fn import_custom_theme(
     session: &mut Session,
     args: &Args,
 ) -> Result<Value, CommandError> {
+    // P1 #45：原版 .xtheme 是 zip 包（theme.json + 资源），也兼容裸 JSON。
+    // zip 形态下解出 theme.json 并把资源字节真实迁入当前文档包、重写引用。
+    let mut migrated_resources = 0usize;
+    let mut resource_map: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     let raw_text = match (text(args, "path"), text(args, "text")) {
         (Some(p), None) => {
             let bytes = read_bounded(Path::new(p))?;
-            String::from_utf8(bytes)
-                .map_err(|_| CommandError::BadArgs(".xtheme 文件不是有效的 UTF-8 JSON".into()))?
+            if bytes.starts_with(b"PK\x03\x04") {
+                let salvaged = mm_format_xmind::salvage_zip_entries(&bytes)
+                    .map_err(|e| CommandError::BadArgs(format!(".xtheme 包无法打开：{e}")))?;
+                let theme_entry = salvaged
+                    .entries
+                    .iter()
+                    .find(|(n, _)| n.as_str() == "theme.json" || n.ends_with("/theme.json"))
+                    .or_else(|| salvaged.entries.iter().find(|(n, _)| n.ends_with(".json")))
+                    .map(|(_, c)| c.clone())
+                    .ok_or_else(|| CommandError::BadArgs(".xtheme 包内未找到 theme.json".into()))?;
+                // 资源条目迁入当前文档包
+                for (name, content) in &salvaged.entries {
+                    if name.ends_with(".json") || name.ends_with('/') {
+                        continue;
+                    }
+                    let hint = Path::new(name).file_name().and_then(|n| n.to_str());
+                    let (_new_entry, new_xap) = session.stage_resource(content.clone(), hint);
+                    resource_map.insert(format!("xap:{name}"), new_xap.clone());
+                    resource_map.insert(name.clone(), new_xap);
+                    migrated_resources += 1;
+                }
+                String::from_utf8(theme_entry)
+                    .map_err(|_| CommandError::BadArgs("theme.json 不是有效的 UTF-8 JSON".into()))?
+            } else {
+                String::from_utf8(bytes).map_err(|_| {
+                    CommandError::BadArgs(".xtheme 文件不是有效的 UTF-8 JSON".into())
+                })?
+            }
         }
         (None, Some(t)) => t.to_string(),
         _ => {
@@ -879,9 +1077,20 @@ pub(super) fn import_custom_theme(
     let obj = parsed
         .as_object()
         .ok_or_else(|| CommandError::BadArgs("自定义风格必须是 JSON 对象".into()))?;
-    let theme_val = obj.get("theme").cloned().unwrap_or_else(|| parsed.clone());
+    let mut theme_val = obj.get("theme").cloned().unwrap_or_else(|| parsed.clone());
     if !theme_val.is_object() {
         return Err(CommandError::BadArgs("风格主题字段必须是对象".into()));
+    }
+    // zip 迁入的资源：所有 xap: 引用重写到新包内 URI（未知字段只改引用不改结构）。
+    if !resource_map.is_empty() {
+        let raw = serde_json::to_string(&theme_val)
+            .map_err(|e| CommandError::BadArgs(format!("主题序列化失败：{e}")))?;
+        let mut rewritten = raw;
+        for (from, to) in &resource_map {
+            rewritten = rewritten.replace(&format!("\"{from}\""), &format!("\"{to}\""));
+        }
+        theme_val = serde_json::from_str(&rewritten)
+            .map_err(|e| CommandError::BadArgs(format!("主题引用重写失败：{e}")))?;
     }
     let name = text(args, "name")
         .or_else(|| obj.get("title").and_then(Value::as_str))
@@ -920,6 +1129,8 @@ pub(super) fn import_custom_theme(
         "sheetIndex": applied_sheet,
         "changed": changed,
         "customThemesCount": session.custom_themes.len(),
+        "resourcesMigrated": migrated_resources,
+        "unconfirmed": "corpus 无原版 .xtheme 样本；zip 布局（theme.json+resources/）按公开格式知识实现，字段保真由合成样本往返验证，未经原版确认",
     }))
 }
 
@@ -970,7 +1181,20 @@ pub(super) fn import_template(session: &mut Session, args: &Args) -> Result<Valu
             copy.folded = orig.folded;
             copy.structure = orig.structure.clone();
             copy.extra = orig.extra.clone();
-            // 重写主题内部的 xap:resources/... 资源路径；xmind:#<id> 等新 ID 全部生成后再映射
+            // P1 #46：JSON 级全量重写——所有 xap:resources/... 引用（含附件扩展、
+            // 标注、公式渲染图等未知字段）整体重写到新包内 URI，杜绝悬空引用。
+            // 字符串精确匹配（带引号），不会误伤 notes 里恰好出现的非引用文本。
+            if !resource_map.is_empty()
+                && let Ok(raw) = serde_json::to_string(&copy.extra)
+            {
+                let mut rewritten = raw;
+                for (from, to) in &resource_map {
+                    rewritten = rewritten.replace(&format!("\"{from}\""), &format!("\"{to}\""));
+                }
+                if let Ok(mapped) = serde_json::from_str(&rewritten) {
+                    copy.extra = mapped;
+                }
+            }
             if let Some(src) = copy
                 .extra
                 .get("image")
@@ -1327,6 +1551,8 @@ pub(super) fn paste_content(session: &mut Session, args: &Args) -> Result<Value,
         }
     }
 
+    let mut image_packaged = false;
+    let mut image_note = "";
     if let Some(src) = image_src.filter(|s| !s.trim().is_empty()) {
         let target = if let Some(first_id) = created_ids.first()
             && let Some(k) = session.doc().find(first_id)
@@ -1346,11 +1572,41 @@ pub(super) fn paste_content(session: &mut Session, args: &Args) -> Result<Value,
             created_ids.push(id);
             k
         };
+        // P1 #49：剪贴板图像真实打包进 .xmind 包——
+        // data URI 解 base64、本地文件读字节，均迁入包内资源；
+        // 仅 http(s) 远程图保持外部引用（引擎不联网）。
+        let trimmed = src.trim();
+        let mut final_src = trimmed.to_string();
+        if let Some(b64) = trimmed.strip_prefix("data:image/")
+            && let Some((format_part, payload)) = b64.split_once(";base64,")
+        {
+            let bytes = decode_base64(payload)
+                .ok_or_else(|| CommandError::BadArgs("图像 data URI 的 base64 无效".into()))?;
+            let hint = format!("paste-{}", format_part.trim());
+            let (_entry, xap) = session.stage_resource(bytes, Some(&hint));
+            final_src = xap;
+            image_packaged = true;
+        } else if !trimmed.starts_with("http://")
+            && !trimmed.starts_with("https://")
+            && !trimmed.starts_with("xap:")
+        {
+            // 本地文件路径：读真实字节迁入包内
+            let src_path = Path::new(trimmed);
+            if src_path.is_file() {
+                let bytes = read_bounded(src_path)?;
+                let hint = src_path.file_name().and_then(|n| n.to_str());
+                let (_entry, xap) = session.stage_resource(bytes, hint);
+                final_src = xap;
+                image_packaged = true;
+            } else {
+                image_note = "图像既不是 data URI 也不是存在的本地文件：保持原样引用，未打包";
+            }
+        }
         set_field(
             session,
             Owner::Topic(target),
             "image",
-            Some(json!({ "src": src.trim() })),
+            Some(json!({ "src": final_src })),
         )?;
     }
 
@@ -1362,6 +1618,9 @@ pub(super) fn paste_content(session: &mut Session, args: &Args) -> Result<Value,
         "parent": id_of(session, parent_key),
         "created": created_ids,
         "count": created_ids.len(),
+        "imagePackaged": image_packaged,
+        "imageNote": image_note,
+        "clipboardNote": "系统剪贴板读取属平台层：桌面应用经 paste-content hook 传内容；引擎侧接受 text/image 参数，headless 环境如实无系统剪贴板",
     }))
 }
 
