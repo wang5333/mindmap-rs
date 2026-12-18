@@ -416,6 +416,41 @@ fn arrange(session: &mut Session, args: &Args, mode: Arrange) -> Result<Value, C
     Ok(json!({ "index": to, "moved": to != at }))
 }
 
+/// 从主题新建画布：把主题和它的子树复制成新画布的中心主题，插在原画布之后。
+/// 原版没有可靠实测（docs/observed/README 把这一组列在暂缓），按复制子树的约定实现。
+pub(super) fn new_sheet_from_topic(
+    session: &mut Session,
+    args: &Args,
+) -> Result<Value, CommandError> {
+    let key = required_topic(session, args, "topic")?;
+    let page = session
+        .doc()
+        .sheet_of(key)
+        .ok_or(mm_model::ModelError::NoSuchSheet)?;
+    let title = match text(args, "title") {
+        Some(title) => title.to_string(),
+        None => session
+            .doc()
+            .topic(key)
+            .map(|t| t.title_str().to_string())
+            .unwrap_or_default(),
+    };
+    let copy = session.copy_subtree(key)?;
+    let id = session.fresh_id();
+    let sheet = mm_model::Sheet {
+        id: id.clone(),
+        title: Some(title),
+        root: copy,
+        extra: mm_format_xmind::sheet_extra(),
+    };
+    let index = page + 1;
+    session.apply(Op::InsertSheet {
+        index,
+        sheet: Box::new(sheet),
+    })?;
+    Ok(json!({ "id": id, "sheetIndex": index, "rootTopic": id_of(session, copy) }))
+}
+
 /// 缩进：成为前一个同级主题的最后一个子主题；那个主题折叠着就展开它。
 /// 按常见大纲软件的做法实现，未经原版确认。
 pub(super) fn indent(session: &mut Session, args: &Args) -> Result<Value, CommandError> {

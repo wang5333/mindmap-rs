@@ -282,6 +282,44 @@ fn arrange_commands_refuse_non_free_topics() {
 }
 
 #[test]
+fn new_sheet_from_topic_copies_the_subtree_to_a_new_sheet() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[
+            {"id":"a","title":"甲","children":{"attached":[{"id":"a1","title":"甲一"}]}},
+            {"id":"b","title":"乙"}]}}"#,
+    );
+    let before = s.doc().clone();
+    let created = ok(&mut s, "topic.newSheetFromTopic", json!({"topic": "a"}));
+    assert_eq!(s.doc().sheets().len(), 2);
+    assert_eq!(created["sheetIndex"], 1);
+    assert_eq!(created["id"], s.doc().sheets()[1].id.as_str());
+    let new_root = created["rootTopic"].as_str().unwrap().to_string();
+    assert_ne!(new_root, "a");
+    assert_eq!(s.doc().sheets()[1].title.as_deref(), Some("甲"));
+    assert_eq!(tree(&mut s, 1), "甲\n  甲一");
+    assert_eq!(tree(&mut s, 0), "根\n  甲\n    甲一\n  乙", "原画布不变");
+
+    ok(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc().sheets().len(), 1);
+    assert!(s.doc().content_eq(&before));
+    ok(&mut s, "edit.redo", json!({}));
+    assert_eq!(tree(&mut s, 1), "甲\n  甲一");
+
+    // title 可以覆盖新画布的名称。
+    let named = ok(
+        &mut s,
+        "topic.newSheetFromTopic",
+        json!({"topic": "b", "title": "乙页"}),
+    );
+    assert_eq!(
+        s.doc().sheets()[named["sheetIndex"].as_u64().unwrap() as usize]
+            .title
+            .as_deref(),
+        Some("乙页")
+    );
+}
+
+#[test]
 fn delete_single_topic_is_refused_when_the_topic_is_referenced() {
     let mut s = Session::open(&fixture("unknown-fields.xmind")).unwrap();
     let before = tree(&mut s, 0);

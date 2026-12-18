@@ -1877,6 +1877,16 @@ static REGISTRY: &[CommandSpec] = &[
         run: topic_edit::arrange_backward,
     },
     CommandSpec {
+        id: "topic.newSheetFromTopic",
+        title: "从主题新建画布：把该主题及其子树复制成一张新画布，插在原画布之后",
+        effect: Effect::Edit,
+        params: &[
+            TOPIC,
+            opt("title", ParamKind::Text, "新画布名称，默认用主题的标题"),
+        ],
+        run: topic_edit::new_sheet_from_topic,
+    },
+    CommandSpec {
         id: "outline.indent",
         title: "缩进",
         effect: Effect::Edit,
