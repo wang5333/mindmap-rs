@@ -142,3 +142,55 @@ fn boundary_edit_title_refuses_to_overwrite_rich_text() {
     .unwrap_err();
     assert!(err.to_string().contains("富文本"));
 }
+
+#[test]
+fn boundary_resize_changes_range_and_undoes() {
+    let (mut s, root, kids) = four();
+    let id = ok(&mut s, "boundary.add", json!({ "topic": kids[0] }))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let before = s.doc().clone();
+    let result = ok(
+        &mut s,
+        "boundary.resize",
+        json!({ "topic": root, "boundary": id, "start": 1, "end": 2 }),
+    );
+    assert_eq!(result["changed"], json!(true));
+    let list = field(&s, &root, "boundaries").unwrap();
+    assert_eq!(list[0]["rangeStart"], json!(1));
+    assert_eq!(list[0]["rangeEnd"], json!(2));
+    assert_eq!(list[0]["range"], json!("(1,2)"));
+    // 同一个范围再设一次：不产生修改。
+    let same = ok(
+        &mut s,
+        "boundary.resize",
+        json!({ "topic": root, "boundary": id, "start": 1, "end": 2 }),
+    );
+    assert_eq!(same["changed"], json!(false));
+    ok(&mut s, "edit.undo", json!({}));
+    assert!(s.doc().content_eq(&before));
+
+    for (start, end) in [(2usize, 1usize), (0, 99)] {
+        let err = run(
+            &mut s,
+            "boundary.resize",
+            json!({ "topic": root, "boundary": id, "start": start, "end": end }),
+        );
+        assert!(err.is_err(), "范围 {start}..{end} 应被拒绝");
+    }
+}
+
+#[test]
+fn boundary_resize_refuses_master_range() {
+    let mut s = from_root(
+        r#"{"id":"r","title":"根","children":{"attached":[{"id":"a","title":"甲"}]},"boundaries":[{"id":"b1","range":"master"}]}"#,
+    );
+    let err = run(
+        &mut s,
+        "boundary.resize",
+        json!({ "topic": "r", "boundary": "b1", "start": 0, "end": 0 }),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("master"));
+}

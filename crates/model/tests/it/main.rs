@@ -800,3 +800,70 @@ fn boundary_ops_model_random() {
         last.topic(root).unwrap().order_locked
     );
 }
+
+#[test]
+fn relationship_list_and_pin_ops_model_random() {
+    let (mut doc, [root, a, a1, a2, b]) = sample();
+    let initial = doc.clone();
+    let all = [root, a, a1, a2, b];
+    let mut rng = Rng(887);
+    let mut backward = Vec::new();
+    for i in 0..100 {
+        let current: Vec<serde_json::Value> = doc.sheets()[0]
+            .extra
+            .get("relationships")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut next = current;
+        match rng.below(3) {
+            0 => {
+                next.push(serde_json::json!({"id": format!("r{i}"), "end1Id": "a", "end2Id": "b"}))
+            }
+            1 if !next.is_empty() => {
+                let at = rng.below(next.len());
+                next.remove(at);
+            }
+            _ if !next.is_empty() => {
+                let at = rng.below(next.len());
+                next[at] = serde_json::json!({"id": format!("s{i}")});
+            }
+            _ => {}
+        }
+        let value = if next.is_empty() {
+            None
+        } else {
+            Some(serde_json::Value::Array(next))
+        };
+        backward.push(
+            doc.apply(Op::SetRelationshipList { sheet: 0, value })
+                .unwrap(),
+        );
+        let who = all[rng.below(all.len())];
+        let pinned = rng.below(2) == 0;
+        backward.push(doc.apply(Op::SetPinned { topic: who, pinned }).unwrap());
+    }
+    let last = doc.clone();
+    let redo: Vec<_> = backward
+        .into_iter()
+        .rev()
+        .map(|op| doc.apply(op).unwrap())
+        .collect();
+    assert!(doc.content_eq(&initial));
+    for key in all {
+        assert_eq!(
+            doc.topic(key).unwrap().pinned,
+            initial.topic(key).unwrap().pinned
+        );
+    }
+    for op in redo.into_iter().rev() {
+        doc.apply(op).unwrap();
+    }
+    assert!(doc.content_eq(&last));
+    for key in all {
+        assert_eq!(
+            doc.topic(key).unwrap().pinned,
+            last.topic(key).unwrap().pinned
+        );
+    }
+}

@@ -120,3 +120,67 @@ pub(super) fn edit_title(session: &mut Session, args: &Args) -> Result<Value, Co
     }
     Ok(json!({"changed": true}))
 }
+
+/// 读外框现在的范围（子主题下标，含两端）。`master` 外框没有数字范围，返回错误。
+fn boundary_range(
+    session: &Session,
+    topic: TopicKey,
+    index: usize,
+) -> Result<(usize, usize), CommandError> {
+    let obj = session
+        .doc()
+        .topic(topic)
+        .and_then(|t| t.extra.get("boundaries"))
+        .and_then(Value::as_array)
+        .and_then(|items| items.get(index))
+        .ok_or_else(|| CommandError::BadArgs("找不到外框".into()))?;
+    if obj.get("range").and_then(Value::as_str) == Some("master") {
+        return Err(CommandError::BadArgs(
+            "master 外框覆盖整个父主题，不能调整范围".into(),
+        ));
+    }
+    if let (Some(start), Some(end)) = (
+        obj.get("rangeStart").and_then(Value::as_u64),
+        obj.get("rangeEnd").and_then(Value::as_u64),
+    ) {
+        return Ok((start as usize, end as usize));
+    }
+    obj.get("range")
+        .and_then(Value::as_str)
+        .and_then(|text| text.strip_prefix('(')?.strip_suffix(')')?.split_once(','))
+        .and_then(|(s, e)| Some((s.trim().parse().ok()?, e.trim().parse().ok()?)))
+        .ok_or_else(|| CommandError::BadArgs("外框没有可读的范围".into()))
+}
+
+/// 调整外框覆盖的子主题范围：start、end 都是含两端的下标。
+pub(super) fn resize(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    let owner = required_topic(session, args, "topic")?;
+    let id = text(args, "boundary").ok_or_else(|| CommandError::BadArgs("boundary".into()))?;
+    let start = super::index(args, "start").ok_or_else(|| CommandError::BadArgs("start".into()))?;
+    let end = super::index(args, "end").ok_or_else(|| CommandError::BadArgs("end".into()))?;
+    let at = boundary_index(session, owner, id)?;
+    let current = boundary_range(session, owner, at)?;
+    let len = session.doc().topic(owner).map_or(0, |t| t.children().len());
+    if start > end || end >= len {
+        return Err(CommandError::BadArgs(
+            "外框范围要从 0 起、起点不大于终点且不超出同级子主题数".into(),
+        ));
+    }
+    if current == (start, end) {
+        return Ok(json!({"changed": false}));
+    }
+    for (key, value) in [
+        ("rangeStart", json!(start)),
+        ("rangeEnd", json!(end)),
+        ("range", json!(format!("({start},{end})"))),
+    ] {
+        session.apply(Op::SetBoundaryField {
+            topic: owner,
+            index: at,
+            key: key.into(),
+            value: Some(value),
+            position: None,
+        })?;
+    }
+    Ok(json!({"changed": true}))
+}

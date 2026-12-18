@@ -48,6 +48,16 @@ pub enum Op {
         topic: TopicKey,
         locked: bool,
     },
+    /// 换掉画布的 `relationships` 数组：`value` 为 `None` 时删掉这个字段。
+    SetRelationshipList {
+        sheet: usize,
+        value: Option<Value>,
+    },
+    /// 设置或清除主题的「被引用」标志。被关系线等引用的主题不能删。
+    SetPinned {
+        topic: TopicKey,
+        pinned: bool,
+    },
     SetRelationshipText {
         sheet: usize,
         id: String,
@@ -375,6 +385,27 @@ impl Document {
                 self.require_live(topic)?;
                 let old = std::mem::replace(&mut self.topic_mut(topic)?.order_locked, locked);
                 Op::SetOrderLocked { topic, locked: old }
+            }
+            Op::SetRelationshipList { sheet, value } => {
+                if value.as_ref().is_some_and(|v| !v.is_array()) {
+                    return Err(ModelError::ReservedField("relationships".into()));
+                }
+                let entry = self.sheets.get_mut(sheet).ok_or(ModelError::NoSuchSheet)?;
+                let old = entry.extra.get("relationships").cloned();
+                match &value {
+                    Some(value) => {
+                        entry.extra.insert("relationships".into(), value.clone());
+                    }
+                    None => {
+                        entry.extra.shift_remove("relationships");
+                    }
+                }
+                Op::SetRelationshipList { sheet, value: old }
+            }
+            Op::SetPinned { topic, pinned } => {
+                self.require_live(topic)?;
+                let old = std::mem::replace(&mut self.topic_mut(topic)?.pinned, pinned);
+                Op::SetPinned { topic, pinned: old }
             }
             Op::SetRelationshipText {
                 sheet,

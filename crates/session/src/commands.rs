@@ -13,6 +13,7 @@ mod fields;
 mod find_replace;
 mod office;
 mod raster;
+mod relationship;
 mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
 mod palette;
@@ -1796,6 +1797,41 @@ static REGISTRY: &[CommandSpec] = &[
             req("title", ParamKind::Text, "新标题"),
         ],
         run: boundary::edit_title,
+    },
+    CommandSpec {
+        id: "boundary.resize",
+        title: "调整外框覆盖的普通子主题范围，起止均包含在内",
+        effect: Effect::Edit,
+        params: &[
+            req(
+                "topic",
+                ParamKind::Topic,
+                "外框所在的主题 ID（外框记在父主题上）",
+            ),
+            req(
+                "boundary",
+                ParamKind::Text,
+                "外框 ID，boundary.add 的返回值",
+            ),
+            req("start", ParamKind::Index, "起点下标，从 0 开始"),
+            req(
+                "end",
+                ParamKind::Index,
+                "终点下标，不能小于起点或超出同级子主题范围",
+            ),
+        ],
+        run: boundary::resize,
+    },
+    CommandSpec {
+        id: "rel.add",
+        title: "在两个主题之间插入一条联系（关系线），返回联系 ID",
+        effect: Effect::Edit,
+        params: &[req(
+            "topic",
+            ParamKind::TopicSelection,
+            "恰好两个同一画布上的主题 ID：第一个是起点 end1，第二个是终点 end2",
+        )],
+        run: relationship::add,
     },
     CommandSpec {
         id: "rel.resetPoints",
