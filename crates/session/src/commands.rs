@@ -829,6 +829,13 @@ static REGISTRY: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        id: "pitch.presentWindowed",
+        title: "按画布普通主题的先序快照启动独立窗口演说",
+        effect: Effect::View,
+        params: &[SHEET],
+        run: |s, args| Pitch::start(s, args, false),
+    },
+    CommandSpec {
         id: "zen.toggle",
         title: "切换全屏专注编辑，退出时恢复原先的全屏状态",
         effect: Effect::View,

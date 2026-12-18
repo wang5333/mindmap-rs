@@ -126,6 +126,7 @@ pub enum Action {
     MinimizeAll,
     BringAllFront,
     PitchPresent,
+    PitchWindowed,
     ToggleZen,
     ToggleFullScreen,
     ToggleStatusBar,
@@ -600,7 +601,7 @@ impl App {
         if self.quit || self.close_window {
             return Err(mm_session::CommandError::BadArgs("窗口正在退出".into()));
         }
-        if id == "pitch.present" {
+        if matches!(id, "pitch.present" | "pitch.presentWindowed") {
             let mut args = args.clone();
             args.entry("sheet").or_insert(json!(self.sheet));
             return self.session.run(id, &args);
@@ -1572,6 +1573,9 @@ impl App {
             }
             Action::PitchPresent => {
                 self.run("pitch.present", json!({}));
+            }
+            Action::PitchWindowed => {
+                self.run("pitch.presentWindowed", json!({}));
             }
             Action::ToggleZen => {
                 self.run("zen.toggle", json!({}));

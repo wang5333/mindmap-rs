@@ -31,6 +31,7 @@ impl App {
                     .frame(egui::Frame::new().fill(egui::Color32::from_rgb(20, 20, 40)))
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
+                            end |= ui.button("退出演说").clicked();
                             // 页码（高对比度）
                             ui.label(
                                 egui::RichText::new(format!("{}/{}", index + 1, total))
@@ -38,33 +39,28 @@ impl App {
                                     .size(18.0),
                             );
 
-                            // 父主题
-                            if let Some(ref pt) = parent_title {
-                                ui.label(
-                                    egui::RichText::new(format!("父主题：{}", pt))
-                                        .color(egui::Color32::GRAY)
-                                        .size(14.0),
-                                );
-                            }
+                            egui::ScrollArea::vertical().id_salt(index).show(ui, |ui| {
+                                // 父主题
+                                if let Some(ref pt) = parent_title {
+                                    ui.label(
+                                        egui::RichText::new(format!("父主题：{}", pt))
+                                            .color(egui::Color32::GRAY)
+                                            .size(14.0),
+                                    );
+                                }
 
-                            ui.add_space(40.0);
+                                ui.add_space(40.0);
 
-                            // 可滚动居中白色大标题
-                            egui::ScrollArea::vertical()
-                                .max_height(360.0)
-                                .show(ui, |ui| {
-                                    ui.vertical_centered(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(&slide.title)
-                                                .color(egui::Color32::WHITE)
-                                                .size(48.0),
-                                        );
-                                    });
+                                // 可滚动居中白色大标题
+
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(&slide.title)
+                                            .color(egui::Color32::WHITE)
+                                            .size(48.0),
+                                    );
                                 });
-
-                            ui.add_space(40.0);
-
-                            end |= ui.button("退出演说").clicked();
+                            });
                         });
                     });
                 end

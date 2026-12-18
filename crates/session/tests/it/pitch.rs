@@ -79,3 +79,15 @@ fn pitch_and_zen_are_exclusive() {
     let r3 = run(&mut s2, "pitch.present", json!({}));
     assert!(r3.is_err());
 }
+
+#[test]
+fn test_pitch_present_windowed() {
+    let mut s = launch_plan();
+    let v = ok(&mut s, "pitch.presentWindowed", json!({"sheet": 1}));
+    assert_eq!(v["title"], "现场值班");
+    assert_eq!(v["sheetIndex"], 1);
+    assert_eq!(v["total"], 4);
+    assert_eq!(v["fullScreen"], false);
+    assert!(run(&mut s, "pitch.present", json!({})).is_err());
+    assert!(!s.view().pitch.as_ref().unwrap().full_screen);
+}

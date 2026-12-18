@@ -23,3 +23,17 @@ fn test_pitch_window() {
 
     assert!(h.state().session().view().pitch.is_none());
 }
+
+#[test]
+fn test_pitch_windowed_desktop() {
+    let mut h = harness();
+    build_small_tree(&mut h);
+    h.state_mut().perform(Action::PitchWindowed);
+    h.run();
+    let pitch = h.state().session().view().pitch.as_ref().unwrap();
+    assert!(!pitch.full_screen);
+    assert_eq!(pitch.slides.len(), 4);
+    h.get_by_label("退出演说").click();
+    h.run();
+    assert!(h.state().session().view().pitch.is_none());
+}
