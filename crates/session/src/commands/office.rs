@@ -6,7 +6,7 @@ use super::*;
 
 const OFFICE_NOTE: &str = "写法为本软件自定、未经原版确认：只导出普通子主题的标题和纯文本备注";
 
-fn destination<'a>(args: &'a Args, ext: &str) -> Result<(&'a str, &'a Path), CommandError> {
+fn destination<'a>(args: &'a Args, ext: &str) -> Result<(&'a str, &'a Path, bool), CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
     let path = Path::new(path_str);
@@ -19,13 +19,14 @@ fn destination<'a>(args: &'a Args, ext: &str) -> Result<(&'a str, &'a Path), Com
             "导出文件的扩展名应为 .{ext}"
         )));
     }
-    if path.exists() && flag(args, "overwrite") != Some(true) {
+    let overwrite = flag(args, "overwrite") == Some(true);
+    if path.exists() && !overwrite {
         return Err(CommandError::BadArgs(format!(
             "{} 已存在；确认覆盖请加 overwrite: true",
             path.display()
         )));
     }
-    Ok((path_str, path))
+    Ok((path_str, path, overwrite))
 }
 
 fn root_of(session: &Session, index: usize) -> Result<TopicKey, CommandError> {
@@ -38,11 +39,20 @@ fn root_of(session: &Session, index: usize) -> Result<TopicKey, CommandError> {
 }
 
 pub(super) fn export_word(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let (path_str, path) = destination(args, "docx")?;
+    export_word_with(session, args, || {})
+}
+
+fn export_word_with(
+    session: &mut Session,
+    args: &Args,
+    before_write: impl FnOnce(),
+) -> Result<Value, CommandError> {
+    let (path_str, path, overwrite) = destination(args, "docx")?;
     let index = sheet(session, args)?;
     let root = root_of(session, index)?;
     let (bytes, stats) = mm_export::docx(session.doc(), root).map_err(CommandError::BadArgs)?;
-    store::write_atomic(path, &bytes)?;
+    before_write();
+    write_export(path, &bytes, overwrite)?;
     Ok(json!({
         "path": path_str,
         "topics": stats.topics,
@@ -53,11 +63,20 @@ pub(super) fn export_word(session: &mut Session, args: &Args) -> Result<Value, C
 }
 
 pub(super) fn export_excel(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let (path_str, path) = destination(args, "xlsx")?;
+    export_excel_with(session, args, || {})
+}
+
+fn export_excel_with(
+    session: &mut Session,
+    args: &Args,
+    before_write: impl FnOnce(),
+) -> Result<Value, CommandError> {
+    let (path_str, path, overwrite) = destination(args, "xlsx")?;
     let index = sheet(session, args)?;
     let root = root_of(session, index)?;
     let (bytes, stats) = mm_export::xlsx(session.doc(), root).map_err(CommandError::BadArgs)?;
-    store::write_atomic(path, &bytes)?;
+    before_write();
+    write_export(path, &bytes, overwrite)?;
     Ok(json!({
         "path": path_str,
         "topics": stats.topics,
@@ -68,11 +87,20 @@ pub(super) fn export_excel(session: &mut Session, args: &Args) -> Result<Value, 
 }
 
 pub(super) fn export_powerpoint(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let (path_str, path) = destination(args, "pptx")?;
+    export_powerpoint_with(session, args, || {})
+}
+
+fn export_powerpoint_with(
+    session: &mut Session,
+    args: &Args,
+    before_write: impl FnOnce(),
+) -> Result<Value, CommandError> {
+    let (path_str, path, overwrite) = destination(args, "pptx")?;
     let index = sheet(session, args)?;
     let root = root_of(session, index)?;
     let (bytes, stats) = mm_export::pptx(session.doc(), root).map_err(CommandError::BadArgs)?;
-    store::write_atomic(path, &bytes)?;
+    before_write();
+    write_export(path, &bytes, overwrite)?;
     Ok(json!({
         "path": path_str,
         "topics": stats.topics,
@@ -196,14 +224,88 @@ fn task_rows(session: &Session) -> Vec<Vec<String>> {
 }
 
 pub(super) fn export_task_excel(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
-    let (path_str, path) = destination(args, "xlsx")?;
+    export_task_excel_with(session, args, || {})
+}
+
+fn export_task_excel_with(
+    session: &mut Session,
+    args: &Args,
+    before_write: impl FnOnce(),
+) -> Result<Value, CommandError> {
+    let (path_str, path, overwrite) = destination(args, "xlsx")?;
     let rows = task_rows(session);
     let tasks = rows.len().saturating_sub(1);
     let bytes = mm_export::xlsx_table(&rows).map_err(CommandError::BadArgs)?;
-    store::write_atomic(path, &bytes)?;
+    before_write();
+    write_export(path, &bytes, overwrite)?;
     Ok(json!({
         "path": path_str,
         "tasks": tasks,
         "unconfirmed": TASK_NOTE,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-office-race-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        fs::create_dir_all(&dir).expect("创建临时目录");
+        dir
+    }
+
+    type ExportWithHook = fn(&mut Session, &Args, Box<dyn FnOnce()>) -> Result<Value, CommandError>;
+
+    fn assert_refuses_concurrent_target(tag: &str, filename: &str, run: ExportWithHook) {
+        let dir = temp_dir(tag);
+        let path = dir.join(filename);
+        let marker = b"KEEP-EXISTING-OFFICE-MARKER";
+        let mut session = Session::blank_seeded(1);
+        let mut args = Args::new();
+        args.insert("path".into(), json!(path.to_str().expect("utf8 path")));
+
+        let path_clone = path.clone();
+        let err = run(
+            &mut session,
+            &args,
+            Box::new(move || {
+                let mut f = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path_clone)
+                    .expect("受控同步点独占创建标记文件");
+                f.write_all(marker).expect("写入标记内容");
+            }),
+        )
+        .expect_err("未授权覆盖时，落盘前并发创建的目标必须被拒绝");
+
+        assert!(
+            matches!(err, CommandError::BadArgs(_)),
+            "{tag} 预期 BadArgs，实际：{err:?}"
+        );
+        assert_eq!(
+            fs::read(&path).expect("读取标记文件"),
+            marker,
+            "{tag} 标记文件内容必须保持不变"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_office_refuses_concurrently_created_target_without_overwrite() {
+        assert_refuses_concurrent_target("word", "out.docx", export_word_with);
+        assert_refuses_concurrent_target("excel", "out.xlsx", export_excel_with);
+        assert_refuses_concurrent_target("pptx", "out.pptx", export_powerpoint_with);
+        assert_refuses_concurrent_target("task-excel", "tasks.xlsx", export_task_excel_with);
+    }
 }

@@ -52,6 +52,16 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
+/// 按 `overwrite` 决定覆盖写或原子新建写。
+/// `overwrite == false` 时由 `write_new` 原子拒绝已存在目标（返回 `AlreadyExists`）。
+pub(crate) fn write_file(path: &Path, bytes: &[u8], overwrite: bool) -> io::Result<()> {
+    if overwrite {
+        write_atomic(path, bytes)
+    } else {
+        write_new(path, bytes)
+    }
+}
+
 fn write_and_link(temp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(temp)?;
     file.write_all(bytes)?;

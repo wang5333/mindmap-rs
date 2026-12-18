@@ -3344,9 +3344,24 @@ fn file_save_as(session: &mut Session, args: &Args) -> Result<Value, CommandErro
     Ok(json!({ "path": path.display().to_string(), "written": written }))
 }
 
+/// 导出文件落盘：未授权覆盖时由 `store::write_new` 原子拒绝已存在目标，消除 check-then-write 竞态。
+fn write_export(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), CommandError> {
+    match store::write_file(path, bytes, overwrite) {
+        Ok(()) => Ok(()),
+        Err(e) if !overwrite && e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(CommandError::BadArgs(format!(
+                "{} 已存在；确认覆盖请加 overwrite: true",
+                path.display()
+            )))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
     let path = Path::new(text(args, "path").unwrap_or_default());
-    if path.exists() && flag(args, "overwrite") != Some(true) {
+    let overwrite = flag(args, "overwrite") == Some(true);
+    if path.exists() && !overwrite {
         return Err(CommandError::BadArgs(format!(
             "{} 已存在；确认覆盖请加 overwrite: true",
             path.display()
@@ -3359,7 +3374,7 @@ fn file_export_svg(session: &mut Session, args: &Args) -> Result<Value, CommandE
     let image = svg_with_images(session.doc(), &layout, &|entry| {
         package.entry_bytes(entry).ok().flatten()
     });
-    store::write_atomic(path, image.as_bytes())?;
+    write_export(path, image.as_bytes(), overwrite)?;
     let (skipped_rel, skipped_rel_titles) = skipped_relationships(session, sheet);
     Ok(json!({
         "path": path.display().to_string(),

@@ -7,8 +7,8 @@
 //!
 //! 各格式的具体写法和读法见 `mm-export`、`mm-import` 里对应模块的说明，都未经原版确认。
 
-use super::{Args, flag, sheet, text};
-use crate::{CommandError, Session, store};
+use super::{Args, flag, sheet, text, write_export};
+use crate::{CommandError, Session};
 use mm_export::TextExport;
 use mm_format_xmind::{DEFAULT_STRUCTURE, root_topic_extra, sheet_extra};
 use mm_import::{ImportError, MAX_INPUT_BYTES, Outline};
@@ -42,7 +42,8 @@ fn export_with(
     note: &str,
 ) -> Result<Value, CommandError> {
     let path = Path::new(text(args, "path").unwrap_or_default());
-    if path.exists() && flag(args, "overwrite") != Some(true) {
+    let overwrite = flag(args, "overwrite") == Some(true);
+    if path.exists() && !overwrite {
         return Err(CommandError::BadArgs(format!(
             "{} 已存在；确认覆盖请加 overwrite: true",
             path.display()
@@ -56,7 +57,7 @@ fn export_with(
         .ok_or_else(|| CommandError::BadArgs("找不到这张画布".into()))?;
     let title = target.title.clone().unwrap_or_default();
     let result = render(doc, target.root, &title);
-    store::write_atomic(path, result.text.as_bytes())?;
+    write_export(path, result.text.as_bytes(), overwrite)?;
     Ok(json!({
         "path": path.display().to_string(),
         "topics": result.topics,
@@ -218,12 +219,25 @@ pub(super) fn export_textbundle(session: &mut Session, args: &Args) -> Result<Va
     let result = mm_export::markdown(doc, target.root);
     if ext == "textpack" {
         let bytes = mm_export::textpack(&result.text).map_err(CommandError::BadArgs)?;
-        store::write_atomic(path, &bytes)?;
+        write_export(path, &bytes, overwrite)?;
     } else {
-        if path.exists() {
-            std::fs::remove_dir_all(path)?;
+        if overwrite {
+            if path.exists() {
+                std::fs::remove_dir_all(path)?;
+            }
+            std::fs::create_dir_all(path)?;
+        } else {
+            match std::fs::create_dir(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Err(CommandError::BadArgs(format!(
+                        "{} 已存在；确认覆盖请加 overwrite: true",
+                        path.display()
+                    )));
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
-        std::fs::create_dir_all(path)?;
         std::fs::write(path.join("info.json"), mm_export::TEXTBUNDLE_INFO)?;
         std::fs::write(path.join("text.md"), result.text.as_bytes())?;
     }

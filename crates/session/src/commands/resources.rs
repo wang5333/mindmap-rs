@@ -1,5 +1,5 @@
 //! 包内资源只按条目名读取。磁盘目标始终由调用者给出。
-use super::{Args, CommandError, Session, flag, required_topic, store, text};
+use super::{Args, CommandError, Session, flag, required_topic, text, write_export};
 use mm_model::Topic;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -39,8 +39,9 @@ fn export(
         .and_then(entry)
         .ok_or_else(|| CommandError::BadArgs(format!("该主题没有可另存的包内{kind}")))?;
     let path = Path::new(text(args, "path").unwrap_or_default());
+    let overwrite = flag(args, "overwrite") == Some(true);
     if path.try_exists()? {
-        if flag(args, "overwrite") != Some(true) {
+        if !overwrite {
             return Err(CommandError::BadArgs(format!(
                 "{} 已存在，确认后可设置 overwrite 为 true",
                 path.display()
@@ -56,7 +57,7 @@ fn export(
         .package()
         .entry_bytes(name)?
         .ok_or_else(|| CommandError::BadArgs(format!("包内缺少{kind}条目 {name}")))?;
-    store::write_atomic(path, &bytes)?;
+    write_export(path, &bytes, overwrite)?;
     Ok(json!({"path":path.display().to_string(),"entry":name,"bytes":bytes.len()}))
 }
 

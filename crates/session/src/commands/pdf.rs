@@ -9,6 +9,14 @@ use mm_export::{PdfImagePage, RasterFormat, RasterOptions, text_image_page};
 const PDF_NOTE: &str = "写法为本软件自定、未经原版确认：每页是一张 JPEG 图像，页面大小等于像素尺寸；大纲和演说内容排成文字页，不做分页";
 
 pub(super) fn export_pdf(session: &mut Session, args: &Args) -> Result<Value, CommandError> {
+    export_pdf_with(session, args, || {})
+}
+
+fn export_pdf_with(
+    session: &mut Session,
+    args: &Args,
+    before_write: impl FnOnce(),
+) -> Result<Value, CommandError> {
     let path_str =
         text(args, "path").ok_or_else(|| CommandError::BadArgs("缺少 path 参数".into()))?;
     let path = Path::new(path_str);
@@ -28,7 +36,8 @@ pub(super) fn export_pdf(session: &mut Session, args: &Args) -> Result<Value, Co
         )));
     }
     let index = sheet(session, args)?;
-    if path.exists() && flag(args, "overwrite") != Some(true) {
+    let overwrite = flag(args, "overwrite") == Some(true);
+    if path.exists() && !overwrite {
         return Err(CommandError::BadArgs(format!(
             "{} 已存在；确认覆盖请加 overwrite: true",
             path.display()
@@ -51,7 +60,8 @@ pub(super) fn export_pdf(session: &mut Session, args: &Args) -> Result<Value, Co
     }
     let bytes = mm_export::pdf_from_jpegs(&pages)
         .ok_or_else(|| CommandError::BadArgs("没有可导出的页面".into()))?;
-    store::write_atomic(path, &bytes)?;
+    before_write();
+    write_export(path, &bytes, overwrite)?;
     Ok(json!({
         "path": path_str,
         "content": content,
@@ -141,4 +151,55 @@ fn pitch_pages(session: &Session, index: usize) -> Result<Vec<PdfImagePage>, Com
         }
     }
     Ok(pages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mm-pdf-race-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        fs::create_dir_all(&dir).expect("创建临时目录");
+        dir
+    }
+
+    #[test]
+    fn export_pdf_refuses_concurrently_created_target_without_overwrite() {
+        let dir = temp_dir("toctou");
+        let path = dir.join("out.pdf");
+        let marker = b"KEEP-EXISTING-MARKER";
+        let mut session = Session::blank_seeded(1);
+        let mut args = Args::new();
+        args.insert("path".into(), json!(path.to_str().expect("utf8 path")));
+
+        let err = export_pdf_with(&mut session, &args, || {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .expect("受控同步点独占创建标记文件");
+            f.write_all(marker).expect("写入标记内容");
+        })
+        .expect_err("未授权覆盖时，落盘前并发创建的目标必须被拒绝");
+
+        assert!(
+            matches!(err, CommandError::BadArgs(_)),
+            "预期 BadArgs，实际：{err:?}"
+        );
+        assert_eq!(
+            fs::read(&path).expect("读取标记文件"),
+            marker,
+            "标记文件内容必须保持不变"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
