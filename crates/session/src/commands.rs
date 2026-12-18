@@ -10,6 +10,7 @@ mod elements;
 pub use elements::marker_groups;
 mod fields;
 mod find_replace;
+mod office;
 mod raster;
 mod resources;
 pub use resources::{attachment_entry, topic_image_entry};
@@ -1504,6 +1505,17 @@ static REGISTRY: &[CommandSpec] = &[
             OVERWRITE,
         ],
         run: pdf::export_pdf,
+    },
+    CommandSpec {
+        id: "export.word",
+        title: "导出为 Word（.docx）：普通子主题按深度缩进，纯文本备注另起一段",
+        effect: Effect::File,
+        params: &[
+            req("path", ParamKind::Path, "输出 .docx 文件路径"),
+            SHEET,
+            OVERWRITE,
+        ],
+        run: office::export_word,
     },
     CommandSpec {
         id: "file.export.svg",

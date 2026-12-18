@@ -1,0 +1,32 @@
+use super::*;
+
+fn zip_names(bytes: &[u8]) -> String {
+    // zip 的本地文件头里文件名不压缩，直接找即可。
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn export_word_writes_a_docx_package() {
+    let dir = TempDir::new("word-export");
+    let path = dir.path("out.docx");
+    let mut s = launch_plan();
+    let v = ok(&mut s, "export.word", json!({"path": path}));
+    assert_eq!(v["topics"], 8);
+    assert_eq!(v["skippedTopics"], 0);
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"PK\x03\x04"), "是 zip 包");
+    let names = zip_names(&bytes);
+    assert!(names.contains("word/document.xml"));
+    assert!(names.contains("[Content_Types].xml"));
+
+    assert!(
+        run(&mut s, "export.word", json!({"path": path})).is_err(),
+        "不悄悄覆盖"
+    );
+    ok(
+        &mut s,
+        "export.word",
+        json!({"path": path, "overwrite": true}),
+    );
+    assert!(run(&mut s, "export.word", json!({"path": dir.path("x.txt")})).is_err());
+}

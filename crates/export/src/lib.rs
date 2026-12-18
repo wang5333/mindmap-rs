@@ -7,11 +7,13 @@
 mod raster;
 pub use raster::{RasterFormat, RasterOptions, rasterize};
 mod markdown;
+mod office;
 mod opml;
 mod pdf;
 mod tree;
 
 pub use markdown::markdown;
+pub use office::{docx, xlsx};
 pub use opml::opml;
 pub use pdf::{PdfImagePage, PdfOptions, pdf_from_jpegs, text_image_page};
 pub use tree::TextExport;
