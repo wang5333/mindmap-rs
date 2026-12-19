@@ -1,0 +1,6 @@
+/target/
+/tmp/
+.env
+.env.*
+.DS_Store
+*.log
